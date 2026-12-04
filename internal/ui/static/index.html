@@ -610,85 +610,87 @@
     </div>
   </div>
 
-  <!-- Allocate Cache Volume Modal -->
-  <div id="cacheModalWrap" class="modal-wrap" onclick="if(event.target===this)closeCacheModal()">
-    <div class="modal" style="max-width:640px;">
-      <div class="modal-head">
-        <div><strong>Allocate Cache Volume (<span class="mono">ModelCache</span>)</strong><div class="muted" style="font-size:12px;">Provision a PVC (or adopt an existing one) for HF weights, datasets, lm-eval wheels, and GPU kernels.</div></div>
-        <button class="btn btn-ghost btn-sm" onclick="closeCacheModal()">✕</button>
+  <!-- Allocate Cache Volume Slide-Over Sidebar -->
+  <div id="cacheDrawerBackdrop" class="backdrop" onclick="closeCacheModal()"></div>
+  <aside id="cacheDrawerForm" class="drawer" style="max-width:600px; z-index:62;">
+    <div class="drawer-head">
+      <div>
+        <div style="font-weight:700; font-size:15px;">Allocate Cache Volume (<span class="mono">ModelCache</span>)</div>
+        <div class="muted" style="font-size:12px;">Provision a PVC (or adopt an existing one) for HF weights, datasets, lm-eval wheels, and GPU kernels.</div>
       </div>
-      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-        <div class="grid-2">
-          <div class="field"><label>Cache Name</label><input id="cmName" class="input mono" placeholder="hf-shared-cache" /></div>
-          <div class="field"><label>PVC Mode</label>
-            <select id="cmMode" class="input" onchange="syncCacheModalUI()">
-              <option value="create">Allocate New PVC</option>
-              <option value="adopt">Adopt Existing PVC</option>
-            </select>
-          </div>
-        </div>
-        <div id="cmCreateBox" class="grid-3">
-          <div class="field"><label>Capacity</label><input id="cmSize" class="input mono" value="200Gi" /></div>
-          <div class="field"><label>StorageClass</label><select id="cmSC" class="input mono"><option value="">(cluster default)</option></select></div>
-          <div class="field"><label>Access Mode</label>
-            <select id="cmAccess" class="input mono">
-              <option value="ReadWriteMany">ReadWriteMany (RWX)</option>
-              <option value="ReadWriteOnce">ReadWriteOnce (RWO)</option>
-            </select>
-          </div>
-        </div>
-        <div id="cmAdoptBox" class="field hidden">
-          <label>Existing PVC Name (in target namespace)</label>
-          <input id="cmExistingPVC" class="input mono" placeholder="my-existing-hf-pvc" />
-        </div>
-        <label id="cmReclaimWrap" style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
-          <input id="cmDeleteOnRemove" type="checkbox" />
-          <span>Delete underlying PVC when this <span class="mono">ModelCache</span> is deleted <span class="muted">(default: Retain PVC safely)</span></span>
-        </label>
-
-        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
-          <strong style="font-size:12px;">HuggingFace Token Authentication (optional — faster pulls &amp; gated repos)</strong>
-          <div class="field">
-            <select id="cmHFMode" class="input" onchange="syncCacheModalUI()">
-              <option value="none">None (anonymous public HuggingFace Hub)</option>
-              <option value="existing">Use Existing Kubernetes Secret</option>
-              <option value="create">Paste HF Token (create Kubernetes Secret)</option>
-            </select>
-          </div>
-          <div id="cmHFExistingBox" class="grid-2 hidden">
-            <div class="field"><label>Secret Name</label><select id="cmHFSec" class="input mono" onchange="syncCacheSecKeys()"></select></div>
-            <div class="field"><label>Secret Key</label><select id="cmHFKey" class="input mono"></select></div>
-          </div>
-          <div id="cmHFCreateBox" class="grid-2 hidden">
-            <div class="field"><label>HF Token (<span class="mono">hf_...</span>)</label><input id="cmHFRaw" class="input mono" type="password" placeholder="hf_xxxxxxxxxxxxxxxxxxxx" autocomplete="off" /></div>
-            <div class="field"><label>New Secret Name</label><input id="cmHFNewSec" class="input mono" placeholder="auto: <cache>-hf-token" /></div>
-          </div>
-        </div>
-
-        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
-          <strong style="font-size:12px;">Pre-Warm Contents (optional — fast <span class="mono">hf_transfer</span> Job)</strong>
-          <div class="field">
-            <label>Pick from Existing Models (auto-detected HF repo IDs)</label>
-            <div id="cmModelChips" style="display:flex; flex-wrap:wrap; gap:6px; max-height:92px; overflow:auto;"></div>
-          </div>
-          <div class="field"><label>HF Model Repos (comma-separated)</label><input id="cmModels" class="input mono" placeholder="Qwen/Qwen4-35B-A3B-FP8, nvidia/Nemotron-3-Embed-1B-NVFP4" /></div>
-          <div class="field"><label>HF / lm-eval Datasets (comma-separated)</label><input id="cmDatasets" class="input mono" placeholder="openai/gsm8k, google/IFEval" /></div>
-          <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
-            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmWheels" type="checkbox" checked /> Cache <span class="mono">lm-eval</span> pip wheelhouse</label>
-            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton/vLLM kernel dirs</label>
-            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmWarmNow" type="checkbox" checked /> Pre-warm immediately after PVC binds</label>
-          </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeCacheModal()">✕</button>
+    </div>
+    <div class="drawer-body" style="gap:12px;">
+      <div class="grid-2">
+        <div class="field"><label>Cache Name</label><input id="cmName" class="input mono" placeholder="hf-shared-cache" /></div>
+        <div class="field"><label>PVC Mode</label>
+          <select id="cmMode" class="input" onchange="syncCacheModalUI()">
+            <option value="create">Allocate New PVC</option>
+            <option value="adopt">Adopt Existing PVC</option>
+          </select>
         </div>
       </div>
-      <div class="modal-foot">
-        <span class="muted mono" style="font-size:11px;" id="cmTargetNs"></span>
-        <div style="display:flex; gap:8px;">
-          <button class="btn btn-ghost" onclick="closeCacheModal()">Cancel</button>
-          <button class="btn btn-teal" onclick="submitCache()">Allocate Cache Volume</button>
+      <div id="cmCreateBox" class="grid-3">
+        <div class="field"><label>Capacity</label><input id="cmSize" class="input mono" value="200Gi" /></div>
+        <div class="field"><label>StorageClass</label><select id="cmSC" class="input mono"><option value="">(cluster default)</option></select></div>
+        <div class="field"><label>Access Mode</label>
+          <select id="cmAccess" class="input mono">
+            <option value="ReadWriteMany">ReadWriteMany (RWX)</option>
+            <option value="ReadWriteOnce">ReadWriteOnce (RWO)</option>
+          </select>
+        </div>
+      </div>
+      <div id="cmAdoptBox" class="field hidden">
+        <label>Existing PVC Name (in target namespace)</label>
+        <input id="cmExistingPVC" class="input mono" placeholder="my-existing-hf-pvc" />
+      </div>
+      <label id="cmReclaimWrap" style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+        <input id="cmDeleteOnRemove" type="checkbox" />
+        <span>Delete underlying PVC when this <span class="mono">ModelCache</span> is deleted <span class="muted">(default: Retain PVC safely)</span></span>
+      </label>
+
+      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px; background:var(--surface-alt);">
+        <strong style="font-size:12px;">HuggingFace Token Authentication (optional — faster pulls &amp; gated repos)</strong>
+        <div class="field">
+          <select id="cmHFMode" class="input" onchange="syncCacheModalUI()">
+            <option value="none">None (anonymous public HuggingFace Hub)</option>
+            <option value="existing">Use Existing Kubernetes Secret</option>
+            <option value="create">Paste HF Token (create Kubernetes Secret)</option>
+          </select>
+        </div>
+        <div id="cmHFExistingBox" class="grid-2 hidden">
+          <div class="field"><label>Secret Name</label><select id="cmHFSec" class="input mono" onchange="syncCacheSecKeys()"></select></div>
+          <div class="field"><label>Secret Key</label><select id="cmHFKey" class="input mono"></select></div>
+        </div>
+        <div id="cmHFCreateBox" class="grid-2 hidden">
+          <div class="field"><label>HF Token (<span class="mono">hf_...</span>)</label><input id="cmHFRaw" class="input mono" type="password" placeholder="hf_xxxxxxxxxxxxxxxxxxxx" autocomplete="off" /></div>
+          <div class="field"><label>New Secret Name</label><input id="cmHFNewSec" class="input mono" placeholder="auto: <cache>-hf-token" /></div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px; background:var(--surface-alt);">
+        <strong style="font-size:12px;">Pre-Warm Contents (optional — fast <span class="mono">hf_transfer</span> Job)</strong>
+        <div class="field">
+          <label>Pick from Existing Models (auto-detected HF repo IDs)</label>
+          <div id="cmModelChips" style="display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto;"></div>
+        </div>
+        <div class="field"><label>HF Model Repos (comma-separated)</label><input id="cmModels" class="input mono" placeholder="Qwen/Qwen4-35B-A3B-FP8, nvidia/Nemotron-3-Embed-1B-NVFP4" /></div>
+        <div class="field"><label>HF / lm-eval Datasets (comma-separated)</label><input id="cmDatasets" class="input mono" placeholder="openai/gsm8k, google/IFEval" /></div>
+        <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmWheels" type="checkbox" checked /> Cache <span class="mono">lm-eval</span> pip wheelhouse</label>
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton/vLLM kernel dirs</label>
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmWarmNow" type="checkbox" checked /> Pre-warm immediately after PVC binds</label>
         </div>
       </div>
     </div>
-  </div>
+    <div class="modal-foot">
+      <span class="muted mono" style="font-size:11px;" id="cmTargetNs"></span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-ghost" onclick="closeCacheModal()">Cancel</button>
+        <button class="btn btn-teal" onclick="submitCache()">Allocate Cache Volume</button>
+      </div>
+    </div>
+  </aside>
 
   <div id="toast" class="toast"><span class="dot" style="background:var(--orange);"></span><span id="toastMsg"></span></div>
 
@@ -2165,9 +2167,9 @@
             <td><div style="font-weight:700;">${esc(name)}</div><div class="muted mono" style="font-size:11px;">pvc/${esc(st.pvcName || name)}${st.adopted ? " (adopted)" : ""} · ${esc(ns)}</div></td>
             <td><div class="mono" style="font-size:12px;">${esc(st.storageClassName || c.spec?.storage?.storageClassName || "default")}</div><span class="badge" style="margin-top:3px;background:${isRWX?'var(--teal-soft)':'var(--orange-soft)'};color:${isRWX?'var(--teal)':'var(--orange)'};">${isRWX?'RWX':'RWO'}</span></td>
             <td class="mono"><div style="font-weight:600;">${esc(st.capacity || c.spec?.storage?.size || "—")}</div><div class="muted" style="font-size:11px;">${st.usedHuman ? `used: ${esc(st.usedHuman)}` : `reclaim: ${esc(c.spec?.storage?.reclaimPolicy || "Retain")}`}</div></td>
-            <td><div style="display:flex;gap:4px;flex-wrap:wrap;font-size:11px;">${modelsN ? `<span class="tag">${modelsN} models</span>` : ""}${dsN ? `<span class="tag">${dsN} datasets</span>` : ""}${c.spec?.contents?.cacheLmEvalWheels ? `<span class="tag">lm-eval wheels</span>` : ""}${!modelsN && !dsN && !c.spec?.contents?.cacheLmEvalWheels ? `<span class="muted">empty</span>` : ""}</div></td>
+            <td><div style="display:flex;gap:4px;flex-wrap:wrap;font-size:11px;">${modelsN ? `<span class="tag" style="background:var(--teal-soft);color:var(--teal);">${modelsN} models</span>` : ""}${dsN ? `<span class="tag" style="background:var(--orange-soft);color:var(--orange);">${dsN} datasets</span>` : ""}${c.spec?.contents?.cacheLmEvalWheels ? `<span class="tag" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">lm-eval wheels</span>` : ""}${!modelsN && !dsN && !c.spec?.contents?.cacheLmEvalWheels ? `<span class="muted">empty</span>` : ""}</div></td>
             <td>${st.hfTokenConfigured ? `<span class="badge" style="background:var(--success-soft);color:var(--success);">${esc(st.hfTokenSource || "HF Token")}</span>` : `<span class="muted" style="font-size:11px;">Anonymous</span>`}</td>
-            <td>${attached.length ? attached.slice(0,3).map(a => `<span class="tag mono" style="margin-right:4px;">${esc(a)}</span>`).join("") + (attached.length > 3 ? `<span class="muted">+${attached.length-3}</span>` : "") : `<span class="muted">—</span>`}</td>
+            <td>${attached.length ? attached.slice(0,3).map(a => `<span class="tag mono" style="margin-right:4px;background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">${esc(a)}</span>`).join("") + (attached.length > 3 ? `<span class="muted">+${attached.length-3}</span>` : "") : `<span class="muted">—</span>`}</td>
             <td><span class="badge" style="background:${pBg};color:${pCol};">${esc(phase)}</span></td>
             <td style="text-align:right;" onclick="event.stopPropagation();">
               <button class="btn btn-sm" onclick="warmCache('${esc(ns)}','${esc(name)}')">Pre-Warm</button>
@@ -2184,7 +2186,8 @@
       $("cmDeleteOnRemove").checked = false; $("cmHFMode").value = "none"; $("cmHFRaw").value = ""; $("cmHFNewSec").value = "";
       $("cmModels").value = ""; $("cmDatasets").value = "openai/gsm8k, google/IFEval";
       syncCacheModalUI();
-      $("cacheModalWrap").classList.add("open");
+      $("cacheDrawerBackdrop").classList.add("open");
+      $("cacheDrawerForm").classList.add("open");
       try {
         const [scResp, secResp, repoResp] = await Promise.all([
           api("/api/v1/storageclasses").catch(() => ({ items: [] })),
@@ -2199,13 +2202,16 @@
         syncCacheSecKeys();
         $("cmModelChips").innerHTML = state.modelRepos.length
           ? state.modelRepos.map(m => m.detected
-              ? `<button type="button" class="btn btn-sm" onclick="appendCacheModelRepo('${esc(m.hfRepo)}')" title="Add ${esc(m.hfRepo)}">+ ${esc(m.modelName)} <span class="muted mono">(${esc(m.hfRepo)})</span></button>`
-              : `<span class="tag muted" title="Uses local path — enter HF repo manually">${esc(m.modelName)} (local path)</span>`
+              ? `<button type="button" onclick="appendCacheModelRepo('${esc(m.hfRepo)}')" title="Add ${esc(m.hfRepo)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--teal-soft);color:var(--teal);border:1px solid rgba(20,184,166,0.35);">+ ${esc(m.modelName)} <span class="mono" style="opacity:0.8;font-weight:400;">(${esc(m.hfRepo)})</span></button>`
+              : `<span class="tag" title="Uses local path — enter HF repo manually" style="border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--muted);font-size:11px;">${esc(m.modelName)} · local</span>`
             ).join("")
           : `<span class="muted" style="font-size:11.5px;">No existing models in namespace.</span>`;
       } catch (e) { toast("Cache metadata load warning: " + e.message); }
     }
-    function closeCacheModal() { $("cacheModalWrap").classList.remove("open"); }
+    function closeCacheModal() {
+      $("cacheDrawerBackdrop").classList.remove("open");
+      $("cacheDrawerForm").classList.remove("open");
+    }
     function syncCacheModalUI() {
       const adopt = $("cmMode").value === "adopt";
       $("cmCreateBox").classList.toggle("hidden", adopt);
