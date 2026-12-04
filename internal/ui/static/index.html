@@ -2171,9 +2171,11 @@
             <td>${st.hfTokenConfigured ? `<span class="badge" style="background:var(--success-soft);color:var(--success);">${esc(st.hfTokenSource || "HF Token")}</span>` : `<span class="muted" style="font-size:11px;">Anonymous</span>`}</td>
             <td>${attached.length ? attached.slice(0,3).map(a => `<span class="tag mono" style="margin-right:4px;background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">${esc(a)}</span>`).join("") + (attached.length > 3 ? `<span class="muted">+${attached.length-3}</span>` : "") : `<span class="muted">—</span>`}</td>
             <td><span class="badge" style="background:${pBg};color:${pCol};">${esc(phase)}</span></td>
-            <td style="text-align:right;" onclick="event.stopPropagation();">
-              <button class="btn btn-sm" onclick="warmCache('${esc(ns)}','${esc(name)}')">Pre-Warm</button>
-              <button class="btn btn-sm btn-danger" onclick="deleteCache('${esc(ns)}','${esc(name)}',${!!st.adopted})">Delete</button>
+            <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation();">
+              <div style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end;">
+                <button class="btn btn-teal btn-sm" onclick="warmCache('${esc(ns)}','${esc(name)}')">Pre-Warm</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteCache('${esc(ns)}','${esc(name)}',${!!st.adopted})">Delete</button>
+              </div>
             </td>
           </tr>`;
         }).join("");
