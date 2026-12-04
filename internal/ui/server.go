@@ -555,12 +555,20 @@ type vllmParams struct {
 	ModelsHostDir string `json:"modelsHostDir,omitempty"`
 }
 
+type smokeTestParams struct {
+	Enabled        bool   `json:"enabled"`
+	Type           string `json:"type,omitempty"`
+	Path           string `json:"path,omitempty"`
+	ExpectContains string `json:"expectContains,omitempty"`
+}
+
 type patchModelRequest struct {
 	State      *v1alpha1.ModelState `json:"state,omitempty"`
 	ServerRefs []string             `json:"serverRefs,omitempty"`
 	Pinned     *bool                `json:"pinned,omitempty"`
 	Settings   map[string]any       `json:"settings,omitempty"`
 	VLLM       *vllmParams          `json:"vllm,omitempty"`
+	SmokeTest  *smokeTestParams     `json:"smokeTest,omitempty"`
 }
 
 func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
@@ -651,6 +659,19 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 		applyFlag("--tool-call-parser", req.VLLM.ToolParser)
 	}
 
+	if req.SmokeTest != nil {
+		if !req.SmokeTest.Enabled {
+			m.Spec.SmokeTest = nil
+		} else {
+			var authRef *v1alpha1.SecretKeyRef
+			if m.Spec.SmokeTest != nil {
+				authRef = m.Spec.SmokeTest.AuthSecretRef
+			}
+			m.Spec.SmokeTest = buildSmokeTestSpec(req.SmokeTest.Type, req.SmokeTest.Path, req.SmokeTest.ExpectContains)
+			m.Spec.SmokeTest.AuthSecretRef = authRef
+		}
+	}
+
 	if err := s.Client.Update(r.Context(), &m); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -674,6 +695,7 @@ type createModelRequest struct {
 	MemoryRequest          string         `json:"memoryRequest,omitempty"`
 	EnableSmokeTest        bool           `json:"enableSmokeTest,omitempty"`
 	SmokeType              string         `json:"smokeType,omitempty"`
+	SmokePath              string         `json:"smokePath,omitempty"`
 	SmokeExpect            string         `json:"smokeExpect,omitempty"`
 	VLLM                   *vllmParams    `json:"vllm,omitempty"`
 }
@@ -884,26 +906,37 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 			Template: corev1.PodTemplateSpec{Spec: podSpec},
 		}
 		if req.EnableSmokeTest {
-			rb := true
-			stType := req.SmokeType
-			if stType == "" {
-				stType = "chat"
-			}
-			expect := req.SmokeExpect
-			if expect == "" && stType == "chat" {
-				expect = "391"
-			}
-			m.Spec.SmokeTest = &v1alpha1.SmokeTestSpec{
-				Type:              stType,
-				Prompt:            "What is 17*23? Answer with the number only.",
-				MaxTokens:         256,
-				ExpectContains:    expect,
-				Timeout:           "120s",
-				RollbackOnFailure: &rb,
-			}
+			m.Spec.SmokeTest = buildSmokeTestSpec(req.SmokeType, req.SmokePath, req.SmokeExpect)
 		}
 	}
 	return m
+}
+
+func buildSmokeTestSpec(stType, path, expect string) *v1alpha1.SmokeTestSpec {
+	rb := true
+	if stType == "" {
+		stType = "chat"
+	}
+	spec := &v1alpha1.SmokeTestSpec{
+		Type:              stType,
+		Path:              path,
+		ExpectContains:    expect,
+		Timeout:           "120s",
+		RollbackOnFailure: &rb,
+	}
+	switch stType {
+	case "chat":
+		spec.Prompt = "What is 17*23? Answer with the number only."
+		spec.MaxTokens = 256
+		if spec.ExpectContains == "" {
+			spec.ExpectContains = "391"
+		}
+	case "http":
+		if spec.Path == "" {
+			spec.Path = "/health"
+		}
+	}
+	return spec
 }
 
 func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {

@@ -335,7 +335,27 @@
                 <div class="field"><label>Models hostPath → /models</label><input id="k8sHostDir" class="input mono" placeholder="/mnt/models/my-model" /></div>
               </div>
             </details>
-            <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="k8sSmoke" type="checkbox" checked /> Enable HTTP chat smoke test + auto-rollback on failure</label>
+            <details class="acc">
+              <summary><span>▸ Smoke Test &amp; Auto-Rollback</span><span class="mono muted">by model type</span></summary>
+              <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="k8sSmoke" type="checkbox" checked onchange="syncSmokeFields()" /> Enable smoke test + auto-rollback on failure</label>
+                <div id="k8sSmokeOpts" class="grid-3">
+                  <div class="field"><label>Model / Test Type</label>
+                    <select id="k8sSmokeType" class="input mono" onchange="syncSmokeFields()">
+                      <option value="chat">chat (LLM / VLM)</option>
+                      <option value="embeddings">embeddings</option>
+                      <option value="rerank">rerank</option>
+                      <option value="ranking">ranking (NIM)</option>
+                      <option value="audio_speech">audio_speech (TTS)</option>
+                      <option value="models">models (/v1/models)</option>
+                      <option value="http">http (GET path)</option>
+                    </select>
+                  </div>
+                  <div class="field"><label>Path (optional)</label><input id="k8sSmokePath" class="input mono" placeholder="/health" /></div>
+                  <div class="field"><label>Expect Contains</label><input id="k8sSmokeExpect" class="input mono" placeholder="391" /></div>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -821,6 +841,16 @@
               <div class="field"><label>--reasoning-parser</label><input id="epReason" class="input mono" value="${esc(argVal(args,'--reasoning-parser'))}" /></div>
               <div class="field"><label>Memory Request</label><input id="epMem" class="input mono" value="${esc(memReq)}" /></div>
             </div>
+            <div class="grid-3" style="padding-top:8px; border-top:1px solid var(--border);">
+              <div class="field"><label>Smoke Test Type</label>
+                <select id="epSmokeType" class="input mono">
+                  <option value="" ${!m.spec?.smokeTest?'selected':''}>disabled</option>
+                  ${["chat","embeddings","rerank","ranking","audio_speech","models","http"].map(t => `<option value="${t}" ${m.spec?.smokeTest?.type===t?'selected':''}>${t}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label>Smoke Path</label><input id="epSmokePath" class="input mono" value="${esc(m.spec?.smokeTest?.path || '')}" placeholder="/health" /></div>
+              <div class="field"><label>Expect Contains</label><input id="epSmokeExpect" class="input mono" value="${esc(m.spec?.smokeTest?.expectContains || '')}" placeholder="391" /></div>
+            </div>
             <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px; display:flex; gap:8px; align-items:flex-start;">
               ${ICO.shield} <span>Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.</span>
             </div>
@@ -859,6 +889,7 @@
     }
 
     async function saveVllmParams(ns, name) {
+      const stType = $("epSmokeType") ? $("epSmokeType").value : "";
       await patchModel(ns, name, {
         vllm: {
           image: $("epImg").value.trim(),
@@ -868,6 +899,12 @@
           kvCacheDtype: $("epKv").value.trim(),
           reasoningParser: $("epReason").value.trim(),
           memoryRequest: $("epMem").value.trim(),
+        },
+        smokeTest: {
+          enabled: !!stType,
+          type: stType,
+          path: $("epSmokePath") ? $("epSmokePath").value.trim() : "",
+          expectContains: $("epSmokeExpect") ? $("epSmokeExpect").value.trim() : "",
         },
       });
     }
@@ -975,6 +1012,14 @@
     }
 
     // ---------------- DEPLOY / CLONE MODAL ----------------
+    function syncSmokeFields() {
+      const on = $("k8sSmoke").checked;
+      $("k8sSmokeOpts").style.opacity = on ? "1" : "0.45";
+      const t = $("k8sSmokeType").value;
+      $("k8sSmokePath").placeholder = t === "http" ? "/health" : "default";
+      $("k8sSmokeExpect").placeholder = t === "chat" ? "391" : "optional";
+    }
+
     function collectDeployFormPayload() {
       const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       if (state.deployMode === "omlx") {
@@ -1001,6 +1046,9 @@
         modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: "loaded",
         image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || 8000,
         memoryRequest: $("k8sMem").value.trim(), enableSmokeTest: $("k8sSmoke").checked,
+        smokeType: $("k8sSmokeType").value,
+        smokePath: $("k8sSmokePath").value.trim(),
+        smokeExpect: $("k8sSmokeExpect").value.trim(),
         vllm: {
           image: $("k8sImage").value.trim(), memoryRequest: $("k8sMem").value.trim(),
           gpuMemUtil: $("k8sGpuUtil").value.trim(), maxModelLen: $("k8sMaxLen").value.trim(),
@@ -1046,6 +1094,10 @@
         $("k8sPort").value = m.spec.port || c.ports?.[0]?.containerPort || 8000;
         $("k8sMem").value = c.resources?.requests?.memory || "16Gi";
         $("k8sSmoke").checked = !!m.spec.smokeTest;
+        $("k8sSmokeType").value = m.spec.smokeTest?.type || "chat";
+        $("k8sSmokePath").value = m.spec.smokeTest?.path || "";
+        $("k8sSmokeExpect").value = m.spec.smokeTest?.expectContains || "";
+        syncSmokeFields();
         $("k8sGpuUtil").value = argVal(args, "--gpu-memory-utilization");
         $("k8sMaxLen").value = argVal(args, "--max-model-len");
         $("k8sMaxSeqs").value = argVal(args, "--max-num-seqs");
