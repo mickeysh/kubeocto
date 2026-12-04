@@ -1223,6 +1223,25 @@
               <div class="field"><label>Service Name</label><input id="epSvcName" class="input mono" value="${esc(m.spec?.service?.name || '')}" placeholder="${esc(m.metadata.name)}" /></div>
               <div class="field"><label>Service Port</label><input id="epSvcPort" class="input mono" type="number" value="${m.spec?.service?.port || ''}" placeholder="${m.spec?.port || 8000}" /></div>
             </div>
+            <div style="padding-top:8px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+              <div class="grid-2">
+                <div class="field"><label>Cache Volume (<span class="mono">ModelCache</span>)</label>
+                  <select id="epCacheRef" class="input mono">
+                    <option value="">None</option>
+                    ${state.caches.filter(cc => cc.metadata.namespace === m.metadata.namespace).map(cc => {
+                      const cst = cc.status || {};
+                      const mode = (cst.accessModes || cc.spec?.storage?.accessModes || []).some(x => x.includes("Many") || x === "RWX") ? "RWX" : "RWO";
+                      return `<option value="${esc(cc.metadata.name)}" ${m.spec?.cacheRef?.name===cc.metadata.name?'selected':''}>${esc(cc.metadata.name)} (${esc(cst.capacity || cc.spec?.storage?.size || "")} · ${mode}${cst.hfTokenConfigured?" · HF Token ✓":""})</option>`;
+                    }).join("")}
+                  </select>
+                </div>
+                <div class="field"><label>Cache Mount Path</label><input id="epCachePath" class="input mono" value="${esc(m.spec?.cacheRef?.mountPath || '/cache')}" placeholder="/cache" /></div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epCacheKernels" type="checkbox" ${m.spec?.cacheRef?.mountKernels !== false ? 'checked' : ''} /> Mount Triton / vLLM / FlashInfer kernel caches</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epCacheHFToken" type="checkbox" ${m.spec?.cacheRef?.injectHFToken !== false ? 'checked' : ''} /> Inject <span class="mono">HF_TOKEN</span></label>
+              </div>
+            </div>
             <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px; display:flex; gap:8px; align-items:flex-start;">
               ${ICO.shield} <span>Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.</span>
             </div>
@@ -1292,6 +1311,13 @@
           name: $("epSvcName") ? $("epSvcName").value.trim() : "",
           port: $("epSvcPort") && $("epSvcPort").value ? Number($("epSvcPort").value) : 0,
         },
+        clearCache: $("epCacheRef") ? !$("epCacheRef").value : false,
+        cacheRef: ($("epCacheRef") && $("epCacheRef").value) ? {
+          name: $("epCacheRef").value,
+          mountPath: ($("epCachePath") && $("epCachePath").value.trim()) || "/cache",
+          mountKernels: $("epCacheKernels") ? $("epCacheKernels").checked : true,
+          injectHFToken: $("epCacheHFToken") ? $("epCacheHFToken").checked : true,
+        } : undefined,
       });
     }
 
