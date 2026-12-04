@@ -25,6 +25,7 @@ import (
 	sigyaml "sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/omlx"
 	"github.com/kubeocto/kubeocto/internal/smoke"
 )
 
@@ -75,10 +76,20 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
+	mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)
+	mux.HandleFunc("GET /api/v1/secrets", s.handleListSecrets)
+
 	mux.HandleFunc("GET /api/v1/servers", s.handleListServers)
+	mux.HandleFunc("POST /api/v1/servers", s.handleCreateServer)
+	mux.HandleFunc("POST /api/v1/servers/test", s.handleTestServer)
+	mux.HandleFunc("PATCH /api/v1/servers/{ns}/{name}", s.handlePatchServer)
+	mux.HandleFunc("DELETE /api/v1/servers/{ns}/{name}", s.handleDeleteServer)
+
 	mux.HandleFunc("GET /api/v1/models", s.handleListModels)
 	mux.HandleFunc("POST /api/v1/models", s.handleCreateModel)
+	mux.HandleFunc("POST /api/v1/models/yaml", s.handleCreateModelYAML)
 	mux.HandleFunc("GET /api/v1/models/{ns}/{name}/yaml", s.handleModelYAML)
+	mux.HandleFunc("PUT /api/v1/models/{ns}/{name}/yaml", s.handlePutModelYAML)
 	mux.HandleFunc("PATCH /api/v1/models/{ns}/{name}", s.handlePatchModel)
 	mux.HandleFunc("DELETE /api/v1/models/{ns}/{name}", s.handleDeleteModel)
 	mux.HandleFunc("POST /api/v1/models/{ns}/{name}/smoke", s.handleSmokeModel)
@@ -88,15 +99,14 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	fileServer := http.FileServer(http.FS(sub))
-	mux.Handle("/", fileServer)
+	mux.Handle("/", http.FileServer(http.FS(sub)))
 	return mux
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	v := s.Version
 	if v == "" {
-		v = "v0.2.3"
+		v = "v0.2.4"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": v})
 }
@@ -126,6 +136,88 @@ func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"namespaces": out})
 }
 
+func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	var list corev1.NodeList
+	if err := s.Client.List(r.Context(), &list); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	type nodeSummary struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+		Ready   bool   `json:"ready"`
+		Memory  string `json:"memory"`
+		Arch    string `json:"arch"`
+	}
+	out := make([]nodeSummary, 0, len(list.Items))
+	for _, n := range list.Items {
+		ready := false
+		for _, c := range n.Status.Conditions {
+			if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
+				ready = true
+				break
+			}
+		}
+		addr := ""
+		for _, a := range n.Status.Addresses {
+			if a.Type == corev1.NodeInternalIP {
+				addr = a.Address
+				break
+			}
+		}
+		mem := ""
+		if q := n.Status.Capacity.Memory(); q != nil && q.Value() > 0 {
+			mem = fmt.Sprintf("%.0f GiB", float64(q.Value())/(1024*1024*1024))
+		}
+		out = append(out, nodeSummary{
+			Name:    n.Name,
+			Address: addr,
+			Ready:   ready,
+			Memory:  mem,
+			Arch:    n.Status.NodeInfo.Architecture,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
+	ns := r.URL.Query().Get("namespace")
+	var opts []client.ListOption
+	if ns != "" && ns != "all" {
+		opts = append(opts, client.InNamespace(ns))
+	}
+	var list corev1.SecretList
+	if err := s.Client.List(r.Context(), &list, opts...); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Return secret names and key names ONLY — never secret values.
+	type secSummary struct {
+		Namespace string   `json:"namespace"`
+		Name      string   `json:"name"`
+		Keys      []string `json:"keys"`
+	}
+	out := make([]secSummary, 0, len(list.Items))
+	for _, sec := range list.Items {
+		if sec.Type == corev1.SecretTypeServiceAccountToken {
+			continue
+		}
+		keys := make([]string, 0, len(sec.Data))
+		for k := range sec.Data {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out = append(out, secSummary{Namespace: sec.Namespace, Name: sec.Name, Keys: keys})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+// ============================================================================
+// Servers CRUD & Connection Test
+// ============================================================================
+
 func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 	ns := r.URL.Query().Get("namespace")
 	var list v1alpha1.ModelServerList
@@ -145,6 +237,194 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"items": list.Items})
 }
+
+type createServerRequest struct {
+	Namespace          string `json:"namespace"`
+	Name               string `json:"name"`
+	Type               string `json:"type"` // omlx | kubernetes
+	SyncInterval       string `json:"syncInterval,omitempty"`
+	Endpoint           string `json:"endpoint,omitempty"`
+	AuthSecretName     string `json:"authSecretName,omitempty"`
+	AuthSecretKey      string `json:"authSecretKey,omitempty"`
+	DiscoverModels     bool   `json:"discoverModels,omitempty"`
+	NodeName           string `json:"nodeName,omitempty"`
+	RuntimeClassName   string `json:"runtimeClassName,omitempty"`
+	DefaultHostNetwork bool   `json:"defaultHostNetwork,omitempty"`
+}
+
+func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
+	var req createServerRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Namespace == "" || req.Name == "" || req.Type == "" {
+		writeErr(w, http.StatusBadRequest, "namespace, name, and type are required")
+		return
+	}
+	syncInt := req.SyncInterval
+	if syncInt == "" {
+		syncInt = "30s"
+	}
+
+	srv := &v1alpha1.ModelServer{
+		ObjectMeta: metav1.ObjectMeta{Name: req.Name, Namespace: req.Namespace},
+		Spec:       v1alpha1.ModelServerSpec{Type: v1alpha1.ServerType(req.Type), SyncInterval: syncInt},
+	}
+
+	switch srv.Spec.Type {
+	case v1alpha1.ServerTypeOmlx:
+		if req.Endpoint == "" {
+			writeErr(w, http.StatusBadRequest, "endpoint is required for omlx server")
+			return
+		}
+		cfg := &v1alpha1.OmlxServerConfig{
+			Endpoint:       req.Endpoint,
+			DiscoverModels: req.DiscoverModels,
+		}
+		if req.AuthSecretName != "" {
+			key := req.AuthSecretKey
+			if key == "" {
+				key = "api_key"
+			}
+			cfg.AuthSecretRef = &v1alpha1.SecretKeyRef{Name: req.AuthSecretName, Key: key}
+		}
+		srv.Spec.Omlx = cfg
+	case v1alpha1.ServerTypeKubernetes:
+		if req.NodeName == "" {
+			writeErr(w, http.StatusBadRequest, "nodeName is required for kubernetes server")
+			return
+		}
+		srv.Spec.Kubernetes = &v1alpha1.KubernetesServerConfig{
+			NodeName:           req.NodeName,
+			RuntimeClassName:   req.RuntimeClassName,
+			DefaultHostNetwork: req.DefaultHostNetwork,
+		}
+	default:
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("unsupported server type %q", req.Type))
+		return
+	}
+
+	if err := s.Client.Create(r.Context(), srv); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, srv)
+}
+
+func (s *Server) handleTestServer(w http.ResponseWriter, r *http.Request) {
+	var req createServerRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx := r.Context()
+	if req.Type == string(v1alpha1.ServerTypeOmlx) {
+		if req.Endpoint == "" {
+			writeErr(w, http.StatusBadRequest, "endpoint is required")
+			return
+		}
+		apiKey := ""
+		if req.AuthSecretName != "" && req.Namespace != "" {
+			var sec corev1.Secret
+			if err := s.Client.Get(ctx, types.NamespacedName{Namespace: req.Namespace, Name: req.AuthSecretName}, &sec); err == nil {
+				key := req.AuthSecretKey
+				if key == "" {
+					key = "api_key"
+				}
+				apiKey = string(sec.Data[key])
+			}
+		}
+		cli := omlx.NewClient(req.Endpoint, apiKey)
+		if err := cli.Health(ctx); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": fmt.Sprintf("Health check failed: %v", err)})
+			return
+		}
+		msg := fmt.Sprintf("Connected to %s", req.Endpoint)
+		if models, err := cli.ListModels(ctx); err == nil {
+			msg = fmt.Sprintf("Connected to %s (%d models found)", req.Endpoint, len(models))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+		return
+	}
+
+	var node corev1.Node
+	if err := s.Client.Get(ctx, types.NamespacedName{Name: req.NodeName}, &node); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": fmt.Sprintf("Node %q not found: %v", req.NodeName, err)})
+		return
+	}
+	ready := false
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
+			ready = true
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": ready, "message": fmt.Sprintf("Node %s ready=%v", node.Name, ready)})
+}
+
+type patchServerRequest struct {
+	SyncInterval   *string        `json:"syncInterval,omitempty"`
+	DiscoverModels *bool          `json:"discoverModels,omitempty"`
+	GlobalSettings map[string]any `json:"globalSettings,omitempty"`
+}
+
+func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var req patchServerRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var srv v1alpha1.ModelServer
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &srv); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if req.SyncInterval != nil && *req.SyncInterval != "" {
+		srv.Spec.SyncInterval = *req.SyncInterval
+	}
+	if srv.Spec.Omlx != nil {
+		if req.DiscoverModels != nil {
+			srv.Spec.Omlx.DiscoverModels = *req.DiscoverModels
+		}
+		if len(req.GlobalSettings) > 0 {
+			merged := map[string]any{}
+			if srv.Spec.Omlx.GlobalSettings != nil && len(srv.Spec.Omlx.GlobalSettings.Raw) > 0 {
+				_ = json.Unmarshal(srv.Spec.Omlx.GlobalSettings.Raw, &merged)
+			}
+			for k, v := range req.GlobalSettings {
+				merged[k] = v
+			}
+			if raw, err := json.Marshal(merged); err == nil {
+				srv.Spec.Omlx.GlobalSettings = &apiextensionsv1.JSON{Raw: raw}
+			}
+		}
+	}
+	if err := s.Client.Update(r.Context(), &srv); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, srv)
+}
+
+func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var srv v1alpha1.ModelServer
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &srv); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err := s.Client.Delete(r.Context(), &srv); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
+}
+
+// ============================================================================
+// Models CRUD, Placement Scaling & YAML Apply
+// ============================================================================
 
 func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 	ns := r.URL.Query().Get("namespace")
@@ -167,8 +447,7 @@ func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleModelYAML(w http.ResponseWriter, r *http.Request) {
-	ns := r.PathValue("ns")
-	name := r.PathValue("name")
+	ns, name := r.PathValue("ns"), r.PathValue("name")
 	var m v1alpha1.Model
 	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &m); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
@@ -191,15 +470,85 @@ func (s *Server) handleModelYAML(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
+func (s *Server) handleCreateModelYAML(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var m v1alpha1.Model
+	if err := sigyaml.Unmarshal(raw, &m); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid YAML: %v", err))
+		return
+	}
+	if m.Name == "" || m.Namespace == "" {
+		writeErr(w, http.StatusBadRequest, "metadata.name and metadata.namespace are required in YAML")
+		return
+	}
+	m.ResourceVersion = ""
+	if err := s.Client.Create(r.Context(), &m); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (s *Server) handlePutModelYAML(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var incoming v1alpha1.Model
+	if err := sigyaml.Unmarshal(raw, &incoming); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid YAML: %v", err))
+		return
+	}
+	var existing v1alpha1.Model
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &existing); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	existing.Spec = incoming.Spec
+	if incoming.Labels != nil {
+		existing.Labels = incoming.Labels
+	}
+	if incoming.Annotations != nil {
+		existing.Annotations = incoming.Annotations
+	}
+	if err := s.Client.Update(r.Context(), &existing); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, existing)
+}
+
+type vllmParams struct {
+	Image         string `json:"image,omitempty"`
+	Port          int32  `json:"port,omitempty"`
+	MemoryRequest string `json:"memoryRequest,omitempty"`
+	GpuMemUtil    string `json:"gpuMemUtil,omitempty"`
+	MaxModelLen   string `json:"maxModelLen,omitempty"`
+	MaxNumSeqs    string `json:"maxNumSeqs,omitempty"`
+	KvCacheDtype  string `json:"kvCacheDtype,omitempty"`
+	Reasoning     string `json:"reasoningParser,omitempty"`
+	ToolParser    string `json:"toolCallParser,omitempty"`
+	ExtraArgs     string `json:"extraArgs,omitempty"`
+	MemGuardGiB   int    `json:"memGuardGiB,omitempty"`
+	ModelsHostDir string `json:"modelsHostDir,omitempty"`
+}
+
 type patchModelRequest struct {
-	State    *v1alpha1.ModelState `json:"state,omitempty"`
-	Pinned   *bool                `json:"pinned,omitempty"`
-	Settings map[string]any       `json:"settings,omitempty"`
+	State      *v1alpha1.ModelState `json:"state,omitempty"`
+	ServerRefs []string             `json:"serverRefs,omitempty"`
+	Pinned     *bool                `json:"pinned,omitempty"`
+	Settings   map[string]any       `json:"settings,omitempty"`
+	VLLM       *vllmParams          `json:"vllm,omitempty"`
 }
 
 func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
-	ns := r.PathValue("ns")
-	name := r.PathValue("name")
+	ns, name := r.PathValue("ns"), r.PathValue("name")
 
 	var req patchModelRequest
 	if err := decodeJSON(r.Body, &req); err != nil {
@@ -221,6 +570,11 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid state %q", *req.State))
 			return
 		}
+	}
+
+	if len(req.ServerRefs) > 0 {
+		m.Spec.ServerRef = ""
+		m.Spec.ServerRefs = req.ServerRefs
 	}
 
 	if req.Pinned != nil || len(req.Settings) > 0 {
@@ -248,6 +602,39 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.VLLM != nil && m.Spec.Kubernetes != nil && len(m.Spec.Kubernetes.Template.Spec.Containers) > 0 {
+		c := &m.Spec.Kubernetes.Template.Spec.Containers[0]
+		if req.VLLM.Image != "" {
+			c.Image = req.VLLM.Image
+		}
+		if req.VLLM.MemoryRequest != "" {
+			if q, err := resource.ParseQuantity(req.VLLM.MemoryRequest); err == nil {
+				if c.Resources.Requests == nil {
+					c.Resources.Requests = corev1.ResourceList{}
+				}
+				c.Resources.Requests[corev1.ResourceMemory] = q
+			}
+		}
+		applyFlag := func(flag, val string) {
+			if val == "" {
+				return
+			}
+			for i := 0; i < len(c.Args); i++ {
+				if c.Args[i] == flag && i+1 < len(c.Args) {
+					c.Args[i+1] = val
+					return
+				}
+			}
+			c.Args = append(c.Args, flag, val)
+		}
+		applyFlag("--gpu-memory-utilization", req.VLLM.GpuMemUtil)
+		applyFlag("--max-model-len", req.VLLM.MaxModelLen)
+		applyFlag("--max-num-seqs", req.VLLM.MaxNumSeqs)
+		applyFlag("--kv-cache-dtype", req.VLLM.KvCacheDtype)
+		applyFlag("--reasoning-parser", req.VLLM.Reasoning)
+		applyFlag("--tool-call-parser", req.VLLM.ToolParser)
+	}
+
 	if err := s.Client.Update(r.Context(), &m); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -256,19 +643,23 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 }
 
 type createModelRequest struct {
-	Namespace              string   `json:"namespace"`
-	Name                   string   `json:"name"`
-	Engine                 string   `json:"engine"`
-	ModelID                string   `json:"modelId"`
-	ServerRefs             []string `json:"serverRefs"`
-	State                  string   `json:"state"`
-	HFRepo                 string   `json:"hfRepo,omitempty"`
-	Pinned                 bool     `json:"pinned,omitempty"`
-	DeleteFromDiskOnDelete bool     `json:"deleteFromDiskOnDelete,omitempty"`
-	Image                  string   `json:"image,omitempty"`
-	Port                   int32    `json:"port,omitempty"`
-	MemoryRequest          string   `json:"memoryRequest,omitempty"`
-	EnableSmokeTest        bool     `json:"enableSmokeTest,omitempty"`
+	Namespace              string         `json:"namespace"`
+	Name                   string         `json:"name"`
+	Engine                 string         `json:"engine"`
+	ModelID                string         `json:"modelId"`
+	ServerRefs             []string       `json:"serverRefs"`
+	State                  string         `json:"state"`
+	HFRepo                 string         `json:"hfRepo,omitempty"`
+	Pinned                 bool           `json:"pinned,omitempty"`
+	DeleteFromDiskOnDelete bool           `json:"deleteFromDiskOnDelete,omitempty"`
+	OmlxSettings           map[string]any `json:"omlxSettings,omitempty"`
+	Image                  string         `json:"image,omitempty"`
+	Port                   int32          `json:"port,omitempty"`
+	MemoryRequest          string         `json:"memoryRequest,omitempty"`
+	EnableSmokeTest        bool           `json:"enableSmokeTest,omitempty"`
+	SmokeType              string         `json:"smokeType,omitempty"`
+	SmokeExpect            string         `json:"smokeExpect,omitempty"`
+	VLLM                   *vllmParams    `json:"vllm,omitempty"`
 }
 
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
@@ -288,10 +679,7 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m := &v1alpha1.Model{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      req.Name,
-			Namespace: req.Namespace,
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: req.Name, Namespace: req.Namespace},
 		Spec: v1alpha1.ModelSpec{
 			Engine:     req.Engine,
 			ModelID:    req.ModelID,
@@ -303,51 +691,122 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 
 	if req.Engine == "omlx" {
 		p := req.Pinned
-		m.Spec.Omlx = &v1alpha1.OmlxModelConfig{
+		cfg := &v1alpha1.OmlxModelConfig{
 			HFRepo:                 req.HFRepo,
 			Pinned:                 &p,
 			DeleteFromDiskOnDelete: req.DeleteFromDiskOnDelete,
 		}
+		if len(req.OmlxSettings) > 0 {
+			if raw, err := json.Marshal(req.OmlxSettings); err == nil {
+				cfg.Settings = &apiextensionsv1.JSON{Raw: raw}
+			}
+		}
+		m.Spec.Omlx = cfg
 	} else {
 		port := req.Port
 		if port <= 0 {
 			port = 8000
 		}
 		img := req.Image
+		if req.VLLM != nil && req.VLLM.Image != "" {
+			img = req.VLLM.Image
+		}
 		if img == "" {
 			img = "vllm/vllm-openai:latest"
 		}
+		modelArg := req.ModelID
+		if req.VLLM != nil && req.VLLM.ModelsHostDir != "" {
+			modelArg = "/models"
+		}
+		args := []string{modelArg, "--served-model-name", req.ModelID, "--host", "0.0.0.0", "--port", fmt.Sprintf("%d", port)}
+		if req.VLLM != nil {
+			addArg := func(k, v string) {
+				if v != "" {
+					args = append(args, k, v)
+				}
+			}
+			addArg("--gpu-memory-utilization", req.VLLM.GpuMemUtil)
+			addArg("--max-model-len", req.VLLM.MaxModelLen)
+			addArg("--max-num-seqs", req.VLLM.MaxNumSeqs)
+			addArg("--kv-cache-dtype", req.VLLM.KvCacheDtype)
+			addArg("--reasoning-parser", req.VLLM.Reasoning)
+			if req.VLLM.ToolParser != "" {
+				args = append(args, "--enable-auto-tool-choice", "--tool-call-parser", req.VLLM.ToolParser)
+			}
+			for _, line := range strings.Split(req.VLLM.ExtraArgs, "\n") {
+				line = strings.TrimSpace(line)
+				if line != "" {
+					args = append(args, strings.Fields(line)...)
+				}
+			}
+		}
+
 		container := corev1.Container{
-			Name:  "vllm",
-			Image: img,
-			Args:  []string{"--model", req.ModelID, "--served-model-name", req.ModelID, "--host", "0.0.0.0", "--port", fmt.Sprintf("%d", port)},
-			Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: port}},
+			Name:    "vllm",
+			Image:   img,
+			Command: []string{"vllm", "serve"},
+			Args:    args,
+			Ports:   []corev1.ContainerPort{{Name: "http", ContainerPort: port}},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler: corev1.ProbeHandler{
-					HTTPGet: &corev1.HTTPGetAction{Path: "/health", Port: intstr.FromInt32(port)},
-				},
+				ProbeHandler:  corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health", Port: intstr.FromInt32(port)}},
 				PeriodSeconds: 10,
 			},
 		}
-		if req.MemoryRequest != "" {
-			if q, err := resource.ParseQuantity(req.MemoryRequest); err == nil {
+		memReq := req.MemoryRequest
+		if req.VLLM != nil && req.VLLM.MemoryRequest != "" {
+			memReq = req.VLLM.MemoryRequest
+		}
+		if memReq != "" {
+			if q, err := resource.ParseQuantity(memReq); err == nil {
 				container.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: q}
 			}
 		}
+
+		podSpec := corev1.PodSpec{Containers: []corev1.Container{container}}
+		if req.VLLM != nil && req.VLLM.ModelsHostDir != "" {
+			dirType := corev1.HostPathDirectory
+			podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
+				Name:         "models",
+				VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: req.VLLM.ModelsHostDir, Type: &dirType}},
+			})
+			podSpec.Containers[0].VolumeMounts = append(podSpec.Containers[0].VolumeMounts, corev1.VolumeMount{
+				Name: "models", MountPath: "/models", ReadOnly: true,
+			})
+		}
+		if req.VLLM != nil && req.VLLM.MemGuardGiB > 0 {
+			priv := true
+			podSpec.InitContainers = append(podSpec.InitContainers, corev1.Container{
+				Name:            "mem-guard",
+				Image:           img,
+				ImagePullPolicy: corev1.PullIfNotPresent,
+				SecurityContext: &corev1.SecurityContext{Privileged: &priv},
+				Command: []string{
+					"sh", "-c",
+					fmt.Sprintf("sync; echo 3 > /proc/sys/vm/drop_caches; sleep 3; a=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo); echo \"MemAvailable $a GiB (need %d)\"; [ $a -ge %d ] || exit 1", req.VLLM.MemGuardGiB, req.VLLM.MemGuardGiB),
+				},
+			})
+		}
+
 		m.Spec.Port = port
 		m.Spec.Kubernetes = &v1alpha1.KubernetesModelConfig{
 			Strategy: &appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
-			Template: corev1.PodTemplateSpec{
-				Spec: corev1.PodSpec{Containers: []corev1.Container{container}},
-			},
+			Template: corev1.PodTemplateSpec{Spec: podSpec},
 		}
 		if req.EnableSmokeTest {
 			rb := true
+			stType := req.SmokeType
+			if stType == "" {
+				stType = "chat"
+			}
+			expect := req.SmokeExpect
+			if expect == "" && stType == "chat" {
+				expect = "391"
+			}
 			m.Spec.SmokeTest = &v1alpha1.SmokeTestSpec{
-				Type:              "chat",
+				Type:              stType,
 				Prompt:            "What is 17*23? Answer with the number only.",
 				MaxTokens:         256,
-				ExpectContains:    "391",
+				ExpectContains:    expect,
 				Timeout:           "120s",
 				RollbackOnFailure: &rb,
 			}
@@ -362,8 +821,7 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
-	ns := r.PathValue("ns")
-	name := r.PathValue("name")
+	ns, name := r.PathValue("ns"), r.PathValue("name")
 	var m v1alpha1.Model
 	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &m); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
@@ -377,8 +835,7 @@ func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSmokeModel(w http.ResponseWriter, r *http.Request) {
-	ns := r.PathValue("ns")
-	name := r.PathValue("name")
+	ns, name := r.PathValue("ns"), r.PathValue("name")
 	ctx := r.Context()
 
 	var m v1alpha1.Model
@@ -443,7 +900,6 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var items []activityEntry
-
 	var mdls v1alpha1.ModelList
 	if err := s.Client.List(r.Context(), &mdls, opts...); err == nil {
 		for _, m := range mdls.Items {

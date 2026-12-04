@@ -150,10 +150,12 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	var firstErrMsg string
 	var kvSum float64
 	var kvCount int
+	desiredDeps := make(map[string]struct{}, len(servers))
 
 	for i := range servers {
 		srv := &servers[i]
 		depName := deploymentNameFor(model, srv.Name)
+		desiredDeps[depName] = struct{}{}
 		nodeName := ""
 		if srv.Spec.Kubernetes != nil {
 			nodeName = srv.Spec.Kubernetes.NodeName
@@ -431,6 +433,20 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			SmokeStatus:    smokeStatus,
 			Message:        "Deployment ready",
 		})
+	}
+
+	// Clean up orphaned Deployments previously managed by this Model whose server was removed from serverRefs.
+	var depList appsv1.DeploymentList
+	if err := r.List(ctx, &depList, client.InNamespace(model.Namespace)); err == nil {
+		for i := range depList.Items {
+			d := &depList.Items[i]
+			if d.Annotations[annManagedBy] == "kubeocto" && d.Annotations[annModelOwner] == model.Name {
+				if _, keep := desiredDeps[d.Name]; !keep {
+					logger.Info("deleting orphaned Deployment after serverRef removal", "model", model.Name, "deployment", d.Name)
+					_ = r.Delete(ctx, d)
+				}
+			}
+		}
 	}
 
 	// Aggregate ModelStatus.

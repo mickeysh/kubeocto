@@ -14,27 +14,25 @@ jobs:
     name: Verify Tests & Chart
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
           cache: true
-      - uses: azure/setup-helm@v4
-        with:
-          version: "v3.17.1"
+      - name: Install Helm 3
+        run: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
       - run: go test -race ./...
       - run: diff -ru config/crd/ charts/kubeocto/crds/
       - run: helm lint charts/kubeocto
 
   publish:
-    name: Publish Multi-Arch Image & GitHub Release
+    name: Publish Multi-Arch Image, OCI Chart & GitHub Release
     needs: [verify]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
-        with:
-          version: "v3.17.1"
+      - uses: actions/checkout@v5
+      - name: Install Helm 3
+        run: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Log in to GHCR
@@ -60,10 +58,14 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-      - name: Package Helm chart
+      - name: Package & push OCI Helm chart to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p dist
           helm package charts/kubeocto -d dist
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push dist/*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:

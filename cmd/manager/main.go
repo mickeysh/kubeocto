@@ -77,7 +77,7 @@ func main() {
 	if uiAddr != "" && uiAddr != "0" {
 		if err := mgr.Add(&ui.Server{
 			Addr:    uiAddr,
-			Version: "v0.2.3",
+			Version: "v0.2.4",
 			Client:  mgr.GetClient(),
 		}); err != nil {
 			setupLog.Error(err, "unable to add Web UI server")

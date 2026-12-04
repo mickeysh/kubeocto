@@ -1,4 +1,4 @@
-IMG ?= ghcr.io/kubeocto/kubeocto:v0.2.3
+IMG ?= ghcr.io/mickeysh/kubeocto:v0.2.4
 PLATFORM ?= linux/amd64
 
 .PHONY: test tidy sync-crds helm-lint docker-build docker-push install-crds deploy

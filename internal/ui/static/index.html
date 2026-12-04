@@ -7,104 +7,46 @@
   <link rel="icon" href="/favicon.ico" />
   <style>
     :root {
-      --bg: #F5F7FA;
-      --surface: #FFFFFF;
-      --surface-alt: #EEF2F7;
-      --border: #DCE3EE;
-      --text: #181F36;
-      --muted: #5A6785;
-      --teal: #2A929D;
-      --teal-dark: #20757E;
-      --teal-soft: #E6F4F6;
-      --orange: #DF6220;
-      --orange-dark: #BF5016;
-      --orange-soft: #FDF0E8;
-      --navy: #181F36;
-      --success: #168A62;
-      --success-soft: #E6F6F0;
-      --warn: #B86E14;
-      --warn-soft: #FEF4E6;
-      --err: #C83737;
-      --err-soft: #FCEAEA;
-      --code-bg: #181F36;
-      --code-fg: #E6EEF8;
+      --bg: #F5F7FA; --surface: #FFFFFF; --surface-alt: #EEF2F7; --border: #DCE3EE;
+      --text: #181F36; --muted: #5A6785; --teal: #2A929D; --teal-dark: #20757E; --teal-soft: #E6F4F6;
+      --orange: #DF6220; --orange-dark: #BF5016; --orange-soft: #FDF0E8; --navy: #181F36;
+      --success: #168A62; --success-soft: #E6F6F0; --warn: #B86E14; --warn-soft: #FEF4E6;
+      --err: #C83737; --err-soft: #FCEAEA; --code-bg: #181F36; --code-fg: #E6EEF8;
       --shadow: 0 1px 2px rgba(24,31,54,0.06);
     }
     body.dark {
-      --bg: #121728;
-      --surface: #181F36;
-      --surface-alt: #202946;
-      --border: #2C375B;
-      --text: #EDF2FA;
-      --muted: #93A1C6;
-      --teal: #34ABB8;
-      --teal-dark: #2A929D;
-      --teal-soft: rgba(42,146,157,0.18);
-      --orange: #EC7333;
-      --orange-dark: #DF6220;
-      --orange-soft: rgba(223,98,32,0.18);
-      --navy: #0E1322;
-      --success: #34C38F;
-      --success-soft: rgba(52,195,143,0.16);
-      --warn: #F0A942;
-      --warn-soft: rgba(240,169,66,0.16);
-      --err: #F16A6A;
-      --err-soft: rgba(241,106,106,0.16);
-      --code-bg: #0E1322;
-      --code-fg: #E6EEF8;
+      --bg: #121728; --surface: #181F36; --surface-alt: #202946; --border: #2C375B;
+      --text: #EDF2FA; --muted: #93A1C6; --teal: #34ABB8; --teal-dark: #2A929D; --teal-soft: rgba(42,146,157,0.18);
+      --orange: #EC7333; --orange-dark: #DF6220; --orange-soft: rgba(223,98,32,0.18); --navy: #0E1322;
+      --success: #34C38F; --success-soft: rgba(52,195,143,0.16); --warn: #F0A942; --warn-soft: rgba(240,169,66,0.16);
+      --err: #F16A6A; --err-soft: rgba(241,106,106,0.16); --code-bg: #0E1322; --code-fg: #E6EEF8;
       --shadow: 0 1px 3px rgba(0,0,0,0.3);
     }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      font-size: 14px;
-      background: var(--bg);
-      color: var(--text);
-      -webkit-font-smoothing: antialiased;
-      transition: background 0.15s, color 0.15s;
-    }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; font-size: 14px; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; transition: background 0.15s, color 0.15s; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
     .container { max-width: 1280px; margin: 0 auto; padding: 0 20px; }
-    header {
-      position: sticky; top: 0; z-index: 30;
-      background: var(--surface); border-bottom: 1px solid var(--border);
-    }
+    header { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--border); }
     .topbar { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .brand img { height: 34px; width: auto; display: block; }
-    .live-badge {
-      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500;
-      padding: 4px 10px; border-radius: 999px; background: var(--teal-soft); color: var(--teal);
-    }
+    .live-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--teal-soft); color: var(--teal); }
     .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
     .pulse { animation: pulse 2s infinite; }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
     .actions { display: flex; align-items: center; gap: 8px; }
-
-    button, select, input {
-      font: inherit; color: var(--text);
-    }
-    .input {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-      padding: 6px 10px; font-size: 12px;
-    }
+    button, select, input, textarea { font: inherit; color: var(--text); }
+    .input { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
     .input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      border-radius: 8px; font-size: 12px; font-weight: 600; padding: 7px 12px;
-      cursor: pointer; border: 1px solid transparent; transition: all 0.12s;
-    }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; font-size: 12px; font-weight: 600; padding: 7px 12px; cursor: pointer; border: 1px solid transparent; transition: all 0.12s; }
     .btn-teal { background: var(--teal); color: #fff; }
     .btn-teal:hover { background: var(--teal-dark); }
     .btn-orange { background: var(--orange); color: #fff; }
     .btn-orange:hover { background: var(--orange-dark); }
     .btn-ghost { background: transparent; border-color: var(--border); color: var(--text); font-weight: 500; }
     .btn-ghost:hover { background: var(--surface-alt); }
-    .btn-danger { background: var(--err-soft); color: var(--err); border-color: transparent; }
-    .btn-danger:hover { filter: brightness(0.95); }
+    .btn-danger { background: var(--err-soft); color: var(--err); }
     .btn-sm { padding: 4px 10px; font-size: 12px; }
-
     main { padding: 20px 0 48px; display: flex; flex-direction: column; gap: 20px; }
     .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
     @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -114,34 +56,17 @@
     .kpi-label { font-size: 12px; color: var(--muted); font-weight: 500; }
     .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
     .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-
-    .tabs-bar {
-      display: flex; align-items: center; justify-content: space-between;
-      border-bottom: 1px solid var(--border); gap: 12px; overflow-x: auto;
-    }
+    .tabs-bar { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); gap: 12px; overflow-x: auto; }
     .tabs { display: flex; gap: 22px; white-space: nowrap; }
-    .tab {
-      background: none; border: none; border-bottom: 2px solid transparent;
-      padding: 10px 2px; font-size: 14px; font-weight: 500; color: var(--muted);
-      cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
-    }
+    .tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 10px 2px; font-size: 14px; font-weight: 500; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
     .tab:hover { color: var(--text); }
     .tab.active { color: var(--teal); border-bottom-color: var(--teal); font-weight: 600; }
-    .count-pill {
-      font-size: 12px; padding: 1px 8px; border-radius: 999px;
-      background: var(--surface-alt); color: var(--muted);
-    }
+    .count-pill { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--surface-alt); color: var(--muted); }
     .tab.active .count-pill { background: var(--teal-soft); color: var(--teal); }
-
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
     .pills { display: flex; flex-wrap: wrap; gap: 6px; }
-    .pill {
-      font-size: 12px; font-weight: 500; padding: 5px 12px; border-radius: 999px;
-      border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer;
-    }
-    .pill:hover { border-color: var(--teal); color: var(--text); }
+    .pill { font-size: 12px; font-weight: 500; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
     .pill.active { background: var(--teal); border-color: var(--teal); color: #fff; }
-
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     thead tr { background: var(--surface-alt); border-bottom: 1px solid var(--border); }
@@ -150,70 +75,46 @@
     tbody tr:last-child td { border-bottom: none; }
     tbody tr { cursor: pointer; transition: background 0.1s; }
     tbody tr:hover { background: var(--surface-alt); }
-
-    .badge {
-      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
-      padding: 3px 9px; border-radius: 999px; white-space: nowrap;
-    }
-    .tag {
-      display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500;
-      padding: 2px 8px; border-radius: 6px; white-space: nowrap;
-    }
+    .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+    .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
     .kv-bar { display: flex; align-items: center; gap: 8px; }
     .bar-track { width: 52px; height: 6px; border-radius: 999px; background: var(--surface-alt); overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 999px; }
-
     .servers-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
     @media (max-width: 1024px) { .servers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 640px) { .servers-grid { grid-template-columns: 1fr; } }
-    .srv-card { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+    .srv-card { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; cursor: pointer; }
+    .srv-card:hover { border-color: var(--teal); }
     .srv-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; border-radius: 8px; background: var(--surface-alt); font-size: 12px; }
-    .chip {
-      font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border);
-      background: transparent; color: var(--muted); cursor: pointer;
-    }
+    .chip { font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
     .chip.loaded { background: var(--teal-soft); color: var(--teal); border-color: transparent; }
-
     .activity-item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
     .activity-item:last-child { border-bottom: none; padding-bottom: 0; }
-    .activity-item:first-child { padding-top: 0; }
-
     .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); z-index: 40; display: none; }
     .backdrop.open { display: block; }
-    .drawer {
-      position: fixed; top: 0; right: 0; bottom: 0; width: 100%; max-width: 480px; z-index: 50;
-      background: var(--surface); border-left: 1px solid var(--border);
-      box-shadow: -12px 0 32px rgba(0,0,0,0.18);
-      transform: translateX(100%); transition: transform 0.2s ease;
-      display: flex; flex-direction: column;
-    }
+    .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 100%; max-width: 560px; z-index: 50; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 32px rgba(0,0,0,0.18); transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
     .drawer.open { transform: translateX(0); }
     .drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .drawer-body { padding: 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
-    pre.yaml {
-      margin: 0; padding: 14px; border-radius: 10px; background: var(--code-bg); color: var(--code-fg);
-      font-size: 12px; line-height: 1.5; overflow-x: auto;
-    }
-
-    .modal-wrap {
-      position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 60;
-      display: none; align-items: center; justify-content: center; padding: 16px;
-    }
+    textarea.yaml { width: 100%; padding: 14px; border-radius: 10px; background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border); font-size: 12px; line-height: 1.5; resize: vertical; }
+    .modal-wrap { position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 60; display: none; align-items: center; justify-content: center; padding: 16px; }
     .modal-wrap.open { display: flex; }
-    .modal { width: 100%; max-width: 520px; overflow: hidden; }
-    .modal-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
-    .modal-body { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-    .modal-foot { padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-alt); display: flex; justify-content: flex-end; gap: 8px; }
+    .modal { width: 100%; max-width: 640px; max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; }
+    .modal-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .modal-body { padding: 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+    .modal-foot { padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-alt); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
     .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
     .field .input { width: 100%; }
-
-    .toast {
-      position: fixed; bottom: 20px; right: 20px; z-index: 70;
-      background: var(--navy); color: #fff; font-size: 12px; font-weight: 500;
-      padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.25);
-      display: none; align-items: center; gap: 8px;
-    }
+    details.acc { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface); }
+    details.acc summary { cursor: pointer; font-size: 12px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; list-style: none; }
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .seg button { border: none; padding: 5px 10px; font-size: 12px; cursor: pointer; background: var(--surface); color: var(--muted); font-weight: 600; }
+    .seg button.on { background: var(--teal); color: #fff; }
+    .srv-row { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); cursor: pointer; font-size: 12px; }
+    .srv-row.checked { border-color: var(--teal); background: var(--teal-soft); }
+    .toast { position: fixed; bottom: 20px; right: 20px; z-index: 70; background: var(--navy); color: #fff; font-size: 12px; font-weight: 500; padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.25); display: none; align-items: center; gap: 8px; }
     .toast.show { display: inline-flex; }
     .hidden { display: none !important; }
     .muted { color: var(--muted); }
@@ -227,15 +128,14 @@
         <img src="/logo-horizontal.png" alt="KubeOcto" />
         <span class="live-badge">
           <span class="dot pulse" style="background:var(--teal);"></span>
-          <span id="versionLabel">v0.2.3</span> · Live
+          <span id="versionLabel">v0.2.4</span> · Live
         </span>
       </div>
       <div class="actions">
-        <select id="nsSelect" class="input mono" aria-label="Namespace">
-          <option value="all">ns: all</option>
-        </select>
-        <button id="refreshBtn" class="btn btn-ghost" title="Refresh now">↻</button>
+        <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
+        <button id="refreshBtn" class="btn btn-ghost" title="Refresh">↻</button>
         <button id="themeBtn" class="btn btn-ghost" title="Toggle theme">🌙</button>
+        <button id="addServerBtn" class="btn btn-teal">＋ Add Server</button>
         <button id="deployBtn" class="btn btn-orange">＋ Deploy Model</button>
       </div>
     </div>
@@ -273,14 +173,7 @@
           <table>
             <thead>
               <tr>
-                <th>Model</th>
-                <th>Engine</th>
-                <th>Server(s)</th>
-                <th>Phase</th>
-                <th>Smoke</th>
-                <th>Size</th>
-                <th>KV%</th>
-                <th style="text-align:right;">Actions</th>
+                <th>Model</th><th>Engine</th><th>Server(s)</th><th>Phase</th><th>Smoke</th><th>Size</th><th>KV%</th><th style="text-align:right;">Actions</th>
               </tr>
             </thead>
             <tbody id="modelsBody"></tbody>
@@ -298,7 +191,7 @@
     </section>
   </main>
 
-  <!-- Slide-over Model Inspector -->
+  <!-- Slide-over Inspector (Model or Server) -->
   <div id="backdrop" class="backdrop"></div>
   <aside id="drawer" class="drawer">
     <div class="drawer-head">
@@ -309,100 +202,150 @@
           <div id="drawerSub" class="mono muted truncate" style="font-size:12px;"></div>
         </div>
       </div>
-      <button id="closeDrawer" class="btn btn-ghost btn-sm">✕</button>
+      <div style="display:flex; gap:6px;">
+        <button id="drawerCloneBtn" class="btn btn-ghost btn-sm hidden">⧉ Clone</button>
+        <button id="closeDrawer" class="btn btn-ghost btn-sm">✕</button>
+      </div>
     </div>
-    <div class="tabs-bar" style="padding:0 20px;">
-      <nav class="tabs">
-        <button class="tab active dtab" data-dtab="controls" style="font-size:13px;">Controls &amp; Config</button>
-        <button class="tab dtab" data-dtab="yaml" style="font-size:13px;">CRD YAML</button>
-      </nav>
-    </div>
+    <div id="drawerTabsBar" class="tabs-bar" style="padding:0 20px;"></div>
     <div id="drawerBody" class="drawer-body"></div>
   </aside>
 
-  <!-- Deploy Model Modal -->
-  <div id="modalWrap" class="modal-wrap">
-    <div class="card modal">
+  <!-- ADD SERVER MODAL -->
+  <div id="srvModalWrap" class="modal-wrap">
+    <div class="card modal" style="max-width:520px;">
       <div class="modal-head">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <img src="/icon-color.png" alt="" style="width:26px; height:26px;" />
-          <strong>Deploy New Model</strong>
-        </div>
-        <button id="closeModal" class="btn btn-ghost btn-sm">✕</button>
+        <div style="display:flex; align-items:center; gap:10px;"><img src="/icon-color.png" alt="" style="width:26px; height:26px;" /><strong>Add ModelServer</strong></div>
+        <button onclick="closeSrvModal()" class="btn btn-ghost btn-sm">✕</button>
       </div>
       <div class="modal-body">
         <div class="grid-2">
-          <button id="modeOmlx" class="btn btn-teal"> Apple Silicon (oMLX)</button>
-          <button id="modeK8s" class="btn btn-ghost">☸ Kubernetes GPU (vLLM)</button>
+          <button id="srvModeOmlx" onclick="setSrvMode('omlx')" class="btn btn-teal"> Apple Silicon (oMLX)</button>
+          <button id="srvModeK8s" onclick="setSrvMode('kubernetes')" class="btn btn-ghost">☸ Kubernetes GPU Node</button>
         </div>
-
-        <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
-          <div class="field">
-            <label>HuggingFace Repo ID</label>
-            <input id="omlxRepo" class="input mono" placeholder="mlx-community/SmolLM2-135M-Instruct-8bit" />
-          </div>
+        <div class="grid-2">
+          <div class="field"><label>Server Name</label><input id="nsrvName" class="input mono" placeholder="mac-studio-2" /></div>
+          <div class="field"><label>Sync Interval</label><input id="nsrvSync" class="input mono" value="30s" /></div>
+        </div>
+        <div id="nsrvOmlxBox" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="field"><label>oMLX Endpoint URL</label><input id="nsrvEndpoint" class="input mono" placeholder="http://192.168.1.50:8005" /></div>
           <div class="grid-2">
-            <div class="field">
-              <label>Resource Name (optional)</label>
-              <input id="omlxName" class="input mono" placeholder="auto-generated" />
-            </div>
-            <div class="field">
-              <label>Target oMLX Server</label>
-              <select id="omlxServer" class="input"></select>
-            </div>
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label>Desired State</label>
-              <select id="omlxState" class="input">
-                <option value="loaded">loaded (warm in memory)</option>
-                <option value="on-demand">on-demand</option>
-              </select>
-            </div>
-            <div style="display:flex; flex-direction:column; justify-content:flex-end; gap:6px; font-size:12px;">
-              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="omlxPinned" type="checkbox" /> Pin in memory</label>
-              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="omlxDelDisk" type="checkbox" /> Delete weights on CR delete</label>
+            <div class="field"><label>Auth Secret (optional)</label><select id="nsrvSecret" class="input mono"></select></div>
+            <div style="display:flex; align-items:flex-end; padding-bottom:6px; font-size:12px;">
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="nsrvDiscover" type="checkbox" checked /> Discover unmanaged models</label>
             </div>
           </div>
         </div>
+        <div id="nsrvK8sBox" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="field"><label>Kubernetes Node</label><select id="nsrvNode" class="input mono"></select></div>
+          <div class="grid-2">
+            <div class="field"><label>RuntimeClass</label><input id="nsrvRuntime" class="input mono" value="nvidia" /></div>
+            <div style="display:flex; align-items:flex-end; padding-bottom:6px; font-size:12px;">
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="nsrvHostNet" type="checkbox" checked /> defaultHostNetwork</label>
+            </div>
+          </div>
+        </div>
+        <div id="srvTestOut" class="hidden mono" style="font-size:12px; padding:10px; border-radius:8px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="testNewServer()" class="btn btn-ghost">⚡ Test Connection</button>
+        <div style="display:flex; gap:8px;">
+          <button onclick="closeSrvModal()" class="btn btn-ghost">Cancel</button>
+          <button onclick="submitNewServer()" class="btn btn-teal">Create ModelServer</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
-        <div id="formK8s" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+  <!-- DEPLOY / CLONE MODEL MODAL -->
+  <div id="modalWrap" class="modal-wrap">
+    <div class="card modal">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:10px;"><img src="/icon-color.png" alt="" style="width:26px; height:26px;" /><strong id="deployTitle">Deploy New Model</strong></div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <div class="seg">
+            <button id="dmBtnForm" class="on" onclick="setDeployView('form')">Form</button>
+            <button id="dmBtnYaml" onclick="setDeployView('yaml')">Raw YAML</button>
+          </div>
+          <button onclick="closeModal()" class="btn btn-ghost btn-sm">✕</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="dmFormPane" style="display:flex; flex-direction:column; gap:12px;">
           <div class="grid-2">
-            <div class="field">
-              <label>Resource Name</label>
-              <input id="k8sName" class="input mono" placeholder="my-vllm-model" />
-            </div>
-            <div class="field">
-              <label>Served Model ID</label>
-              <input id="k8sModelId" class="input mono" placeholder="Qwen/Qwen3-8B" />
-            </div>
+            <button id="modeOmlx" class="btn btn-teal" onclick="setDeployMode('omlx')"> Apple Silicon (oMLX)</button>
+            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">⚡ Kubernetes GPU (vLLM)</button>
           </div>
-          <div class="field">
-            <label>Container Image</label>
-            <input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" />
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label>HTTP Port</label>
-              <input id="k8sPort" class="input mono" type="number" value="8000" />
+
+          <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="grid-2">
+              <div class="field"><label>HuggingFace Repo ID</label><input id="omlxRepo" class="input mono" placeholder="mlx-community/SmolLM2-135M-Instruct-8bit" /></div>
+              <div class="field"><label>Resource Name (optional)</label><input id="omlxName" class="input mono" placeholder="auto-generated" /></div>
             </div>
-            <div class="field">
-              <label>Memory Request</label>
-              <input id="k8sMem" class="input mono" value="16Gi" />
+            <div class="grid-2">
+              <div class="field"><label>Target oMLX Server</label><select id="omlxServer" class="input mono"></select></div>
+              <div class="field"><label>Desired State</label><select id="omlxState" class="input"><option value="loaded">loaded</option><option value="on-demand">on-demand</option></select></div>
             </div>
+            <details class="acc">
+              <summary><span>▸ oMLX Parameters</span><span class="mono muted">optional</span></summary>
+              <div class="grid-3" style="margin-top:10px;">
+                <div class="field"><label>max_context_window</label><input id="omlxCtx" class="input mono" type="number" placeholder="32768" /></div>
+                <div class="field"><label>ttl_seconds</label><input id="omlxTtl" class="input mono" type="number" placeholder="1800" /></div>
+                <div class="field"><label>temperature</label><input id="omlxTemp" class="input mono" type="number" step="0.1" placeholder="0.7" /></div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:14px; margin-top:10px; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="omlxPinned" type="checkbox" /> pinned</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="omlxThink" type="checkbox" /> enable_thinking</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="omlxSsd" type="checkbox" /> qwen4_ple_ssd_offload</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="omlxDelDisk" type="checkbox" /> deleteFromDiskOnDelete</label>
+              </div>
+            </details>
           </div>
-          <div class="field">
-            <label>Target Kubernetes Servers</label>
-            <div id="k8sServersBox" style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;"></div>
+
+          <div id="formK8s" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="grid-2">
+              <div class="field"><label>Resource Name</label><input id="k8sName" class="input mono" placeholder="my-vllm-model" /></div>
+              <div class="field"><label>Served Model ID</label><input id="k8sModelId" class="input mono" placeholder="Qwen/Qwen3-8B" /></div>
+            </div>
+            <div class="grid-3">
+              <div class="field" style="grid-column: span 2;"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
+              <div class="field"><label>Port / Mem</label><div style="display:flex; gap:6px;"><input id="k8sPort" class="input mono" type="number" value="8000" style="width:74px;" /><input id="k8sMem" class="input mono" value="16Gi" /></div></div>
+            </div>
+            <div class="field"><label>Target GPU Servers</label><div id="k8sServersBox" style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;"></div></div>
+            <details class="acc" open>
+              <summary><span>▸ vLLM Arguments</span><span class="mono" style="color:var(--teal);">builds args[]</span></summary>
+              <div class="grid-3" style="margin-top:10px;">
+                <div class="field"><label>--gpu-mem-util</label><input id="k8sGpuUtil" class="input mono" placeholder="0.45" /></div>
+                <div class="field"><label>--max-model-len</label><input id="k8sMaxLen" class="input mono" placeholder="65536" /></div>
+                <div class="field"><label>--max-num-seqs</label><input id="k8sMaxSeqs" class="input mono" placeholder="8" /></div>
+                <div class="field"><label>--kv-cache-dtype</label><select id="k8sKvDtype" class="input mono"><option value="">default</option><option value="fp8">fp8</option><option value="auto">auto</option></select></div>
+                <div class="field"><label>--reasoning-parser</label><input id="k8sReason" class="input mono" placeholder="qwen3" /></div>
+                <div class="field"><label>--tool-call-parser</label><input id="k8sTool" class="input mono" placeholder="qwen3_xml" /></div>
+              </div>
+              <div class="field" style="margin-top:8px;"><label>Extra CLI args (one per line)</label><textarea id="k8sExtraArgs" rows="2" class="input mono" style="width:100%;" placeholder="--enable-prefix-caching"></textarea></div>
+            </details>
+            <details class="acc">
+              <summary><span>▸ Memory Guard &amp; Volumes</span><span class="mono muted">optional</span></summary>
+              <div class="grid-2" style="margin-top:10px;">
+                <div class="field"><label>mem-guard Min Free GiB (0=off)</label><input id="k8sMemGuard" class="input mono" type="number" value="0" /></div>
+                <div class="field"><label>Models hostPath → /models</label><input id="k8sHostDir" class="input mono" placeholder="/mnt/models/my-model" /></div>
+              </div>
+            </details>
+            <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="k8sSmoke" type="checkbox" checked /> Enable HTTP chat smoke test + auto-rollback on failure</label>
           </div>
-          <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
-            <input id="k8sSmoke" type="checkbox" checked /> Enable HTTP chat smoke test + auto-rollback on failure
-          </label>
+        </div>
+
+        <div id="dmYamlPane" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+          <div class="muted" style="font-size:12px;">Paste or edit any full <code class="mono">kubeocto.io/v1alpha1</code> Model YAML:</div>
+          <textarea id="dmYamlText" rows="18" class="yaml mono"></textarea>
         </div>
       </div>
       <div class="modal-foot">
-        <button id="cancelModal" class="btn btn-ghost">Cancel</button>
-        <button id="submitDeploy" class="btn btn-teal">Create Model CR</button>
+        <span class="muted mono" style="font-size:11px;" id="dmTargetNs"></span>
+        <div style="display:flex; gap:8px;">
+          <button onclick="closeModal()" class="btn btn-ghost">Cancel</button>
+          <button onclick="submitDeploy()" class="btn btn-orange">Apply Model CR</button>
+        </div>
       </div>
     </div>
   </div>
@@ -411,34 +354,22 @@
 
   <script>
     const state = {
-      ns: "all",
-      namespaces: [],
-      servers: [],
-      models: [],
-      activity: [],
-      tab: "models",
-      engine: "all",
-      server: "all",
-      search: "",
-      selected: null,
-      dtab: "controls",
-      deployMode: "omlx",
+      ns: "all", namespaces: [], servers: [], models: [], activity: [], nodes: [], secrets: [],
+      tab: "models", engine: "all", server: "all", search: "",
+      drawerKind: null, selected: null, dtab: "placement",
+      srvMode: "omlx", deployMode: "omlx", deployView: "form",
     };
-
     const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 
     function toast(msg) {
-      $("toastMsg").textContent = msg;
-      $("toast").classList.add("show");
-      clearTimeout(window._t);
-      window._t = setTimeout(() => $("toast").classList.remove("show"), 3200);
+      $("toastMsg").textContent = msg; $("toast").classList.add("show");
+      clearTimeout(window._t); window._t = setTimeout(() => $("toast").classList.remove("show"), 3200);
     }
 
     async function api(path, opts = {}) {
-      const res = await fetch(path, {
-        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
-        ...opts,
-      });
+      const headers = opts.raw ? (opts.headers || {}) : { "Content-Type": "application/json", ...(opts.headers || {}) };
+      const res = await fetch(path, { ...opts, headers });
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
         try { const j = await res.json(); if (j.error) msg = j.error; } catch {}
@@ -448,113 +379,17 @@
       return ct.includes("application/json") ? res.json() : res.text();
     }
 
-    function esc(s) {
-      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
-    }
-
     function phaseBadge(phase) {
-      const m = {
-        Loaded:      ["var(--success-soft)", "var(--success)"],
-        Ready:       ["var(--success-soft)", "var(--success)"],
-        Connected:   ["var(--success-soft)", "var(--success)"],
-        OnDemand:    ["var(--teal-soft)",    "var(--teal)"],
-        Unloaded:    ["var(--surface-alt)",  "var(--muted)"],
-        Downloading: ["var(--orange-soft)",  "var(--orange)"],
-        Starting:    ["var(--warn-soft)",    "var(--warn)"],
-        Loading:     ["var(--warn-soft)",    "var(--warn)"],
-        RolledBack:  ["var(--err-soft)",     "var(--err)"],
-        Error:       ["var(--err-soft)",     "var(--err)"],
-      };
-      const [bg, fg] = m[phase] || ["var(--surface-alt)", "var(--muted)"];
+      const m = { Loaded:["var(--success-soft)","var(--success)"], Ready:["var(--success-soft)","var(--success)"], Connected:["var(--success-soft)","var(--success)"], OnDemand:["var(--teal-soft)","var(--teal)"], Unloaded:["var(--surface-alt)","var(--muted)"], Downloading:["var(--orange-soft)","var(--orange)"], Starting:["var(--warn-soft)","var(--warn)"], Loading:["var(--warn-soft)","var(--warn)"], RolledBack:["var(--err-soft)","var(--err)"], Error:["var(--err-soft)","var(--err)"] };
+      const [bg, fg] = m[phase] || ["var(--surface-alt)","var(--muted)"];
       const pulse = (phase === "Downloading" || phase === "Starting" || phase === "Loading") ? "pulse" : "";
       return `<span class="badge" style="background:${bg};color:${fg};"><span class="dot ${pulse}" style="background:${fg};"></span>${esc(phase || "Pending")}</span>`;
     }
 
     function engineTag(eng) {
       const e = eng || "container";
-      const s = e === "omlx" ? "background:var(--orange-soft);color:var(--orange);"
-              : e === "vllm" ? "background:var(--teal-soft);color:var(--teal);"
-              : "background:var(--surface-alt);color:var(--text);";
-      const ico = e === "omlx" ? "" : e === "vllm" ? "⚡" : e === "nim" ? "◆" : "⬡";
-      return `<span class="tag mono" style="${s}">${ico} ${esc(e)}</span>`;
-    }
-
-    async function loadAll() {
-      try {
-        const [h, nsResp] = await Promise.all([api("/api/v1/health"), api("/api/v1/namespaces")]);
-        if (h.version) $("versionLabel").textContent = h.version;
-        state.namespaces = nsResp.namespaces || [];
-        if (state.ns === "all" && state.namespaces.length === 1) state.ns = state.namespaces[0];
-        renderNamespaceSelect();
-
-        const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act] = await Promise.all([
-          api("/api/v1/servers" + q),
-          api("/api/v1/models" + q),
-          api("/api/v1/activity" + q),
-        ]);
-        state.servers = srvs.items || [];
-        state.models = mdls.items || [];
-        state.activity = act.items || [];
-        render();
-      } catch (e) {
-        toast("Sync error: " + e.message);
-      }
-    }
-
-    function renderNamespaceSelect() {
-      const sel = $("nsSelect");
-      const opts = [`<option value="all">ns: all</option>`]
-        .concat(state.namespaces.map(n => `<option value="${esc(n)}">ns: ${esc(n)}</option>`));
-      sel.innerHTML = opts.join("");
-      sel.value = state.ns;
-    }
-
-    function render() {
-      renderKPIs();
-      renderServerDropdown();
-      renderModels();
-      renderServers();
-      renderActivity();
-      if (state.selected) renderDrawer();
-    }
-
-    function renderKPIs() {
-      const readySrvs = state.servers.filter(s => s.status?.ready).length;
-      const omlxCount = state.servers.filter(s => s.spec?.type === "omlx").length;
-      const k8sCount = state.servers.filter(s => s.spec?.type === "kubernetes").length;
-      const readyMdls = state.models.filter(m => m.status?.ready).length;
-      const loadedMdls = state.models.filter(m => m.status?.phase === "Loaded").length;
-      const onDemand = state.models.filter(m => m.status?.phase === "OnDemand").length;
-      const smokePassed = state.models.filter(m => m.status?.smokeStatus === "Passed").length;
-      const smokeTotal = state.models.filter(m => m.spec?.smokeTest).length;
-      const rolledBack = state.models.filter(m => m.status?.phase === "RolledBack").length;
-
-      $("kpiStrip").innerHTML = [
-        { l: "Servers Online", v: `${readySrvs} / ${state.servers.length}`, s: `${omlxCount} oMLX · ${k8sCount} K8s GPU`, c: "var(--teal)" },
-        { l: "Models Ready", v: `${readyMdls} / ${state.models.length}`, s: `${loadedMdls} Loaded · ${onDemand} On-Demand`, c: "var(--success)" },
-        { l: "Smoke Tests", v: `${smokePassed} / ${smokeTotal}`, s: rolledBack ? `${rolledBack} Rolled Back` : "Auto-rollback armed", c: rolledBack ? "var(--err)" : "var(--orange)" },
-        { l: "Active Namespace", v: state.ns, s: `${state.models.length} CRs reconciled`, c: "var(--teal)" },
-      ].map(k => `
-        <div class="card kpi">
-          <div class="kpi-bar" style="background:${k.c};"></div>
-          <div class="kpi-label">${esc(k.l)}</div>
-          <div class="kpi-val mono">${esc(k.v)}</div>
-          <div class="kpi-sub">${esc(k.s)}</div>
-        </div>
-      `).join("");
-
-      $("cntModels").textContent = state.models.length;
-      $("cntServers").textContent = state.servers.length;
-      $("cntActivity").textContent = state.activity.length;
-    }
-
-    function renderServerDropdown() {
-      const sel = $("serverFilter");
-      const cur = sel.value || "all";
-      sel.innerHTML = `<option value="all">All Servers</option>` +
-        state.servers.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)} (${esc(s.spec.type)})</option>`).join("");
-      sel.value = cur;
+      const s = e === "omlx" ? "background:var(--orange-soft);color:var(--orange);" : e === "vllm" ? "background:var(--teal-soft);color:var(--teal);" : "background:var(--surface-alt);color:var(--text);";
+      return `<span class="tag mono" style="${s}">${e==="omlx"?"":e==="vllm"?"⚡":e==="nim"?"◆":"⬡"} ${esc(e)}</span>`;
     }
 
     function modelServers(m) {
@@ -565,48 +400,75 @@
       return [...new Set(arr)];
     }
 
+    function argVal(args, flag) {
+      if (!Array.isArray(args)) return "";
+      const i = args.indexOf(flag);
+      return (i >= 0 && i + 1 < args.length) ? args[i + 1] : "";
+    }
+
+    async function loadAll() {
+      try {
+        const [h, nsResp] = await Promise.all([api("/api/v1/health"), api("/api/v1/namespaces")]);
+        if (h.version) $("versionLabel").textContent = h.version;
+        state.namespaces = nsResp.namespaces || [];
+        if (state.ns === "all" && state.namespaces.length === 1) state.ns = state.namespaces[0];
+        $("nsSelect").innerHTML = [`<option value="all">ns: all</option>`].concat(state.namespaces.map(n => `<option value="${esc(n)}">ns: ${esc(n)}</option>`)).join("");
+        $("nsSelect").value = state.ns;
+
+        const q = `?namespace=${encodeURIComponent(state.ns)}`;
+        const [srvs, mdls, act] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q)]);
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || [];
+        render();
+      } catch (e) { toast("Sync error: " + e.message); }
+    }
+
+    function render() {
+      const readySrvs = state.servers.filter(s => s.status?.ready).length;
+      const unmanaged = state.servers.reduce((n, s) => n + (s.status?.unmanagedModels?.length || 0), 0);
+      const readyMdls = state.models.filter(m => m.status?.ready).length;
+      const loadedMdls = state.models.filter(m => m.status?.phase === "Loaded").length;
+      const smokePassed = state.models.filter(m => m.status?.smokeStatus === "Passed").length;
+      const smokeTotal = state.models.filter(m => m.spec?.smokeTest).length;
+
+      $("kpiStrip").innerHTML = [
+        { l: "Servers Online", v: `${readySrvs} / ${state.servers.length}`, s: `${state.servers.filter(s=>s.spec?.type==="omlx").length} oMLX · ${state.servers.filter(s=>s.spec?.type==="kubernetes").length} K8s GPU`, c: "var(--teal)" },
+        { l: "Models Ready", v: `${readyMdls} / ${state.models.length}`, s: `${loadedMdls} Loaded · ${state.models.filter(m=>m.status?.phase==="OnDemand").length} On-Demand`, c: "var(--success)" },
+        { l: "Smoke Tests", v: `${smokePassed} / ${smokeTotal}`, s: "Auto-rollback armed", c: "var(--orange)" },
+        { l: "Unmanaged Models", v: `${unmanaged}`, s: unmanaged ? "Adoptable in Servers tab" : `ns: ${state.ns}`, c: unmanaged ? "var(--orange)" : "var(--teal)" },
+      ].map(k => `<div class="card kpi"><div class="kpi-bar" style="background:${k.c};"></div><div class="kpi-label">${esc(k.l)}</div><div class="kpi-val mono">${esc(k.v)}</div><div class="kpi-sub">${esc(k.s)}</div></div>`).join("");
+
+      $("cntModels").textContent = state.models.length;
+      $("cntServers").textContent = state.servers.length;
+      $("cntActivity").textContent = state.activity.length;
+
+      const cur = $("serverFilter").value || "all";
+      $("serverFilter").innerHTML = `<option value="all">All Servers</option>` + state.servers.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)} (${esc(s.spec.type)})</option>`).join("");
+      $("serverFilter").value = cur;
+
+      renderModels(); renderServers(); renderActivity();
+      if (state.drawerKind) renderDrawer();
+    }
+
     function renderModels() {
       const list = state.models.filter(m => {
-        const eng = m.spec?.engine || "container";
-        if (state.engine !== "all" && eng !== state.engine) return false;
-        const srvs = modelServers(m);
-        if (state.server !== "all" && !srvs.includes(state.server)) return false;
-        if (state.search) {
-          const q = state.search.toLowerCase();
-          if (!m.metadata.name.toLowerCase().includes(q) && !(m.spec?.modelId || "").toLowerCase().includes(q)) return false;
-        }
+        if (state.engine !== "all" && (m.spec?.engine || "container") !== state.engine) return false;
+        if (state.server !== "all" && !modelServers(m).includes(state.server)) return false;
+        if (state.search && !m.metadata.name.toLowerCase().includes(state.search) && !(m.spec?.modelId || "").toLowerCase().includes(state.search)) return false;
         return true;
       });
-
-      const tbody = $("modelsBody");
-      if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`;
-        return;
-      }
-
-      tbody.innerHTML = list.map(m => {
-        const ns = m.metadata.namespace, name = m.metadata.name;
-        const st = m.status || {};
-        const srvs = modelServers(m);
-        const phase = st.phase || "Pending";
-        const isLoaded = phase === "Loaded";
-        const isBusy = phase === "Downloading" || phase === "Starting" || phase === "Loading";
-        const smokeHtml = st.smokeStatus === "Passed"
-          ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">✓ Passed</span>`
-          : st.smokeStatus === "Failed"
-          ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">✕ Failed</span>`
-          : `<span class="muted">—</span>`;
-        let kvHtml = `<span class="muted">—</span>`;
-        if (st.kvCacheUsage) {
-          const pct = parseFloat(st.kvCacheUsage) || 0;
-          kvHtml = `<div class="kv-bar"><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:${pct>70?'var(--orange)':'var(--teal)'};"></div></div><span class="mono" style="font-size:12px;">${esc(st.kvCacheUsage)}</span></div>`;
-        }
-        return `
-          <tr onclick="openDrawer('${esc(ns)}','${esc(name)}')">
-            <td>
-              <div style="font-weight:600;">${esc(name)} ${st.pinned ? '<span title="Pinned" style="color:var(--orange);">📌</span>' : ''}</div>
-              <div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div>
-            </td>
+      $("modelsBody").innerHTML = !list.length
+        ? `<tr><td colspan="8" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`
+        : list.map(m => {
+          const ns = m.metadata.namespace, name = m.metadata.name, st = m.status || {}, srvs = modelServers(m), phase = st.phase || "Pending";
+          const isLoaded = phase === "Loaded", isBusy = phase === "Downloading" || phase === "Starting" || phase === "Loading";
+          const smokeHtml = st.smokeStatus === "Passed" ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">✓ Passed</span>` : st.smokeStatus === "Failed" ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">✕ Failed</span>` : `<span class="muted">—</span>`;
+          let kvHtml = `<span class="muted">—</span>`;
+          if (st.kvCacheUsage) {
+            const pct = parseFloat(st.kvCacheUsage) || 0;
+            kvHtml = `<div class="kv-bar"><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:${pct>70?'var(--orange)':'var(--teal)'};"></div></div><span class="mono" style="font-size:12px;">${esc(st.kvCacheUsage)}</span></div>`;
+          }
+          return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')">
+            <td><div style="font-weight:600;">${esc(name)} ${st.pinned ? '<span style="color:var(--orange);">📌</span>' : ''}</div><div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div></td>
             <td>${engineTag(m.spec?.engine)}</td>
             <td><div style="display:flex; flex-wrap:wrap; gap:4px;">${srvs.map(s => `<span class="tag mono" style="background:var(--surface-alt);">${esc(s)}</span>`).join("")}</div></td>
             <td>${phaseBadge(phase)}</td>
@@ -614,99 +476,279 @@
             <td class="mono" style="font-size:12px;">${esc(st.size || "—")}</td>
             <td>${kvHtml}</td>
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-              ${isBusy
-                ? `<span class="mono" style="font-size:12px; color:var(--orange);">Reconciling…</span>`
-                : isLoaded
-                ? `<button class="btn btn-ghost btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">Unload</button>`
-                : `<button class="btn btn-teal btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">Load</button>`
-              }
-              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" onclick="openDrawer('${esc(ns)}','${esc(name)}')">⋯</button>
-            </td>
-          </tr>`;
-      }).join("");
+              ${isBusy ? `<span class="mono" style="font-size:12px; color:var(--orange);">Reconciling…</span>` : isLoaded ? `<button class="btn btn-ghost btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">Unload</button>` : `<button class="btn btn-teal btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">Load</button>`}
+              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" onclick="openModelDrawer('${esc(ns)}','${esc(name)}','params')">Edit</button>
+              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" title="Clone" onclick="cloneModel('${esc(ns)}','${esc(name)}')">⧉</button>
+            </td></tr>`;
+        }).join("");
     }
 
     function renderServers() {
       $("serversGrid").innerHTML = state.servers.map(s => {
-        const st = s.status || {};
-        const isOmlx = s.spec?.type === "omlx";
-        const srvMdls = state.models.filter(m => modelServers(m).includes(s.metadata.name));
-        return `
-          <div class="card srv-card">
-            <div style="display:flex; flex-direction:column; gap:12px;">
-              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-                <div>
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <strong class="mono" style="font-size:15px;">${esc(s.metadata.name)}</strong>
-                    <span class="tag" style="${isOmlx ? 'background:var(--orange-soft);color:var(--orange);' : 'background:var(--teal-soft);color:var(--teal);'}">
-                      ${isOmlx ? " oMLX" : "☸ Kubernetes"}
-                    </span>
-                  </div>
-                  <div class="muted" style="font-size:12px; margin-top:2px;">${esc(st.serverVersion || s.spec?.kubernetes?.nodeName || "")}</div>
+        const st = s.status || {}, isOmlx = s.spec?.type === "omlx", srvMdls = state.models.filter(m => modelServers(m).includes(s.metadata.name));
+        const unm = st.unmanagedModels || [];
+        return `<div class="card srv-card" onclick="openServerDrawer('${esc(s.metadata.namespace)}','${esc(s.metadata.name)}')">
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <strong class="mono" style="font-size:15px;">${esc(s.metadata.name)}</strong>
+                  <span class="tag" style="${isOmlx?'background:var(--orange-soft);color:var(--orange);':'background:var(--teal-soft);color:var(--teal);'}">${isOmlx?" oMLX":"☸ K8s"}</span>
                 </div>
-                ${phaseBadge(st.phase || "Pending")}
+                <div class="muted" style="font-size:12px; margin-top:2px;">${esc(st.serverVersion || s.spec?.kubernetes?.nodeName || "")}</div>
               </div>
-              <div class="srv-meta">
-                <div><div class="muted">Address</div><div class="mono truncate" style="font-weight:500;">${esc(st.address || s.spec?.omlx?.endpoint || "—")}</div></div>
-                <div><div class="muted">Models</div><div class="mono" style="font-weight:600;">${st.loadedModels ?? 0} / ${st.totalModels ?? 0} loaded</div></div>
-              </div>
-              <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                ${srvMdls.map(m => `<button class="chip mono ${m.status?.phase==='Loaded'?'loaded':''}" onclick="openDrawer('${esc(m.metadata.namespace)}','${esc(m.metadata.name)}')">${esc(m.metadata.name)}</button>`).join("")}
-              </div>
+              ${phaseBadge(st.phase || "Pending")}
             </div>
-            <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:1px solid var(--border); font-size:12px;">
-              <span class="mono muted">${esc(st.memory || s.metadata.namespace)}</span>
-              <button class="btn btn-teal btn-sm" onclick="filterServer('${esc(s.metadata.name)}')">View Models</button>
+            <div class="srv-meta">
+              <div><div class="muted">Address</div><div class="mono truncate" style="font-weight:500;">${esc(st.address || s.spec?.omlx?.endpoint || "—")}</div></div>
+              <div><div class="muted">Models</div><div class="mono" style="font-weight:600;">${st.loadedModels ?? 0} / ${st.totalModels ?? 0} loaded</div></div>
             </div>
-          </div>`;
+            ${unm.length ? `<div class="tag" style="background:var(--orange-soft);color:var(--orange);justify-content:space-between;padding:6px 10px;"><span>⚠ ${unm.length} unmanaged model(s)</span><strong>Adopt →</strong></div>` : ""}
+            <div style="display:flex; flex-wrap:wrap; gap:6px;" onclick="event.stopPropagation()">
+              ${srvMdls.map(m => `<button class="chip mono ${m.status?.phase==='Loaded'?'loaded':''}" onclick="openModelDrawer('${esc(m.metadata.namespace)}','${esc(m.metadata.name)}','placement')">${esc(m.metadata.name)}</button>`).join("")}
+            </div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:1px solid var(--border); font-size:12px;" onclick="event.stopPropagation()">
+            <span class="mono muted">${esc(st.memory || s.metadata.namespace)}</span>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-ghost btn-sm" onclick="openServerDrawer('${esc(s.metadata.namespace)}','${esc(s.metadata.name)}')">Configure</button>
+              <button class="btn btn-teal btn-sm" onclick="filterServer('${esc(s.metadata.name)}')">Models</button>
+            </div>
+          </div>
+        </div>`;
       }).join("");
     }
 
     function renderActivity() {
-      const el = $("activityFeed");
-      if (!state.activity.length) {
-        el.innerHTML = `<div class="muted" style="text-align:center; padding:24px; font-size:12px;">No recent reconciliation events.</div>`;
+      $("activityFeed").innerHTML = !state.activity.length
+        ? `<div class="muted" style="text-align:center; padding:24px; font-size:12px;">No recent reconciliation events.</div>`
+        : state.activity.map(a => `<div class="activity-item"><span class="dot" style="background:${a.type==="success"?"var(--success)":a.type==="orange"?"var(--orange)":"var(--teal)"}; margin-top:6px; flex-shrink:0;"></span><div style="flex:1; min-width:0;"><div style="display:flex; justify-content:space-between; gap:8px;"><strong style="font-size:13px;">${esc(a.title)}</strong><span class="mono muted" style="font-size:11px;">${esc(a.time)}</span></div><div class="muted" style="font-size:12px; margin-top:2px;">${esc(a.detail)}</div></div></div>`).join("");
+    }
+
+    // ---------------- DRAWER ----------------
+    function openModelDrawer(ns, name, tab = "placement") {
+      state.drawerKind = "model"; state.selected = { ns, name }; state.dtab = tab;
+      $("drawerCloneBtn").classList.remove("hidden");
+      $("drawerCloneBtn").onclick = () => cloneModel(ns, name);
+      $("backdrop").classList.add("open"); $("drawer").classList.add("open");
+      renderDrawer();
+    }
+
+    function openServerDrawer(ns, name) {
+      state.drawerKind = "server"; state.selected = { ns, name }; state.dtab = "srv";
+      $("drawerCloneBtn").classList.add("hidden");
+      $("backdrop").classList.add("open"); $("drawer").classList.add("open");
+      renderDrawer();
+    }
+
+    function closeDrawer() {
+      state.drawerKind = null; state.selected = null;
+      $("backdrop").classList.remove("open"); $("drawer").classList.remove("open");
+    }
+
+    async function renderDrawer() {
+      if (!state.selected) return;
+      const body = $("drawerBody"), tabsBar = $("drawerTabsBar");
+
+      if (state.drawerKind === "server") {
+        const s = state.servers.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
+        if (!s) return;
+        const st = s.status || {}, ns = esc(s.metadata.namespace), name = esc(s.metadata.name);
+        const unm = st.unmanagedModels || [];
+        $("drawerTitle").textContent = s.metadata.name;
+        $("drawerSub").textContent = `ModelServer (${s.spec.type}) · ${st.address || ""}`;
+        tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Settings &amp; Discovery</button></nav>`;
+        body.innerHTML = `
+          <div class="grid-2" style="font-size:12px;">
+            <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Phase</div><div style="margin-top:4px;">${phaseBadge(st.phase)}</div></div>
+            <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Models</div><div class="mono" style="margin-top:4px; font-weight:700;">${st.loadedModels??0} / ${st.totalModels??0} loaded</div></div>
+          </div>
+          ${unm.length ? `<div class="card" style="padding:14px; border-color:var(--orange); background:var(--orange-soft); display:flex; flex-direction:column; gap:8px;">
+            <strong style="font-size:12px; color:var(--orange);">Unmanaged Models on ${name}</strong>
+            ${unm.map(u => `<div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface); padding:8px 10px; border-radius:8px; font-size:12px;"><span class="mono truncate">${esc(u)}</span><button class="btn btn-teal btn-sm" onclick="adoptUnmanaged('${ns}','${name}','${esc(u)}')">＋ Adopt</button></div>`).join("")}
+          </div>` : ""}
+          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
+            <div class="field"><label>syncInterval</label><input id="esSync" class="input mono" value="${esc(s.spec.syncInterval || '30s')}" /></div>
+            ${s.spec.type === "omlx" ? `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="esDisc" type="checkbox" ${s.spec.omlx?.discoverModels?'checked':''} /> Discover unmanaged models</label>` : ""}
+            <button class="btn btn-teal" onclick="saveServer('${ns}','${name}','${esc(s.spec.type)}')">Save ModelServer</button>
+          </div>
+          <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+            <button class="btn btn-danger btn-sm" onclick="deleteServer('${ns}','${name}')">Delete ModelServer</button>
+          </div>`;
         return;
       }
-      el.innerHTML = state.activity.map(a => {
-        const c = a.type === "success" ? "var(--success)" : a.type === "orange" ? "var(--orange)" : "var(--teal)";
-        return `
-          <div class="activity-item">
-            <span class="dot" style="background:${c}; margin-top:6px; flex-shrink:0;"></span>
-            <div style="flex:1; min-width:0;">
-              <div style="display:flex; justify-content:space-between; gap:8px;">
-                <strong style="font-size:13px;">${esc(a.title)}</strong>
-                <span class="mono muted" style="font-size:11px; flex-shrink:0;">${esc(a.time)}</span>
-              </div>
-              <div class="muted" style="font-size:12px; margin-top:2px;">${esc(a.detail)}</div>
+
+      const m = state.models.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
+      if (!m) return;
+      const st = m.status || {}, ns = esc(m.metadata.namespace), name = esc(m.metadata.name);
+      const isOmlx = m.spec?.engine === "omlx", curSrvs = modelServers(m);
+      $("drawerTitle").textContent = m.metadata.name;
+      $("drawerSub").textContent = `${m.metadata.namespace} · ${m.spec?.modelId || ""}`;
+
+      tabsBar.innerHTML = `<nav class="tabs">
+        <button class="tab ${state.dtab==='placement'?'active':''}" style="font-size:13px;" onclick="state.dtab='placement';renderDrawer()">Placement &amp; State</button>
+        <button class="tab ${state.dtab==='params'?'active':''}" style="font-size:13px;" onclick="state.dtab='params';renderDrawer()">Edit Parameters</button>
+        <button class="tab ${state.dtab==='yaml'?'active':''}" style="font-size:13px;" onclick="state.dtab='yaml';renderDrawer()">Edit YAML</button>
+      </nav>`;
+
+      if (state.dtab === "yaml") {
+        body.innerHTML = `<div class="muted" style="font-size:12px;">Loading YAML…</div>`;
+        try {
+          const yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/yaml`);
+          body.innerHTML = `<textarea id="editYamlBox" rows="19" class="yaml mono">${esc(yml)}</textarea>
+            <button class="btn btn-teal" onclick="saveModelYaml('${ns}','${name}')">Apply Edited YAML</button>`;
+        } catch (e) { body.innerHTML = `<div style="color:var(--err);">${esc(e.message)}</div>`; }
+        return;
+      }
+
+      if (state.dtab === "placement") {
+        const desired = m.spec?.state || (isOmlx ? "on-demand" : "loaded");
+        const eligible = state.servers.filter(s => s.metadata.namespace === m.metadata.namespace && (isOmlx ? s.spec.type === "omlx" : s.spec.type === "kubernetes"));
+        body.innerHTML = `
+          <div class="grid-2" style="font-size:12px;">
+            <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Phase</div><div style="margin-top:4px;">${phaseBadge(st.phase)}</div></div>
+            <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Size / KV%</div><div class="mono" style="margin-top:4px; font-weight:700;">${esc(st.size || "—")}${st.kvCacheUsage ? " · " + esc(st.kvCacheUsage) : ""}</div></div>
+          </div>
+          <div>
+            <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase; margin-bottom:6px;">Desired State</div>
+            <div style="display:grid; grid-template-columns:repeat(${isOmlx?3:2},1fr); gap:8px;">
+              <button class="btn ${desired==='loaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'loaded'})">Loaded</button>
+              ${isOmlx ? `<button class="btn ${desired==='on-demand'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'on-demand'})">On-Demand</button>` : ""}
+              <button class="btn ${desired==='unloaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'unloaded'})">Unloaded</button>
             </div>
+          </div>
+          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">Target Servers (Scale Up / Down)</span>
+              <span class="mono" style="font-size:12px; color:var(--teal);">${curSrvs.length} active</span>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              ${eligible.map(s => {
+                const chk = curSrvs.includes(s.metadata.name);
+                return `<label class="srv-row ${chk?'checked':''}">
+                  <span style="display:flex; align-items:center; gap:8px;"><input type="checkbox" class="place-cb" value="${esc(s.metadata.name)}" ${chk?'checked':''} onchange="previewPlacement('${ns}','${name}')" /> <strong class="mono">${esc(s.metadata.name)}</strong> <span class="muted mono">${esc(s.status?.address||'')}</span></span>
+                  <span class="mono muted">${chk?'Active':'Idle'}</span>
+                </label>`;
+              }).join("")}
+            </div>
+            <div id="placeDiff" class="hidden mono" style="font-size:12px; padding:8px 10px; border-radius:8px;"></div>
+            <button class="btn btn-orange" onclick="applyPlacement('${ns}','${name}')">Apply Server Placement</button>
+          </div>
+          ${!isOmlx && m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">▶ Run Live Smoke Test</button>` : ""}
+          <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted"><strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}</div>
+          <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+            <button class="btn btn-danger btn-sm" onclick="deleteModel('${ns}','${name}')">Delete Model CR</button>
           </div>`;
-      }).join("");
+        return;
+      }
+
+      // Edit Parameters tab
+      if (isOmlx) {
+        body.innerHTML = `
+          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
+              <span>Pin model in unified memory</span>
+              <button class="btn ${st.pinned?'btn-orange':'btn-ghost'} btn-sm" onclick="patchModel('${ns}','${name}',{pinned:${!st.pinned}})">${st.pinned?"Unpin":"Pin"}</button>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>max_context_window</label><input id="epCtx" class="input mono" type="number" placeholder="32768" /></div>
+              <div class="field"><label>ttl_seconds</label><input id="epTtl" class="input mono" type="number" placeholder="1800" /></div>
+            </div>
+            <div style="display:flex; gap:14px; font-size:12px;">
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epThink" type="checkbox" /> enable_thinking</label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epSsd" type="checkbox" /> qwen4_ple_ssd_offload</label>
+            </div>
+            <button class="btn btn-teal" onclick="saveOmlxParams('${ns}','${name}')">Apply Settings to oMLX</button>
+          </div>`;
+      } else {
+        const c = m.spec?.kubernetes?.template?.spec?.containers?.[0] || {};
+        const args = c.args || [];
+        const memReq = c.resources?.requests?.memory || "";
+        body.innerHTML = `
+          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:12px;">
+            <div class="field"><label>Container Image</label><input id="epImg" class="input mono" value="${esc(c.image || '')}" /></div>
+            <div class="grid-3">
+              <div class="field"><label>--gpu-mem-util</label><input id="epUtil" class="input mono" value="${esc(argVal(args,'--gpu-memory-utilization'))}" /></div>
+              <div class="field"><label>--max-model-len</label><input id="epLen" class="input mono" value="${esc(argVal(args,'--max-model-len'))}" /></div>
+              <div class="field"><label>--max-num-seqs</label><input id="epSeqs" class="input mono" value="${esc(argVal(args,'--max-num-seqs'))}" /></div>
+              <div class="field"><label>--kv-cache-dtype</label><input id="epKv" class="input mono" value="${esc(argVal(args,'--kv-cache-dtype'))}" /></div>
+              <div class="field"><label>--reasoning-parser</label><input id="epReason" class="input mono" value="${esc(argVal(args,'--reasoning-parser'))}" /></div>
+              <div class="field"><label>Memory Request</label><input id="epMem" class="input mono" value="${esc(memReq)}" /></div>
+            </div>
+            <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px;">
+              🛡 Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.
+            </div>
+            <button class="btn btn-orange" onclick="saveVllmParams('${ns}','${name}')">Save &amp; Rollout</button>
+          </div>`;
+      }
+    }
+
+    function previewPlacement(ns, name) {
+      const m = state.models.find(x => x.metadata.namespace === ns && x.metadata.name === name);
+      if (!m) return;
+      const cur = modelServers(m), chosen = Array.from(document.querySelectorAll(".place-cb:checked")).map(c => c.value);
+      const added = chosen.filter(s => !cur.includes(s)), removed = cur.filter(s => !chosen.includes(s));
+      const el = $("placeDiff");
+      if (!added.length && !removed.length) { el.classList.add("hidden"); return; }
+      el.classList.remove("hidden");
+      el.style.background = removed.length ? "var(--orange-soft)" : "var(--teal-soft)";
+      el.style.color = removed.length ? "var(--orange)" : "var(--teal)";
+      el.innerHTML = [added.length ? `+ Deploy on: ${esc(added.join(", "))}` : "", removed.length ? `- Delete Deployment on: ${esc(removed.join(", "))}` : ""].filter(Boolean).join("<br/>");
+    }
+
+    async function applyPlacement(ns, name) {
+      const chosen = Array.from(document.querySelectorAll(".place-cb:checked")).map(c => c.value);
+      if (!chosen.length) return toast("Select at least one server");
+      await patchModel(ns, name, { serverRefs: chosen });
+    }
+
+    async function saveOmlxParams(ns, name) {
+      const settings = {};
+      if ($("epCtx").value) settings.max_context_window = Number($("epCtx").value);
+      if ($("epTtl").value) settings.ttl_seconds = Number($("epTtl").value);
+      if ($("epThink").checked) settings.enable_thinking = true;
+      if ($("epSsd").checked) settings.qwen4_ple_ssd_offload = true;
+      if (!Object.keys(settings).length) return toast("Enter at least one setting");
+      await patchModel(ns, name, { settings });
+    }
+
+    async function saveVllmParams(ns, name) {
+      await patchModel(ns, name, {
+        vllm: {
+          image: $("epImg").value.trim(),
+          gpuMemUtil: $("epUtil").value.trim(),
+          maxModelLen: $("epLen").value.trim(),
+          maxNumSeqs: $("epSeqs").value.trim(),
+          kvCacheDtype: $("epKv").value.trim(),
+          reasoningParser: $("epReason").value.trim(),
+          memoryRequest: $("epMem").value.trim(),
+        },
+      });
+    }
+
+    async function saveModelYaml(ns, name) {
+      try {
+        await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/yaml`, {
+          method: "PUT", raw: true, headers: { "Content-Type": "text/yaml" }, body: $("editYamlBox").value,
+        });
+        toast(`Applied YAML for ${name}`);
+        await loadAll();
+      } catch (e) { toast("YAML apply failed: " + e.message); }
     }
 
     async function patchModel(ns, name, body) {
       try {
-        await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, {
-          method: "PATCH",
-          body: JSON.stringify(body),
-        });
-        toast(`Updated ${name}`);
-        await loadAll();
-      } catch (e) {
-        toast("Patch failed: " + e.message);
-      }
+        await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify(body) });
+        toast(`Updated ${name}`); await loadAll();
+      } catch (e) { toast("Update failed: " + e.message); }
     }
 
     async function deleteModel(ns, name) {
       if (!confirm(`Delete Model ${ns}/${name}?`)) return;
       try {
         await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "DELETE" });
-        toast(`Deleted ${name}`);
-        closeDrawer();
-        await loadAll();
-      } catch (e) {
-        toast("Delete failed: " + e.message);
-      }
+        toast(`Deleted ${name}`); closeDrawer(); await loadAll();
+      } catch (e) { toast("Delete failed: " + e.message); }
     }
 
     async function triggerSmoke(ns, name) {
@@ -714,120 +756,114 @@
       try {
         const res = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/smoke`, { method: "POST" });
         toast(res.passed ? `Smoke test PASSED on ${name}` : `Smoke test FAILED on ${name}`);
-      } catch (e) {
-        toast("Smoke test error: " + e.message);
-      }
+      } catch (e) { toast("Smoke error: " + e.message); }
     }
 
-    function openDrawer(ns, name) {
-      state.selected = { ns, name };
-      state.dtab = "controls";
-      $("backdrop").classList.add("open");
-      $("drawer").classList.add("open");
-      renderDrawer();
+    // ---------------- SERVER MODAL & ACTIONS ----------------
+    async function openSrvModal() {
+      const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+      $("srvTestOut").classList.add("hidden");
+      try {
+        const [n, sc] = await Promise.all([api("/api/v1/nodes"), api(`/api/v1/secrets?namespace=${encodeURIComponent(targetNs)}`)]);
+        state.nodes = n.items || []; state.secrets = sc.items || [];
+      } catch {}
+      $("nsrvNode").innerHTML = state.nodes.map(n => `<option value="${esc(n.name)}">${esc(n.name)} (${esc(n.address)} · ${esc(n.memory)} · ${n.ready?'Ready':'NotReady'})</option>`).join("") || `<option value="">No nodes found</option>`;
+      $("nsrvSecret").innerHTML = `<option value="">None</option>` + state.secrets.flatMap(s => s.keys.map(k => `<option value="${esc(s.name)}:${esc(k)}">${esc(s.name)} (key: ${esc(k)})</option>`)).join("");
+      $("srvModalWrap").classList.add("open");
+    }
+    function closeSrvModal() { $("srvModalWrap").classList.remove("open"); }
+    function setSrvMode(m) {
+      state.srvMode = m;
+      $("nsrvOmlxBox").classList.toggle("hidden", m !== "omlx");
+      $("nsrvK8sBox").classList.toggle("hidden", m !== "kubernetes");
+      $("srvModeOmlx").className = m === "omlx" ? "btn btn-teal" : "btn btn-ghost";
+      $("srvModeK8s").className = m === "kubernetes" ? "btn btn-teal" : "btn btn-ghost";
+    }
+    function srvPayload() {
+      const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+      const [secName, secKey] = ($("nsrvSecret").value || "").split(":");
+      return {
+        namespace: targetNs, name: $("nsrvName").value.trim(), type: state.srvMode, syncInterval: $("nsrvSync").value.trim() || "30s",
+        endpoint: $("nsrvEndpoint").value.trim(), authSecretName: secName || "", authSecretKey: secKey || "", discoverModels: $("nsrvDiscover").checked,
+        nodeName: $("nsrvNode").value, runtimeClassName: $("nsrvRuntime").value.trim(), defaultHostNetwork: $("nsrvHostNet").checked,
+      };
+    }
+    async function testNewServer() {
+      const el = $("srvTestOut"); el.classList.remove("hidden"); el.textContent = "Testing…";
+      try {
+        const res = await api("/api/v1/servers/test", { method: "POST", body: JSON.stringify(srvPayload()) });
+        el.style.background = res.ok ? "var(--success-soft)" : "var(--err-soft)";
+        el.style.color = res.ok ? "var(--success)" : "var(--err)";
+        el.textContent = (res.ok ? "✓ " : "✕ ") + res.message;
+      } catch (e) { el.style.background = "var(--err-soft)"; el.style.color = "var(--err)"; el.textContent = e.message; }
+    }
+    async function submitNewServer() {
+      const p = srvPayload();
+      if (!p.name) return toast("Server name is required");
+      try {
+        await api("/api/v1/servers", { method: "POST", body: JSON.stringify(p) });
+        closeSrvModal(); switchTab("servers"); await loadAll(); toast(`Created ModelServer/${p.name}`);
+      } catch (e) { toast("Create failed: " + e.message); }
+    }
+    async function saveServer(ns, name, type) {
+      const body = { syncInterval: $("esSync").value.trim() || "30s" };
+      if (type === "omlx" && $("esDisc")) body.discoverModels = $("esDisc").checked;
+      try {
+        await api(`/api/v1/servers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify(body) });
+        toast(`Updated ModelServer/${name}`); await loadAll();
+      } catch (e) { toast("Save failed: " + e.message); }
+    }
+    async function deleteServer(ns, name) {
+      if (!confirm(`Delete ModelServer ${ns}/${name}?`)) return;
+      try {
+        await api(`/api/v1/servers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "DELETE" });
+        toast(`Deleted ModelServer/${name}`); closeDrawer(); await loadAll();
+      } catch (e) { toast("Delete failed: " + e.message); }
+    }
+    async function adoptUnmanaged(ns, srvName, modelId) {
+      const name = "mac-" + modelId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+      try {
+        await api("/api/v1/models", { method: "POST", body: JSON.stringify({ namespace: ns, name, engine: "omlx", modelId, serverRefs: [srvName], state: "on-demand" }) });
+        toast(`Adopted ${modelId} as Model/${name}`); await loadAll();
+      } catch (e) { toast("Adopt failed: " + e.message); }
     }
 
-    function closeDrawer() {
-      state.selected = null;
-      $("backdrop").classList.remove("open");
-      $("drawer").classList.remove("open");
-    }
-
-    async function renderDrawer() {
-      if (!state.selected) return;
-      const m = state.models.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
-      if (!m) return;
-      $("drawerTitle").textContent = m.metadata.name;
-      $("drawerSub").textContent = `${m.metadata.namespace} · ${m.spec?.modelId || ""}`;
-
-      document.querySelectorAll(".dtab").forEach(b => b.classList.toggle("active", b.dataset.dtab === state.dtab));
-
-      const body = $("drawerBody");
-      if (state.dtab === "yaml") {
-        body.innerHTML = `<div class="muted" style="font-size:12px;">Loading YAML…</div>`;
-        try {
-          const yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/yaml`);
-          body.innerHTML = `<pre class="yaml mono">${esc(yml)}</pre>`;
-        } catch (e) {
-          body.innerHTML = `<div style="color:var(--err);">${esc(e.message)}</div>`;
-        }
-        return;
-      }
-
-      const st = m.status || {};
-      const isOmlx = m.spec?.engine === "omlx";
-      const desired = m.spec?.state || (isOmlx ? "on-demand" : "loaded");
-      const ns = esc(m.metadata.namespace), name = esc(m.metadata.name);
-
-      body.innerHTML = `
-        <div class="grid-2" style="font-size:12px;">
-          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Phase</div><div style="margin-top:4px;">${phaseBadge(st.phase)}</div></div>
-          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Size</div><div class="mono" style="margin-top:4px; font-weight:700; font-size:14px;">${esc(st.size || "—")}</div></div>
-          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Server(s)</div><div class="mono" style="margin-top:4px; font-weight:600;">${esc(modelServers(m).join(", "))}</div></div>
-          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">${isOmlx ? "Pinned" : "Smoke / KV%"}</div><div class="mono" style="margin-top:4px; font-weight:600;">${isOmlx ? (st.pinned ? "📌 Pinned" : "No") : esc((st.smokeStatus || "—") + (st.kvCacheUsage ? " · " + st.kvCacheUsage : ""))}</div></div>
-        </div>
-
-        <div>
-          <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase; margin-bottom:6px;">Desired State</div>
-          <div style="display:grid; grid-template-columns:repeat(${isOmlx?3:2},1fr); gap:8px;">
-            <button class="btn ${desired==='loaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'loaded'})">Loaded</button>
-            ${isOmlx ? `<button class="btn ${desired==='on-demand'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'on-demand'})">On-Demand</button>` : ""}
-            <button class="btn ${desired==='unloaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'unloaded'})">Unloaded</button>
-          </div>
-        </div>
-
-        ${isOmlx ? `
-          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
-            <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">oMLX Settings</div>
-            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
-              <span>Pin in unified memory</span>
-              <button class="btn ${st.pinned?'btn-orange':'btn-ghost'} btn-sm" onclick="patchModel('${ns}','${name}',{pinned:${!st.pinned}})">${st.pinned ? "Unpin" : "Pin"}</button>
-            </div>
-            <div style="display:flex; gap:8px;">
-              <input id="ctxVal" class="input mono" type="number" placeholder="max_context_window (e.g. 32768)" style="flex:1;" />
-              <button class="btn btn-teal btn-sm" onclick="patchModel('${ns}','${name}',{settings:{max_context_window:Number($('ctxVal').value)||32768}})">Apply</button>
-            </div>
-          </div>
-        ` : `
-          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
-            <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">Verification</div>
-            <button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')" ${m.spec?.smokeTest ? "" : "disabled"}>▶ Run Live Smoke Test</button>
-          </div>
-        `}
-
-        <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted">
-          <strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}
-        </div>
-
-        <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
-          <button class="btn btn-danger btn-sm" onclick="deleteModel('${ns}','${name}')">Delete Model CR</button>
-        </div>
-      `;
-    }
-
-    function switchTab(tab) {
-      state.tab = tab;
-      document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
-    }
-
-    function filterServer(name) {
-      state.server = name;
-      $("serverFilter").value = name;
-      switchTab("models");
-      renderModels();
-    }
-
-    function openModal() {
-      const omlxSrvs = state.servers.filter(s => s.spec?.type === "omlx");
-      const k8sSrvs = state.servers.filter(s => s.spec?.type === "kubernetes");
+    // ---------------- DEPLOY / CLONE MODAL ----------------
+    function openModal(cloneObj = null) {
+      const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+      $("dmTargetNs").textContent = `target namespace: ${targetNs}`;
+      $("deployTitle").textContent = cloneObj ? `Clone Model (${cloneObj.metadata.name})` : "Deploy New Model";
+      const omlxSrvs = state.servers.filter(s => s.spec?.type === "omlx"), k8sSrvs = state.servers.filter(s => s.spec?.type === "kubernetes");
       $("omlxServer").innerHTML = omlxSrvs.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)}</option>`).join("") || `<option value="mac-studio">mac-studio</option>`;
-      $("k8sServersBox").innerHTML = k8sSrvs.map((s, i) => `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${i===0?"checked":""}/> ${esc(s.metadata.name)}</label>`).join("");
+      $("k8sServersBox").innerHTML = k8sSrvs.map((s, i) => `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${(cloneObj ? modelServers(cloneObj).includes(s.metadata.name) : i===0)?'checked':''}/> ${esc(s.metadata.name)}</label>`).join("");
+      if (cloneObj) {
+        if (cloneObj.spec?.engine === "omlx") {
+          setDeployMode("omlx");
+          $("omlxRepo").value = cloneObj.spec.omlx?.hfRepo || "";
+          $("omlxName").value = cloneObj.metadata.name + "-copy";
+        } else {
+          setDeployMode("k8s");
+          const c = cloneObj.spec?.kubernetes?.template?.spec?.containers?.[0] || {};
+          const args = c.args || [];
+          $("k8sName").value = cloneObj.metadata.name + "-copy";
+          $("k8sModelId").value = cloneObj.spec?.modelId || "";
+          $("k8sImage").value = c.image || "";
+          $("k8sPort").value = cloneObj.spec?.port || 8000;
+          $("k8sMem").value = c.resources?.requests?.memory || "16Gi";
+          $("k8sGpuUtil").value = argVal(args, "--gpu-memory-utilization");
+          $("k8sMaxLen").value = argVal(args, "--max-model-len");
+          $("k8sMaxSeqs").value = argVal(args, "--max-num-seqs");
+        }
+      }
+      setDeployView("form");
       $("modalWrap").classList.add("open");
     }
-
     function closeModal() { $("modalWrap").classList.remove("open"); }
-
+    function cloneModel(ns, name) {
+      closeDrawer();
+      const m = state.models.find(x => x.metadata.namespace === ns && x.metadata.name === name);
+      openModal(m || null);
+    }
     function setDeployMode(mode) {
       state.deployMode = mode;
       $("formOmlx").classList.toggle("hidden", mode !== "omlx");
@@ -835,61 +871,65 @@
       $("modeOmlx").className = mode === "omlx" ? "btn btn-teal" : "btn btn-ghost";
       $("modeK8s").className = mode === "k8s" ? "btn btn-teal" : "btn btn-ghost";
     }
-
+    function setDeployView(v) {
+      state.deployView = v;
+      $("dmFormPane").classList.toggle("hidden", v !== "form");
+      $("dmYamlPane").classList.toggle("hidden", v !== "yaml");
+      $("dmBtnForm").classList.toggle("on", v === "form");
+      $("dmBtnYaml").classList.toggle("on", v === "yaml");
+      if (v === "yaml" && !$("dmYamlText").value.trim()) {
+        const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+        $("dmYamlText").value = `apiVersion: kubeocto.io/v1alpha1\nkind: Model\nmetadata:\n  name: my-model\n  namespace: ${targetNs}\nspec:\n  engine: omlx\n  serverRef: ${$("omlxServer").value || "mac-studio"}\n  modelId: Qwen3-8B-4bit\n  state: loaded\n  omlx:\n    hfRepo: mlx-community/Qwen3-8B-4bit\n`;
+      }
+    }
     async function submitDeploy() {
       const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       try {
-        if (state.deployMode === "omlx") {
+        if (state.deployView === "yaml") {
+          await api("/api/v1/models/yaml", { method: "POST", raw: true, headers: { "Content-Type": "text/yaml" }, body: $("dmYamlText").value });
+          toast("Applied raw Model YAML");
+        } else if (state.deployMode === "omlx") {
           const repo = $("omlxRepo").value.trim();
           if (!repo) return toast("HuggingFace repo ID is required");
           const modelId = repo.split("/").pop();
           const name = $("omlxName").value.trim() || ("mac-" + modelId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48));
-          await api("/api/v1/models", {
-            method: "POST",
-            body: JSON.stringify({
-              namespace: targetNs,
-              name,
-              engine: "omlx",
-              modelId,
-              serverRefs: [$("omlxServer").value],
-              state: $("omlxState").value,
-              hfRepo: repo,
-              pinned: $("omlxPinned").checked,
-              deleteFromDiskOnDelete: $("omlxDelDisk").checked,
-            }),
-          });
-          toast(`Created Model/${name} — HF download starting`);
+          const omlxSettings = {};
+          if ($("omlxCtx").value) omlxSettings.max_context_window = Number($("omlxCtx").value);
+          if ($("omlxTtl").value) omlxSettings.ttl_seconds = Number($("omlxTtl").value);
+          if ($("omlxTemp").value) omlxSettings.temperature = Number($("omlxTemp").value);
+          if ($("omlxThink").checked) omlxSettings.enable_thinking = true;
+          if ($("omlxSsd").checked) omlxSettings.qwen4_ple_ssd_offload = true;
+          await api("/api/v1/models", { method: "POST", body: JSON.stringify({ namespace: targetNs, name, engine: "omlx", modelId, serverRefs: [$("omlxServer").value], state: $("omlxState").value, hfRepo: repo, pinned: $("omlxPinned").checked, deleteFromDiskOnDelete: $("omlxDelDisk").checked, omlxSettings }) });
+          toast(`Created Model/${name}`);
         } else {
-          const name = $("k8sName").value.trim();
-          const modelId = $("k8sModelId").value.trim();
-          const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+          const name = $("k8sName").value.trim(), modelId = $("k8sModelId").value.trim(), srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
           if (!name || !modelId || !srvs.length) return toast("Name, Model ID, and at least one server are required");
           await api("/api/v1/models", {
             method: "POST",
             body: JSON.stringify({
-              namespace: targetNs,
-              name,
-              engine: "vllm",
-              modelId,
-              serverRefs: srvs,
-              state: "loaded",
-              image: $("k8sImage").value.trim(),
-              port: Number($("k8sPort").value) || 8000,
-              memoryRequest: $("k8sMem").value.trim(),
-              enableSmokeTest: $("k8sSmoke").checked,
+              namespace: targetNs, name, engine: "vllm", modelId, serverRefs: srvs, state: "loaded",
+              image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || 8000, memoryRequest: $("k8sMem").value.trim(), enableSmokeTest: $("k8sSmoke").checked,
+              vllm: {
+                image: $("k8sImage").value.trim(), memoryRequest: $("k8sMem").value.trim(), gpuMemUtil: $("k8sGpuUtil").value.trim(),
+                maxModelLen: $("k8sMaxLen").value.trim(), maxNumSeqs: $("k8sMaxSeqs").value.trim(), kvCacheDtype: $("k8sKvDtype").value,
+                reasoningParser: $("k8sReason").value.trim(), toolCallParser: $("k8sTool").value.trim(), extraArgs: $("k8sExtraArgs").value,
+                memGuardGiB: Number($("k8sMemGuard").value) || 0, modelsHostDir: $("k8sHostDir").value.trim(),
+              },
             }),
           });
           toast(`Created Model/${name} on ${srvs.join(", ")}`);
         }
-        closeModal();
-        switchTab("models");
-        await loadAll();
-      } catch (e) {
-        toast("Deploy failed: " + e.message);
-      }
+        closeModal(); switchTab("models"); await loadAll();
+      } catch (e) { toast("Deploy failed: " + e.message); }
     }
 
-    // Bindings
+    function switchTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      ["models", "servers", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
+    }
+    function filterServer(name) { state.server = name; $("serverFilter").value = name; switchTab("models"); renderModels(); }
+
     document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
     document.querySelectorAll("#enginePills .pill").forEach(b => b.addEventListener("click", () => {
       state.engine = b.dataset.engine;
@@ -898,21 +938,13 @@
     }));
     $("nsSelect").addEventListener("change", e => { state.ns = e.target.value; loadAll(); });
     $("serverFilter").addEventListener("change", e => { state.server = e.target.value; renderModels(); });
-    $("searchInput").addEventListener("input", e => { state.search = e.target.value; renderModels(); });
+    $("searchInput").addEventListener("input", e => { state.search = e.target.value.toLowerCase(); renderModels(); });
     $("refreshBtn").addEventListener("click", loadAll);
-    $("themeBtn").addEventListener("click", () => {
-      const dark = document.body.classList.toggle("dark");
-      $("themeBtn").textContent = dark ? "☀️" : "🌙";
-    });
+    $("themeBtn").addEventListener("click", () => { const d = document.body.classList.toggle("dark"); $("themeBtn").textContent = d ? "☀️" : "🌙"; });
     $("closeDrawer").addEventListener("click", closeDrawer);
     $("backdrop").addEventListener("click", closeDrawer);
-    document.querySelectorAll(".dtab").forEach(b => b.addEventListener("click", () => { state.dtab = b.dataset.dtab; renderDrawer(); }));
-    $("deployBtn").addEventListener("click", openModal);
-    $("closeModal").addEventListener("click", closeModal);
-    $("cancelModal").addEventListener("click", closeModal);
-    $("modeOmlx").addEventListener("click", () => setDeployMode("omlx"));
-    $("modeK8s").addEventListener("click", () => setDeployMode("k8s"));
-    $("submitDeploy").addEventListener("click", submitDeploy);
+    $("addServerBtn").addEventListener("click", openSrvModal);
+    $("deployBtn").addEventListener("click", () => openModal(null));
 
     loadAll();
     setInterval(loadAll, 10000);
