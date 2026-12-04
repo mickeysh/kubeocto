@@ -138,7 +138,7 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 | `spec.quality.depth` | `quick` \| `standard` \| `deep` | No | Built-in quality depth (~11 / ~28 / ~50 cases) |
 | `spec.quality.categories` | `[]string` | No | Subset of `reasoning`, `coding`, `json`, `instruction`, `rag`, `knowledge`, `needle` (default: all 7) |
 | `spec.quality.contextLengths` | `[]int` | No | Context lengths for Needle-in-Haystack tests (default: `[4096, 16384]`) |
-| `spec.lmEval.tasks` | `[]string` | No | Official `lm-eval` tasks (e.g. `gsm8k`, `ifeval`, `mmlu_pro`, `bbh`, `gpqa_diamond`, `truthfulqa_mc2`) |
+| `spec.lmEval.tasks` | `[]string` | No | Official generative `lm-eval` tasks (`gsm8k`, `ifeval`, `bbh_cot_zeroshot`, `mmlu_flan_cot_zeroshot`, `minerva_math`, `gpqa_diamond_cot_zeroshot`) |
 | `spec.lmEval.limit` | int | No | Samples per task (default: `50`; `0` = full dataset) |
 | `spec.lmEval.image` | string | No | Runner image for `lm-eval` Job (default: `python:3.11-slim`) |
 | `spec.lmEval.cachePVC` | string | No | Optional PVC mounted at `/cache/huggingface` to cache HuggingFace datasets |

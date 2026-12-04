@@ -382,6 +382,24 @@ func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1al
 	if len(tasks) == 0 {
 		tasks = []string{"gsm8k", "ifeval"}
 	}
+	// Map common short names to lm-eval's exact generative task IDs for local-chat-completions.
+	aliasMap := map[string]string{
+		"gpqa_diamond": "gpqa_diamond_cot_zeroshot",
+		"bbh":          "bbh_cot_zeroshot",
+		"mmlu_pro":     "mmlu_flan_cot_zeroshot",
+	}
+	normalized := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		if mapped, ok := aliasMap[t]; ok {
+			t = mapped
+		}
+		normalized = append(normalized, t)
+	}
+	tasks = normalized
 	limit := cfg.Limit
 	if limit == 0 && bench.Spec.LMEval == nil {
 		limit = 50
@@ -397,7 +415,7 @@ func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1al
 	}
 
 	chatURL := strings.TrimRight(target.BaseURL, "/") + "/v1/chat/completions"
-	modelArgs := fmt.Sprintf("model=%s,base_url=%s,num_concurrent=4,tokenized_requests=False", target.ModelID, chatURL)
+	modelArgs := fmt.Sprintf("model=%s,base_url=%s,num_concurrent=4,max_retries=3,tokenized_requests=False", target.ModelID, chatURL)
 	limitFlag := ""
 	if limit > 0 {
 		limitFlag = fmt.Sprintf("--limit %d", limit)
@@ -409,7 +427,7 @@ func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1al
 
 	script := fmt.Sprintf(`set -euo pipefail
 if ! command -v lm_eval >/dev/null 2>&1; then
-  pip install --no-cache-dir -q "lm-eval[api]"
+  pip install --no-cache-dir -q "lm-eval[api,ifeval,math]"
 fi
 mkdir -p /tmp/out
 lm_eval --model local-chat-completions \
