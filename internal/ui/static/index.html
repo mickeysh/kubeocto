@@ -575,8 +575,9 @@
             <div class="field"><label>Cache Volume (<span class="mono">ModelCache</span>, recommended)</label><select id="bmCacheRef" class="input mono"><option value="">None (download fresh)</option></select></div>
             <div class="field"><label>Or Raw HF Cache PVC Name</label><input id="bmLmPvc" class="input mono" placeholder="optional raw PVC override" /></div>
           </div>
-          <div class="grid-2">
+          <div class="grid-3">
             <div class="field"><label>Samples / Task (0=full)</label><input id="bmLmLimit" class="input mono" type="number" value="50" /></div>
+            <div class="field"><label>Max Gen Tokens</label><input id="bmLmMaxToks" class="input mono" type="number" value="4096" /></div>
             <div class="field"><label>Runner Image</label><input id="bmLmImg" class="input mono" value="python:3.11-slim" /></div>
           </div>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="bmLmPerf" type="checkbox" checked /> Also run streaming performance sweep (TTFT / tok/s)</label>
@@ -2093,6 +2094,7 @@
             categories: cats,
             lmEvalTasks: lmTasks,
             lmEvalLimit: Number($("bmLmLimit").value) || 0,
+            lmEvalMaxGenToks: Number($("bmLmMaxToks").value) || 4096,
             lmEvalCachePVC: $("bmLmPvc").value.trim(),
             cacheRef: $("bmCacheRef").value ? { name: $("bmCacheRef").value } : undefined,
             lmEvalImage: $("bmLmImg").value.trim(),

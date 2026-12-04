@@ -53,6 +53,10 @@ type BenchmarkLMEvalSpec struct {
 	// +optional
 	Limit int `json:"limit,omitempty"`
 
+	// MaxGenToks sets --gen_kwargs max_gen_toks for generative tasks (default: 4096 for reasoning models).
+	// +optional
+	MaxGenToks int `json:"maxGenToks,omitempty"`
+
 	// NumFewshot sets the number of few-shot examples (optional).
 	// +optional
 	NumFewshot *int `json:"numFewshot,omitempty"`

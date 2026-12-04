@@ -110,6 +110,7 @@ spec:
                       type: array
                       items: {type: string}
                     limit: {type: integer}
+                    maxGenToks: {type: integer}
                     numFewshot: {type: integer}
                     image: {type: string}
                     cachePVC: {type: string}

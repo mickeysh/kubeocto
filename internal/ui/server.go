@@ -1552,9 +1552,10 @@ type createBenchmarkRequest struct {
 	Depth          string   `json:"depth,omitempty"`
 	Categories     []string `json:"categories,omitempty"`
 	ContextLengths []int    `json:"contextLengths,omitempty"`
-	LMEvalTasks    []string `json:"lmEvalTasks,omitempty"`
-	LMEvalLimit    int      `json:"lmEvalLimit,omitempty"`
-	LMEvalImage    string                 `json:"lmEvalImage,omitempty"`
+	LMEvalTasks      []string               `json:"lmEvalTasks,omitempty"`
+	LMEvalLimit      int                    `json:"lmEvalLimit,omitempty"`
+	LMEvalMaxGenToks int                    `json:"lmEvalMaxGenToks,omitempty"`
+	LMEvalImage      string                 `json:"lmEvalImage,omitempty"`
 	LMEvalCachePVC string                 `json:"lmEvalCachePVC,omitempty"`
 	CacheRef       *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
 	IncludePerf    *bool                  `json:"includePerf,omitempty"`
@@ -1622,6 +1623,7 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 		b.Spec.LMEval = &v1alpha1.BenchmarkLMEvalSpec{
 			Tasks:       req.LMEvalTasks,
 			Limit:       req.LMEvalLimit,
+			MaxGenToks:  req.LMEvalMaxGenToks,
 			Image:       req.LMEvalImage,
 			CachePVC:    req.LMEvalCachePVC,
 			IncludePerf: req.IncludePerf,

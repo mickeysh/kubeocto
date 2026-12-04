@@ -450,6 +450,11 @@ func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1al
 		fewshotFlag = fmt.Sprintf("--num_fewshot %d", *cfg.NumFewshot)
 	}
 
+	maxGenToks := cfg.MaxGenToks
+	if maxGenToks <= 0 {
+		maxGenToks = 4096
+	}
+
 	script := fmt.Sprintf(`set -euo pipefail
 if ! command -v lm_eval >/dev/null 2>&1; then
   if [ -d /cache/pip/wheels ] && ls /cache/pip/wheels/*.whl >/dev/null 2>&1; then
@@ -462,7 +467,7 @@ mkdir -p /tmp/out
 lm_eval --model local-chat-completions \
   --tasks "%s" \
   --model_args "%s" \
-  --gen_kwargs "max_gen_toks=2048" \
+  --gen_kwargs "max_gen_toks=%d" \
   --apply_chat_template %s %s \
   --output_path /tmp/out
 RES_FILE=$(find /tmp/out -name "results_*.json" | head -n 1)
@@ -474,7 +479,7 @@ echo "%s"
 cat "$RES_FILE"
 echo ""
 echo "%s"
-`, strings.Join(tasks, ","), modelArgs, limitFlag, fewshotFlag, benchmark.LMEvalJSONStart, benchmark.LMEvalJSONEnd)
+`, strings.Join(tasks, ","), modelArgs, maxGenToks, limitFlag, fewshotFlag, benchmark.LMEvalJSONStart, benchmark.LMEvalJSONEnd)
 
 	apiKey := target.AuthToken
 	if apiKey == "" {

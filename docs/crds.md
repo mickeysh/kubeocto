@@ -138,8 +138,9 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 | `spec.quality.depth` | `quick` \| `standard` \| `deep` | No | Built-in quality depth (~11 / ~26 / ~50 cases); enforces a `>= 2048`-token output floor so reasoning/thinking models finish before emitting their final answer |
 | `spec.quality.categories` | `[]string` | No | Subset of `reasoning`, `coding`, `json`, `instruction`, `rag`, `knowledge`, `needle` (default: all 7) |
 | `spec.quality.contextLengths` | `[]int` | No | Context lengths for Needle-in-Haystack tests (default: `[4096, 16384]`) |
-| `spec.lmEval.tasks` | `[]string` | No | Official generative `lm-eval` tasks (`gsm8k`, `ifeval`, `bbh_cot_zeroshot`, `mmlu_flan_cot_zeroshot`, `minerva_math`, `gpqa_diamond_cot_zeroshot`); runs with `num_concurrent=8`, `max_retries=3`, and `--gen_kwargs "max_gen_toks=2048"` |
+| `spec.lmEval.tasks` | `[]string` | No | Official generative `lm-eval` tasks (`gsm8k`, `ifeval`, `bbh_cot_zeroshot`, `mmlu_flan_cot_zeroshot`, `minerva_math`, `gpqa_diamond_cot_zeroshot`); runs with `num_concurrent=8`, `max_retries=3`, and `--gen_kwargs "max_gen_toks=<maxGenToks>"` |
 | `spec.lmEval.limit` | int | No | Samples per task/subtask (default: `50`; `0` = full dataset) |
+| `spec.lmEval.maxGenToks` | int | No | `--gen_kwargs max_gen_toks` generation budget (default: `4096` for verbose reasoning models) |
 | `spec.lmEval.image` | string | No | Runner image for `lm-eval` Job (default: `python:3.11-slim`) |
 | `spec.lmEval.cachePVC` | string | No | Optional PVC mounted at `/cache/huggingface` to cache HuggingFace datasets |
 | `spec.lmEval.includePerf` | `*bool` | No | Also run KubeOcto's streaming perf sweep alongside `lm-eval` (default: `true`) |
