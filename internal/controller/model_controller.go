@@ -1079,14 +1079,18 @@ func (r *ModelReconciler) updateOmlxStatus(ctx context.Context, model *v1alpha1.
 		model.Status.DownloadProgress = u.downloadProgress
 	}
 	model.Status.ServerList = srv.Name
-	model.Status.SmokeStatus = u.smokeStatus
+	if u.smokeStatus != "" {
+		model.Status.SmokeStatus = u.smokeStatus
+	} else if model.Spec.SmokeTest == nil {
+		model.Status.SmokeStatus = ""
+	}
 	model.Status.Servers = []v1alpha1.ServerModelStatus{{
 		Server:      srv.Name,
 		Address:     srv.Spec.Omlx.Endpoint,
 		Phase:       u.phase,
 		Ready:       u.ready,
 		Loaded:      u.loaded,
-		SmokeStatus: u.smokeStatus,
+		SmokeStatus: model.Status.SmokeStatus,
 		Message:     u.message,
 	}}
 	model.Status.Message = u.message

@@ -1002,6 +1002,7 @@
       try {
         const res = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/smoke`, { method: "POST" });
         toast(res.passed ? `Smoke test PASSED on ${name}` : `Smoke test FAILED on ${name}`);
+        await loadAll(true);
       } catch (e) { toast("Smoke error: " + e.message); }
     }
 

@@ -1029,7 +1029,8 @@ func (s *Server) handleSmokeModel(w http.ResponseWriter, r *http.Request) {
 	var results []srvResult
 	allPassed := true
 
-	for _, st := range m.Status.Servers {
+	for i := range m.Status.Servers {
+		st := &m.Status.Servers[i]
 		if st.Address == "" {
 			continue
 		}
@@ -1043,10 +1044,20 @@ func (s *Server) handleSmokeModel(w http.ResponseWriter, r *http.Request) {
 		err := smoke.Run(ctx, baseURL, m.Spec.ModelID, authToken, m.Spec.SmokeTest)
 		if err != nil {
 			allPassed = false
+			st.SmokeStatus = "Failed"
 			results = append(results, srvResult{Server: st.Server, Passed: false, Error: err.Error()})
 		} else {
+			st.SmokeStatus = "Passed"
 			results = append(results, srvResult{Server: st.Server, Passed: true})
 		}
+	}
+	if len(results) > 0 {
+		if allPassed {
+			m.Status.SmokeStatus = "Passed"
+		} else {
+			m.Status.SmokeStatus = "Failed"
+		}
+		_ = s.Client.Status().Update(ctx, &m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"passed": allPassed, "results": results})
 }
