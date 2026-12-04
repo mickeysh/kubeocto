@@ -2139,8 +2139,16 @@
         const mode = (st.accessModes || []).some(m => m.includes("Many")) ? "RWX" : "RWO";
         return `<option value="${esc(c.metadata.name)}">${esc(c.metadata.name)} (${esc(st.capacity || c.spec?.storage?.size || "")} · ${mode}${st.hfTokenConfigured ? " · HF Token ✓" : ""})</option>`;
       }).join("");
-      if ($("k8sCacheRef")) $("k8sCacheRef").innerHTML = opts;
-      if ($("bmCacheRef")) $("bmCacheRef").innerHTML = `<option value="">None (download fresh)</option>` + list.map(c => `<option value="${esc(c.metadata.name)}">${esc(c.metadata.name)} (${esc(c.status?.capacity || c.spec?.storage?.size || "")})</option>`).join("");
+      if ($("k8sCacheRef")) {
+        const prev = $("k8sCacheRef").value;
+        $("k8sCacheRef").innerHTML = opts;
+        if (prev && list.some(c => c.metadata.name === prev)) $("k8sCacheRef").value = prev;
+      }
+      if ($("bmCacheRef")) {
+        const prev = $("bmCacheRef").value;
+        $("bmCacheRef").innerHTML = `<option value="">None (download fresh)</option>` + list.map(c => `<option value="${esc(c.metadata.name)}">${esc(c.metadata.name)} (${esc(c.status?.capacity || c.spec?.storage?.size || "")})</option>`).join("");
+        if (prev && list.some(c => c.metadata.name === prev)) $("bmCacheRef").value = prev;
+      }
     }
     function syncK8sCacheHint() {
       const name = $("k8sCacheRef")?.value || "";
