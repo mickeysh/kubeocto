@@ -36,7 +36,7 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 
 ### 6. Model Benchmarking & Side-by-Side Comparison (`Benchmarks` Tab)
 - **Saved Results leaderboard:** View persisted `ModelBenchmark` runs across Apple Silicon (oMLX) and Kubernetes GPU nodes with live progress bars, quality category mini-bars, decode/peak throughput, TTFT p50/p95, and memory efficiency (`tok/s per GiB`).
-- **Run Benchmark modal:** Pick any model/server, suite preset (`Standard`, `Quick Sanity`, `Perf Only`, `Quality Only`), concurrency levels, and quality categories — with automatic auth reuse from `Model/smokeTest` or `ModelServer`.
+- **Run Benchmark modal:** Pick any model/server, suite preset (`Standard`, `Deep` 7-category 50-case suite, `Official lm-eval` K8s Job with `gsm8k`/`ifeval`/`mmlu_pro`/`bbh`/`gpqa_diamond`/`truthfulqa_mc2` + sample limit & optional HF cache PVC, `Quick Sanity`, `Perf Only`, `Quality Only`), concurrency levels, and categories — with automatic auth reuse from `Model/smokeTest` or `ModelServer`.
 - **Side-by-Side Compare view:** Select 2+ completed runs to compare them with:
   - **Quality vs. Performance Pareto Scatter Plot** (switchable X-axis: `c=1 tok/s`, `Peak tok/s`, `Efficiency`, `TTFT p50`).
   - **Baseline Delta Matrix** with green winner highlights, `%` deltas against any chosen baseline, and an automatic hardware/model takeaway banner.

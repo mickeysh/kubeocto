@@ -62,7 +62,7 @@ spec:
                 suite:
                   type: string
                   default: standard
-                  enum: [standard, perf, quality, quick]
+                  enum: [standard, deep, perf, quality, quick, lm-eval]
                 tag:
                   type: string
                 timeout:
@@ -86,12 +86,32 @@ spec:
                 quality:
                   type: object
                   properties:
+                    depth:
+                      type: string
+                      enum: [quick, standard, deep]
                     categories:
                       type: array
                       items: {type: string}
                     contextLengths:
                       type: array
                       items: {type: integer}
+                lmEval:
+                  type: object
+                  properties:
+                    tasks:
+                      type: array
+                      items: {type: string}
+                    limit: {type: integer}
+                    numFewshot: {type: integer}
+                    image: {type: string}
+                    cachePVC: {type: string}
+                    includePerf: {type: boolean}
+                    hfTokenSecretRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name: {type: string}
+                        key: {type: string}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

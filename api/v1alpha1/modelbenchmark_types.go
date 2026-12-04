@@ -29,14 +29,49 @@ type BenchmarkPerfSpec struct {
 
 // BenchmarkQualitySpec configures the deterministic embedded quality evaluation suites.
 type BenchmarkQualitySpec struct {
-	// Categories selects quality suites to run: reasoning, coding, json, instruction, needle.
-	// Defaults to all 5 when empty.
+	// Depth selects the embedded suite size: "quick" (~10 cases), "standard" (~25 cases), or "deep" (~56 cases).
+	// +optional
+	Depth string `json:"depth,omitempty"`
+
+	// Categories selects quality suites to run: reasoning, coding, json, instruction, rag, knowledge, needle.
+	// Defaults to all 7 when empty.
 	// +optional
 	Categories []string `json:"categories,omitempty"`
 
 	// ContextLengths sets the token lengths for needle-in-haystack tests (default: [4096, 16384]).
 	// +optional
 	ContextLengths []int `json:"contextLengths,omitempty"`
+}
+
+// BenchmarkLMEvalSpec configures an official EleutherAI lm-evaluation-harness Kubernetes Job run.
+type BenchmarkLMEvalSpec struct {
+	// Tasks lists official lm-eval task names (e.g. ["gsm8k", "ifeval", "mmlu_pro", "bbh"]).
+	// +optional
+	Tasks []string `json:"tasks,omitempty"`
+
+	// Limit caps the number of samples evaluated per task (default: 50; set 0 for full dataset).
+	// +optional
+	Limit int `json:"limit,omitempty"`
+
+	// NumFewshot sets the number of few-shot examples (optional).
+	// +optional
+	NumFewshot *int `json:"numFewshot,omitempty"`
+
+	// Image is the container image used for the lm-eval Job (default: "python:3.11-slim").
+	// +optional
+	Image string `json:"image,omitempty"`
+
+	// CachePVC optionally mounts an existing PersistentVolumeClaim at /cache/huggingface to cache datasets.
+	// +optional
+	CachePVC string `json:"cachePVC,omitempty"`
+
+	// HFTokenSecretRef optionally provides a HuggingFace token for gated datasets (e.g. gpqa_diamond).
+	// +optional
+	HFTokenSecretRef *SecretKeyRef `json:"hfTokenSecretRef,omitempty"`
+
+	// IncludePerf also runs KubeOcto's streaming performance sweep alongside lm-eval (default: true).
+	// +optional
+	IncludePerf *bool `json:"includePerf,omitempty"`
 }
 
 // ModelBenchmarkSpec defines a benchmark run against a Model managed by KubeOcto.
@@ -63,6 +98,10 @@ type ModelBenchmarkSpec struct {
 	// Quality configures the deterministic quality evaluation suites.
 	// +optional
 	Quality *BenchmarkQualitySpec `json:"quality,omitempty"`
+
+	// LMEval configures an official EleutherAI lm-evaluation-harness Job when suite is "lm-eval".
+	// +optional
+	LMEval *BenchmarkLMEvalSpec `json:"lmEval,omitempty"`
 
 	// AuthSecretRef optionally overrides the Bearer token Secret. When omitted, KubeOcto
 	// automatically reuses Model.spec.smokeTest.authSecretRef or ModelServer.spec.omlx.authSecretRef.

@@ -1373,8 +1373,14 @@ type createBenchmarkRequest struct {
 	OutputTokens   int      `json:"outputTokens,omitempty"`
 	ReqsPerLevel   int      `json:"requestsPerLevel,omitempty"`
 	WarmupRequests int      `json:"warmupRequests,omitempty"`
+	Depth          string   `json:"depth,omitempty"`
 	Categories     []string `json:"categories,omitempty"`
 	ContextLengths []int    `json:"contextLengths,omitempty"`
+	LMEvalTasks    []string `json:"lmEvalTasks,omitempty"`
+	LMEvalLimit    int      `json:"lmEvalLimit,omitempty"`
+	LMEvalImage    string   `json:"lmEvalImage,omitempty"`
+	LMEvalCachePVC string   `json:"lmEvalCachePVC,omitempty"`
+	IncludePerf    *bool    `json:"includePerf,omitempty"`
 }
 
 func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
@@ -1425,10 +1431,23 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			WarmupRequests:   req.WarmupRequests,
 		}
 	}
-	if len(req.Categories) > 0 || len(req.ContextLengths) > 0 {
+	if req.Depth != "" || len(req.Categories) > 0 || len(req.ContextLengths) > 0 {
 		b.Spec.Quality = &v1alpha1.BenchmarkQualitySpec{
+			Depth:          req.Depth,
 			Categories:     req.Categories,
 			ContextLengths: req.ContextLengths,
+		}
+	}
+	if suite == "lm-eval" {
+		b.Spec.LMEval = &v1alpha1.BenchmarkLMEvalSpec{
+			Tasks:       req.LMEvalTasks,
+			Limit:       req.LMEvalLimit,
+			Image:       req.LMEvalImage,
+			CachePVC:    req.LMEvalCachePVC,
+			IncludePerf: req.IncludePerf,
+		}
+		if b.Spec.Timeout == "" {
+			b.Spec.Timeout = "45m"
 		}
 	}
 

@@ -128,15 +128,21 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 |---|---|---|---|
 | `spec.modelRef` | string | Yes | Target `Model` CR name in the same namespace |
 | `spec.serverRef` | string | No | Pin to a specific `ModelServer` when the model spans multiple servers |
-| `spec.suite` | `standard` \| `perf` \| `quality` \| `quick` | No | Preset suite (default: `standard` = perf + quality) |
+| `spec.suite` | `standard` \| `deep` \| `lm-eval` \| `perf` \| `quality` \| `quick` | No | Preset suite (default: `standard`; `deep` runs ~50 cases across 7 categories; `lm-eval` launches an EleutherAI `lm-evaluation-harness` K8s Job) |
 | `spec.tag` | string | No | Optional user tag/note (e.g. `mlx-4bit`, `vllm-fp8`) for comparing configs |
 | `spec.performance.concurrency` | `[]int` | No | Concurrency levels to sweep (default: `[1, 4, 8]`) |
 | `spec.performance.promptTokens` | int | No | Approximate prompt length in tokens (default: `512`) |
 | `spec.performance.outputTokens` | int | No | `max_tokens` per request (default: `256`) |
 | `spec.performance.requestsPerLevel` | int | No | Requests per concurrency level (default: `4`) |
 | `spec.performance.warmupRequests` | int | No | Unmeasured warmup requests (default: `1`) |
-| `spec.quality.categories` | `[]string` | No | Subset of `reasoning`, `coding`, `json`, `instruction`, `needle` (default: all 5) |
+| `spec.quality.depth` | `quick` \| `standard` \| `deep` | No | Built-in quality depth (~11 / ~28 / ~50 cases) |
+| `spec.quality.categories` | `[]string` | No | Subset of `reasoning`, `coding`, `json`, `instruction`, `rag`, `knowledge`, `needle` (default: all 7) |
 | `spec.quality.contextLengths` | `[]int` | No | Context lengths for Needle-in-Haystack tests (default: `[4096, 16384]`) |
+| `spec.lmEval.tasks` | `[]string` | No | Official `lm-eval` tasks (e.g. `gsm8k`, `ifeval`, `mmlu_pro`, `bbh`, `gpqa_diamond`, `truthfulqa_mc2`) |
+| `spec.lmEval.limit` | int | No | Samples per task (default: `50`; `0` = full dataset) |
+| `spec.lmEval.image` | string | No | Runner image for `lm-eval` Job (default: `python:3.11-slim`) |
+| `spec.lmEval.cachePVC` | string | No | Optional PVC mounted at `/cache/huggingface` to cache HuggingFace datasets |
+| `spec.lmEval.includePerf` | `*bool` | No | Also run KubeOcto's streaming perf sweep alongside `lm-eval` (default: `true`) |
 | `spec.authSecretRef` | `{name, key}` | No | Optional Bearer token override; auto-reuses `Model.spec.smokeTest.authSecretRef` or `ModelServer.spec.omlx.authSecretRef` when omitted |
 | `spec.timeout` | duration string | No | Total benchmark timeout (default: `15m`) |
 

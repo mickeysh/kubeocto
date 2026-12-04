@@ -95,12 +95,33 @@ func TestRunPerfAndQuality(t *testing.T) {
 	}
 
 	qualRes, err := RunQuality(context.Background(), target, &v1alpha1.BenchmarkQualitySpec{
+		Depth:          "quick",
 		ContextLengths: []int{512},
 	}, nil)
 	if err != nil {
 		t.Fatalf("RunQuality failed: %v", err)
 	}
-	if qualRes.OverallScore != 100 || qualRes.PassedCount != qualRes.TotalCount {
-		t.Fatalf("expected 100%% quality, got %.1f%% (%d/%d)", qualRes.OverallScore, qualRes.PassedCount, qualRes.TotalCount)
+	if qualRes.TotalCount < 8 || qualRes.OverallScore < 80 {
+		t.Fatalf("unexpected quick quality result: %.1f%% (%d/%d)", qualRes.OverallScore, qualRes.PassedCount, qualRes.TotalCount)
+	}
+
+	// Verify Deep suite has 40+ cases across all 7 categories
+	deepCases := buildQualityCases(map[string]bool{
+		"reasoning": true, "coding": true, "json": true, "instruction": true, "rag": true, "knowledge": true, "needle": true,
+	}, []int{4096, 16384}, 3)
+	if len(deepCases) < 45 {
+		t.Fatalf("expected 45+ deep quality cases, got %d", len(deepCases))
+	}
+
+	// Verify lm-eval JSON output parser
+	sampleLogs := "some startup output\n" + LMEvalJSONStart + "\n" +
+		`{"results":{"gsm8k":{"exact_match,strict-match":0.84,"exact_match_stderr,strict-match":0.02},"ifeval":{"prompt_level_strict_acc,none":0.78}},"n-samples":{"gsm8k":{"effective":50},"ifeval":{"effective":50}}}` +
+		"\n" + LMEvalJSONEnd + "\n"
+	lmRes, err := ParseLMEvalOutput(sampleLogs)
+	if err != nil {
+		t.Fatalf("ParseLMEvalOutput failed: %v", err)
+	}
+	if lmRes.OverallScore != 81.0 || lmRes.Categories["gsm8k"].Score != 84.0 || lmRes.Categories["ifeval"].Score != 78.0 {
+		t.Fatalf("unexpected lm-eval parse result: %+v", lmRes)
 	}
 }

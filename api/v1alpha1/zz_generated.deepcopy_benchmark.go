@@ -45,6 +45,39 @@ func (in *BenchmarkQualitySpec) DeepCopy() *BenchmarkQualitySpec {
 	return out
 }
 
+func (in *BenchmarkLMEvalSpec) DeepCopyInto(out *BenchmarkLMEvalSpec) {
+	*out = *in
+	if in.Tasks != nil {
+		in, out := &in.Tasks, &out.Tasks
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.NumFewshot != nil {
+		in, out := &in.NumFewshot, &out.NumFewshot
+		*out = new(int)
+		**out = **in
+	}
+	if in.HFTokenSecretRef != nil {
+		in, out := &in.HFTokenSecretRef, &out.HFTokenSecretRef
+		*out = new(SecretKeyRef)
+		**out = **in
+	}
+	if in.IncludePerf != nil {
+		in, out := &in.IncludePerf, &out.IncludePerf
+		*out = new(bool)
+		**out = **in
+	}
+}
+
+func (in *BenchmarkLMEvalSpec) DeepCopy() *BenchmarkLMEvalSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(BenchmarkLMEvalSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
 func (in *ModelBenchmarkSpec) DeepCopyInto(out *ModelBenchmarkSpec) {
 	*out = *in
 	if in.Performance != nil {
@@ -55,6 +88,11 @@ func (in *ModelBenchmarkSpec) DeepCopyInto(out *ModelBenchmarkSpec) {
 	if in.Quality != nil {
 		in, out := &in.Quality, &out.Quality
 		*out = new(BenchmarkQualitySpec)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.LMEval != nil {
+		in, out := &in.LMEval, &out.LMEval
+		*out = new(BenchmarkLMEvalSpec)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.AuthSecretRef != nil {

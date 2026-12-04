@@ -505,9 +505,11 @@
         </div>
         <div class="grid-2">
           <div class="field"><label>Suite Preset</label>
-            <select id="bmSuite" class="input">
-              <option value="standard">Standard (Perf + Quality)</option>
-              <option value="quick">Quick Sanity (~30s)</option>
+            <select id="bmSuite" class="input" onchange="syncBenchSuiteUI()">
+              <option value="standard">Standard (~28 quality cases + Perf)</option>
+              <option value="deep">Deep (~50 quality cases · 7 categories + Perf)</option>
+              <option value="lm-eval">Official lm-eval (K8s Job · HuggingFace datasets)</option>
+              <option value="quick">Quick Sanity (~11 cases + Perf · ~30s)</option>
               <option value="perf">Performance Sweep Only</option>
               <option value="quality">Quality Eval Only</option>
             </select>
@@ -515,7 +517,24 @@
           <div class="field"><label>Run Tag / Notes (optional)</label><input id="bmTag" class="input mono" placeholder="e.g. mlx-4bit, vllm-fp8" /></div>
         </div>
         <div id="bmAuthNote" style="padding:9px 12px; border-radius:8px; background:var(--success-soft); color:var(--success); font-size:12px;"></div>
-        <details class="acc">
+        <div id="bmLmEvalBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
+          <strong style="font-size:12px; color:var(--teal);">Official EleutherAI lm-evaluation-harness (Kubernetes Job)</strong>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="gsm8k" checked /> gsm8k</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="ifeval" checked /> ifeval</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="mmlu_pro" /> mmlu_pro</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="bbh" /> bbh</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="gpqa_diamond" /> gpqa_diamond</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="truthfulqa_mc2" /> truthfulqa_mc2</label>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>Samples / Task (0=full)</label><input id="bmLmLimit" class="input mono" type="number" value="50" /></div>
+            <div class="field"><label>HF Cache PVC (optional)</label><input id="bmLmPvc" class="input mono" placeholder="hf-cache-pvc" /></div>
+            <div class="field"><label>Runner Image</label><input id="bmLmImg" class="input mono" value="python:3.11-slim" /></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="bmLmPerf" type="checkbox" checked /> Also run streaming performance sweep (TTFT / tok/s)</label>
+        </div>
+        <details class="acc" id="bmBuiltinBox">
           <summary><span>▸ Performance &amp; Quality Options</span><span class="mono muted">defaults ready</span></summary>
           <div class="grid-3" style="margin-top:10px;">
             <div class="field"><label>Concurrency</label><input id="bmConc" class="input mono" value="1,4,8" /></div>
@@ -524,9 +543,11 @@
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:12px; margin-top:10px; font-size:12px;">
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="reasoning" checked /> Reasoning</label>
-            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="coding" checked /> Coding</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="coding" checked /> Coding &amp; Tracing</label>
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="json" checked /> JSON &amp; Tools</label>
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="instruction" checked /> Instruction</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="rag" checked /> RAG Faithfulness</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="knowledge" checked /> Knowledge (MCQ)</label>
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="needle" checked /> Needle (4k/16k)</label>
           </div>
         </details>
@@ -1555,6 +1576,7 @@
 
       // Delta matrix
       $("benchBaselineSel").innerHTML = sel.map(b => `<option value="${esc(benchKey(b))}" ${benchKey(b)===state.benchBase?'selected':''}>${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</option>`).join("");
+      const allCatNames = [...new Set(sel.flatMap(b => Object.keys(b.status?.quality?.categories || {})))].sort();
       const rows = [
         { l: "Hardware", t: "text", fn: b => `${b.status?.hardware?.server||"—"} · ${b.status?.hardware?.hardwareLabel||""}` },
         { l: "Auth Source", t: "text", fn: b => b.status?.hardware?.authSource || "—" },
@@ -1566,7 +1588,7 @@
         { l: "Efficiency", fn: b => b.status?.performance?.efficiencyTokPerSecPerGiB||0, u: " t/s/GiB", hi: true, d: 2 },
         { sec: "Quality (%)" },
         { l: "Overall Quality", fn: b => b.status?.quality?.overallScore||0, u: "%", hi: true, d: 1 },
-        ...["reasoning","coding","json","instruction","needle"].map(c => ({ l: c.toUpperCase(), fn: b => b.status?.quality?.categories?.[c]?.score ?? 0, u: "%", hi: true, d: 0 })),
+        ...allCatNames.map(c => ({ l: c.toUpperCase(), fn: b => b.status?.quality?.categories?.[c]?.score ?? 0, u: "%", hi: true, d: 1 })),
       ];
       $("benchMatrixHost").innerHTML = `<table><thead><tr><th>Metric</th>${sel.map(b => `<th><div>${esc(b.spec.modelRef)}</div><div class="muted mono" style="font-weight:400;text-transform:none;">${esc(b.status?.hardware?.server||"")}${benchKey(b)===state.benchBase?' · BASELINE':''}</div></th>`).join("")}</tr></thead><tbody>${rows.map(r => {
         if (r.sec) return `<tr><td colspan="${sel.length+1}" style="background:var(--surface-alt);font-size:11px;font-weight:700;color:var(--teal);text-transform:uppercase;padding:6px 12px;">${r.sec}</td></tr>`;
@@ -1638,13 +1660,17 @@
         <div class="muted mono" style="font-size:11px;">Endpoint: ${esc(hw.endpoint || "—")}<br/>Auth: ${esc(hw.authSource || "—")}<br/>Duration: ${esc(st.duration || "—")}</div>`;
     }
 
+    function syncBenchSuiteUI() {
+      const isLm = $("bmSuite").value === "lm-eval";
+      $("bmLmEvalBox").classList.toggle("hidden", !isLm);
+    }
     function openBenchModal(prefillNs = "", prefillModel = "") {
       const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
       $("bmTargetNs").textContent = `target namespace: ${targetNs}`;
       const mdls = state.models.filter(m => targetNs === "all" || m.metadata.namespace === targetNs);
       $("bmModel").innerHTML = mdls.map(m => `<option value="${esc(m.metadata.namespace)}/${esc(m.metadata.name)}">${esc(m.metadata.name)} (${esc(m.spec?.engine||"")})</option>`).join("") || `<option value="">No models</option>`;
       if (prefillNs && prefillModel) $("bmModel").value = `${prefillNs}/${prefillModel}`;
-      syncBenchModalModel();
+      syncBenchModalModel(); syncBenchSuiteUI();
       $("benchModalWrap").classList.add("open");
     }
     function closeBenchModal() { $("benchModalWrap").classList.remove("open"); }
@@ -1662,20 +1688,28 @@
       const val = $("bmModel").value;
       if (!val) return toast("Select a model first");
       const [ns, modelRef] = val.split("/");
+      const suite = $("bmSuite").value;
       const conc = $("bmConc").value.split(",").map(x => Number(x.trim())).filter(n => n > 0);
       const cats = Array.from(document.querySelectorAll(".bm-cat:checked")).map(c => c.value);
+      const lmTasks = Array.from(document.querySelectorAll(".bm-lmtask:checked")).map(c => c.value);
       try {
         await api("/api/v1/benchmarks", {
           method: "POST",
           body: JSON.stringify({
-            namespace: ns, modelRef, serverRef: $("bmServer").value, suite: $("bmSuite").value, tag: $("bmTag").value.trim(),
+            namespace: ns, modelRef, serverRef: $("bmServer").value, suite, tag: $("bmTag").value.trim(),
             concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
             requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
+            depth: suite === "deep" ? "deep" : suite === "quick" ? "quick" : "standard",
             categories: cats,
+            lmEvalTasks: lmTasks,
+            lmEvalLimit: Number($("bmLmLimit").value) || 0,
+            lmEvalCachePVC: $("bmLmPvc").value.trim(),
+            lmEvalImage: $("bmLmImg").value.trim(),
+            includePerf: $("bmLmPerf").checked,
           }),
         });
         closeBenchModal(); switchTab("benchmarks"); setBenchSub("results"); await loadAll();
-        toast(`Started benchmark for ${modelRef}`);
+        toast(`Started ${suite} benchmark for ${modelRef}`);
       } catch (e) { toast("Benchmark failed: " + e.message); }
     }
     async function deleteBenchmark(ns, name) {
