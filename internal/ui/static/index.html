@@ -224,6 +224,7 @@
         </div>
         <div style="display:flex; gap:8px;">
           <button class="btn btn-ghost btn-sm" onclick="clearBenchSel()">Clear</button>
+          <button id="delSelectedBenchBtn" class="btn btn-danger btn-sm" onclick="deleteSelectedBenchmarks()">Delete Selected</button>
           <button id="goCompareBtn" class="btn btn-teal btn-sm" onclick="setBenchSub('compare')">Compare Selected →</button>
         </div>
       </div>
@@ -233,7 +234,7 @@
           <table>
             <thead>
               <tr>
-                <th style="width:32px;"></th>
+                <th style="width:32px;"><input type="checkbox" id="benchSelectAll" onchange="toggleBenchSelectAll(this.checked)" title="Select all visible" /></th>
                 <th>Model &amp; Tag</th><th>Hardware / Server</th><th>Quality</th><th>Decode (c=1)</th><th>Peak (t/s)</th><th>TTFT p50/p95</th><th>Efficiency</th><th>Status</th><th style="text-align:right;">Actions</th>
               </tr>
             </thead>
@@ -1479,12 +1480,34 @@
       if (!state.benchSel.has(state.benchBase)) state.benchBase = [...state.benchSel][0] || "";
       renderBenchmarks();
     }
+    function toggleBenchSelectAll(checked) {
+      const list = filteredBenchmarks();
+      list.forEach(b => {
+        const k = benchKey(b);
+        if (checked) state.benchSel.add(k); else state.benchSel.delete(k);
+      });
+      if (!state.benchSel.has(state.benchBase)) state.benchBase = [...state.benchSel][0] || "";
+      renderBenchmarks();
+    }
     function clearBenchSel() { state.benchSel.clear(); state.benchBase = ""; renderBenchmarks(); }
-
-    function renderBenchmarks() {
+    async function deleteSelectedBenchmarks() {
+      const keys = [...state.benchSel];
+      if (!keys.length) return;
+      if (!confirm(`Delete ${keys.length} selected ModelBenchmark run${keys.length > 1 ? "s" : ""}?`)) return;
+      try {
+        await Promise.all(keys.map(k => {
+          const [ns, name] = k.split("/");
+          return api(`/api/v1/benchmarks/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "DELETE" });
+        }));
+        state.benchSel.clear(); state.benchBase = "";
+        toast(`Deleted ${keys.length} benchmark${keys.length > 1 ? "s" : ""}`);
+        await loadAll();
+      } catch (e) { toast("Bulk delete failed: " + e.message); }
+    }
+    function filteredBenchmarks() {
       const hwF = $("benchHwFilter")?.value || "all";
       const q = ($("benchSearch")?.value || "").trim().toLowerCase();
-      const list = state.benchmarks.filter(b => {
+      return state.benchmarks.filter(b => {
         const hw = b.status?.hardware || {};
         if (hwF !== "all" && hw.serverType !== hwF) return false;
         if (q) {
@@ -1493,14 +1516,27 @@
         }
         return true;
       });
+    }
 
-      const selItems = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
-      $("benchSelCnt").textContent = selItems.length;
-      if (selItems.length) {
+    function renderBenchmarks() {
+      const list = filteredBenchmarks();
+      const selAll = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)));
+      const selComp = selAll.filter(b => b.status?.phase === "Succeeded");
+      $("benchSelCnt").textContent = selComp.length;
+
+      const chkAll = $("benchSelectAll");
+      if (chkAll) {
+        const visSelected = list.filter(b => state.benchSel.has(benchKey(b))).length;
+        chkAll.checked = list.length > 0 && visSelected === list.length;
+        chkAll.indeterminate = visSelected > 0 && visSelected < list.length;
+      }
+
+      if (selAll.length) {
         $("benchCompareBar").classList.remove("hidden");
-        $("benchCompareTxt").textContent = `${selItems.length} benchmark${selItems.length > 1 ? "s" : ""} selected`;
-        $("benchCompareChips").innerHTML = selItems.map(b => `<span class="tag" style="background:var(--surface);border:1px solid var(--border);">${esc(b.spec.modelRef)} <span class="muted">(${esc(b.status?.hardware?.server||"")})</span></span>`).join("");
-        $("goCompareBtn").disabled = selItems.length < 2;
+        $("benchCompareTxt").textContent = `${selAll.length} selected (${selComp.length} comparable)`;
+        $("benchCompareChips").innerHTML = selAll.slice(0, 6).map(b => `<span class="tag" style="background:var(--surface);border:1px solid var(--border);">${esc(b.spec.modelRef)} <span class="muted">(${esc(b.status?.hardware?.server||"")})</span></span>`).join("") + (selAll.length > 6 ? `<span class="muted">+${selAll.length - 6} more</span>` : "");
+        $("delSelectedBenchBtn").textContent = `Delete Selected (${selAll.length})`;
+        $("goCompareBtn").disabled = selComp.length < 2;
       } else {
         $("benchCompareBar").classList.add("hidden");
       }
@@ -1518,7 +1554,7 @@
             ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
             : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
           return `<tr onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')" style="${isSel?'background:var(--teal-soft);':''}">
-            <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} ${!done?'disabled':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
+            <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
             <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || b.spec?.suite || "standard")}</div></td>
             <td><span class="tag mono" style="background:${hwBg};color:${hwFg};">${esc(hw.server || b.spec?.serverRef || "—")} · ${esc(hw.engine || "")}</span><div class="muted" style="font-size:11px;margin-top:2px;">${esc(hw.hardwareLabel || "")}</div></td>
             <td>${qHtml}</td>
