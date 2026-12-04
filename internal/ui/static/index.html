@@ -2291,29 +2291,81 @@
       $("drawerSub").textContent = `ModelCache/${name} · pvc/${st.pvcName || name} · ${st.storageClassName || "default"}`;
       tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Cache Volume</button></nav>`;
       const items = st.cachedItems || [];
+      const knownDS = ["openai/gsm8k", "google/IFEval", "lukaemon/bbh", "hails/mmlu_no_train", "EleutherAI/hendrycks_math", "Idavidrein/gpqa"];
+      const dsLabels = { "openai/gsm8k": "gsm8k", "google/IFEval": "ifeval", "lukaemon/bbh": "bbh_cot_zeroshot", "hails/mmlu_no_train": "mmlu_flan_cot_zeroshot", "EleutherAI/hendrycks_math": "minerva_math", "Idavidrein/gpqa": "gpqa_diamond_cot" };
+      const curDS = c.spec?.contents?.datasets || [];
+      const extraDS = curDS.filter(d => !knownDS.includes(d));
+      const incKernels = c.spec?.contents?.includeKernels !== false;
+      const isDeletePolicy = (c.spec?.storage?.reclaimPolicy || "Retain") === "Delete";
       body.innerHTML = `
         <div class="grid-3">
           <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Capacity</div><div class="mono" style="font-size:16px;font-weight:700;">${esc(st.capacity || c.spec?.storage?.size || "—")}</div><div class="muted" style="font-size:11px;">${st.usedHuman ? `Used: ${esc(st.usedHuman)}` : "—"}</div></div>
           <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Reclaim Policy</div><div class="mono" style="font-size:16px;font-weight:700;">${esc(c.spec?.storage?.reclaimPolicy || "Retain")}</div><div class="muted" style="font-size:11px;">${st.adopted ? "Adopted PVC" : "Managed PVC"}</div></div>
           <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">HF Auth</div><div style="font-size:13px;font-weight:700;color:${st.hfTokenConfigured?'var(--success)':'var(--muted)'};">${esc(st.hfTokenSource || "Anonymous")}</div></div>
         </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+          <strong style="font-size:12px;">Edit Cache &amp; Reclaim Options</strong>
+          ${st.adopted
+            ? `<div class="muted" style="font-size:11.5px;">Adopted PVC — reclaim policy is locked to <strong>Retain</strong> (never deleted by KubeOcto).</div>`
+            : `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="dcDeleteOnRemove" type="checkbox" ${isDeletePolicy ? "checked" : ""} /> <span>Delete underlying PVC when this <span class="mono">ModelCache</span> is deleted</span></label>`
+          }
+          <div class="field">
+            <label>HF Model Repos (comma-separated)</label>
+            <input id="dcModels" class="input mono" value="${esc((c.spec?.contents?.models || []).join(", "))}" placeholder="Qwen/Qwen4-35B-A3B-FP8" />
+          </div>
+          <div class="field">
+            <label>lm-eval Benchmark Datasets</label>
+            <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
+              ${knownDS.map(d => `<label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="dc-ds-cb" value="${esc(d)}" ${curDS.includes(d) ? "checked" : ""} /> ${esc(dsLabels[d])}</label>`).join("")}
+            </div>
+            <input id="dcExtraDS" class="input mono" style="margin-top:6px;" value="${esc(extraDS.join(", "))}" placeholder="Extra HF datasets (optional, comma-separated)" />
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="dcWheels" type="checkbox" ${c.spec?.contents?.cacheLmEvalWheels ? "checked" : ""} /> Cache <span class="mono">lm-eval</span> pip wheelhouse</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="dcKernels" type="checkbox" ${incKernels ? "checked" : ""} /> Prepare Triton/vLLM kernel dirs</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="dcAutoWarm" type="checkbox" ${c.spec?.prewarm?.auto ? "checked" : ""} /> Auto pre-warm</label>
+          </div>
+          <div style="display:flex; gap:8px; justify-content:flex-end; padding-top:4px;">
+            <button class="btn btn-ghost btn-sm" onclick="saveCacheSettings('${esc(ns)}','${esc(name)}',${!!st.adopted},false)">Save Settings</button>
+            <button class="btn btn-teal btn-sm" onclick="saveCacheSettings('${esc(ns)}','${esc(name)}',${!!st.adopted},true)">Save &amp; Pre-Warm Now</button>
+          </div>
+        </div>
         <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
           <strong style="font-size:12px;">Cached Artifacts (${items.length})</strong>
           ${items.length ? items.map(it => `<div style="display:flex;justify-content:space-between;font-size:12px;"><span class="mono">[${esc(it.kind)}] ${esc(it.id)}</span><span class="mono muted">${esc(it.sizeHuman || "")}</span></div>`).join("") : `<div class="muted" style="font-size:12px;">No pre-warm inventory recorded yet.</div>`}
-          <div style="display:flex; gap:6px; margin-top:4px;">
-            <input id="drawerWarmRepo" class="input mono" placeholder="Add HF repo to pre-warm (e.g. Qwen/Qwen4-35B-A3B-FP8)" style="flex:1;" />
-            <button class="btn btn-teal btn-sm" onclick="warmCache('${esc(ns)}','${esc(name)}', $('drawerWarmRepo').value)">Pre-Warm</button>
-          </div>
         </div>
         <div class="card" style="padding:12px;">
           <strong style="font-size:12px;">Attached Workloads</strong>
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
-            ${(st.attachedModels || []).map(m => `<span class="tag mono">Model/${esc(m)}</span>`).join("")}
-            ${(st.attachedBenchmarks || []).map(b => `<span class="tag mono">Bench/${esc(b)}</span>`).join("")}
+            ${(st.attachedModels || []).map(m => `<span class="tag mono" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">Model/${esc(m)}</span>`).join("")}
+            ${(st.attachedBenchmarks || []).map(b => `<span class="tag mono" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">Bench/${esc(b)}</span>`).join("")}
             ${!(st.attachedModels?.length || st.attachedBenchmarks?.length) ? `<span class="muted" style="font-size:12px;">Not attached to any Model or ModelBenchmark yet.</span>` : ""}
           </div>
         </div>
         <div class="muted mono" style="font-size:11px;">Status: ${esc(st.message || st.phase || "—")}${st.lastWarmJobName ? `<br/>Last Warm Job: ${esc(st.lastWarmJobName)} (${esc(st.lastWarmStatus || "")})` : ""}</div>`;
+    }
+    async function saveCacheSettings(ns, name, adopted, prewarmNow) {
+      const models = $("dcModels").value.split(",").map(s => s.trim()).filter(Boolean);
+      const datasets = [
+        ...Array.from(document.querySelectorAll(".dc-ds-cb:checked")).map(cb => cb.value),
+        ...$("dcExtraDS").value.split(",").map(s => s.trim()).filter(Boolean),
+      ];
+      const body = {
+        setModels: true, models,
+        setDatasets: true, datasets,
+        cacheLmEvalWheels: $("dcWheels").checked,
+        includeKernels: $("dcKernels").checked,
+        prewarmAuto: $("dcAutoWarm").checked,
+        prewarmNow,
+      };
+      if (!adopted && $("dcDeleteOnRemove")) {
+        body.reclaimPolicy = $("dcDeleteOnRemove").checked ? "Delete" : "Retain";
+      }
+      try {
+        await api(`/api/v1/caches/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify(body) });
+        toast(prewarmNow ? `Saved settings & triggered Pre-Warm for ${name}` : `Updated settings for ModelCache/${name}`);
+        await loadAll(true);
+      } catch (e) { toast("Update cache failed: " + e.message); }
     }
     async function warmCache(ns, name, addRepo = "") {
       const addModels = addRepo ? addRepo.split(",").map(s => s.trim()).filter(Boolean) : [];

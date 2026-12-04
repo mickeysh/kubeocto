@@ -256,6 +256,108 @@ func (s *Server) handleCreateCache(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, mc)
 }
 
+type patchCacheRequest struct {
+	ReclaimPolicy        *string  `json:"reclaimPolicy,omitempty"`
+	ClearHFToken         bool     `json:"clearHFToken,omitempty"`
+	HFTokenSecretName    string   `json:"hfTokenSecretName,omitempty"`
+	HFTokenSecretKey     string   `json:"hfTokenSecretKey,omitempty"`
+	HFTokenRaw           string   `json:"hfTokenRaw,omitempty"`
+	HFTokenNewSecretName string   `json:"hfTokenNewSecretName,omitempty"`
+	Models               []string `json:"models,omitempty"`
+	SetModels            bool     `json:"setModels,omitempty"`
+	Datasets             []string `json:"datasets,omitempty"`
+	SetDatasets          bool     `json:"setDatasets,omitempty"`
+	CacheLmEvalWheels    *bool    `json:"cacheLmEvalWheels,omitempty"`
+	IncludeKernels       *bool    `json:"includeKernels,omitempty"`
+	PrewarmAuto          *bool    `json:"prewarmAuto,omitempty"`
+	PrewarmNow           bool     `json:"prewarmNow,omitempty"`
+}
+
+func (s *Server) handlePatchCache(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var req patchCacheRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var mc v1alpha1.ModelCache
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &mc); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	if req.ReclaimPolicy != nil && !mc.Status.Adopted && mc.Spec.Storage.ExistingPVC == "" {
+		if strings.EqualFold(strings.TrimSpace(*req.ReclaimPolicy), string(v1alpha1.CacheReclaimDelete)) {
+			mc.Spec.Storage.ReclaimPolicy = v1alpha1.CacheReclaimDelete
+		} else {
+			mc.Spec.Storage.ReclaimPolicy = v1alpha1.CacheReclaimRetain
+		}
+	}
+
+	if req.ClearHFToken {
+		mc.Spec.HFTokenSecretRef = nil
+	} else if strings.TrimSpace(req.HFTokenRaw) != "" {
+		secName := strings.TrimSpace(req.HFTokenNewSecretName)
+		if secName == "" {
+			secName = mc.Name + "-hf-token"
+		}
+		secKey := strings.TrimSpace(req.HFTokenSecretKey)
+		if secKey == "" {
+			secKey = "token"
+		}
+		ref, err := s.ensureHFTokenSecret(r, ns, secName, secKey, req.HFTokenRaw)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("failed to save HF token Secret: %v", err))
+			return
+		}
+		mc.Spec.HFTokenSecretRef = ref
+	} else if strings.TrimSpace(req.HFTokenSecretName) != "" {
+		secKey := strings.TrimSpace(req.HFTokenSecretKey)
+		if secKey == "" {
+			secKey = "token"
+		}
+		mc.Spec.HFTokenSecretRef = &v1alpha1.SecretKeyRef{
+			Name: strings.TrimSpace(req.HFTokenSecretName),
+			Key:  secKey,
+		}
+	}
+
+	if mc.Spec.Contents == nil {
+		mc.Spec.Contents = &v1alpha1.ModelCacheContentsSpec{}
+	}
+	if req.SetModels {
+		mc.Spec.Contents.Models = cleanStringList(req.Models)
+	}
+	if req.SetDatasets {
+		mc.Spec.Contents.Datasets = cleanStringList(req.Datasets)
+	}
+	if req.CacheLmEvalWheels != nil {
+		mc.Spec.Contents.CacheLmEvalWheels = *req.CacheLmEvalWheels
+	}
+	if req.IncludeKernels != nil {
+		v := *req.IncludeKernels
+		mc.Spec.Contents.IncludeKernels = &v
+	}
+	if req.PrewarmAuto != nil || req.PrewarmNow {
+		if mc.Spec.Prewarm == nil {
+			mc.Spec.Prewarm = &v1alpha1.ModelCachePrewarmSpec{}
+		}
+		if req.PrewarmAuto != nil {
+			mc.Spec.Prewarm.Auto = *req.PrewarmAuto
+		}
+		if req.PrewarmNow {
+			mc.Spec.Prewarm.TriggerNonce = fmt.Sprintf("%d", time.Now().Unix())
+		}
+	}
+
+	if err := s.Client.Update(r.Context(), &mc); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, mc)
+}
+
 type warmCacheRequest struct {
 	AddModels         []string `json:"addModels,omitempty"`
 	AddDatasets       []string `json:"addDatasets,omitempty"`

@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/caches", s.handleListCaches)
 	mux.HandleFunc("GET /api/v1/caches/model-repos", s.handleCacheModelRepos)
 	mux.HandleFunc("POST /api/v1/caches", s.handleCreateCache)
+	mux.HandleFunc("PATCH /api/v1/caches/{ns}/{name}", s.handlePatchCache)
 	mux.HandleFunc("POST /api/v1/caches/{ns}/{name}/warm", s.handleWarmCache)
 	mux.HandleFunc("DELETE /api/v1/caches/{ns}/{name}", s.handleDeleteCache)
 

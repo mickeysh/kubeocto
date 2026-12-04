@@ -231,6 +231,11 @@ func TestCacheAndBenchmarkEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openai/gsm8k"`) {
 		t.Fatalf("POST /api/v1/caches/.../warm failed: %d %s", rec.Code, rec.Body.String())
 	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/api/v1/caches/models/hf-cache", bytes.NewBufferString(`{"reclaimPolicy":"Delete","setDatasets":true,"datasets":["openai/gsm8k","lukaemon/bbh"],"cacheLmEvalWheels":false}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Delete"`) || !strings.Contains(rec.Body.String(), `"lukaemon/bbh"`) {
+		t.Fatalf("PATCH /api/v1/caches failed: %d %s", rec.Code, rec.Body.String())
+	}
 
 	// 5. Benchmark CRUD with cacheRef
 	rec = httptest.NewRecorder()
