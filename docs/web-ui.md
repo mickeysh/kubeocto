@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.2.4`)
+# KubeOcto Web UI & REST API (`v0.3.0`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -34,6 +34,14 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
   - **Kubernetes Events** timeline for the `Model` / `ModelServer`, its `Deployment`s, `ReplicaSet`s, and `Pod`s.
   - **Conditions** history and a one-click **Open Model / Open Server** jump button.
 
+### 6. Model Benchmarking & Side-by-Side Comparison (`Benchmarks` Tab)
+- **Saved Results leaderboard:** View persisted `ModelBenchmark` runs across Apple Silicon (oMLX) and Kubernetes GPU nodes with live progress bars, quality category mini-bars, decode/peak throughput, TTFT p50/p95, and memory efficiency (`tok/s per GiB`).
+- **Run Benchmark modal:** Pick any model/server, suite preset (`Standard`, `Quick Sanity`, `Perf Only`, `Quality Only`), concurrency levels, and quality categories — with automatic auth reuse from `Model/smokeTest` or `ModelServer`.
+- **Side-by-Side Compare view:** Select 2+ completed runs to compare them with:
+  - **Quality vs. Performance Pareto Scatter Plot** (switchable X-axis: `c=1 tok/s`, `Peak tok/s`, `Efficiency`, `TTFT p50`).
+  - **Baseline Delta Matrix** with green winner highlights, `%` deltas against any chosen baseline, and an automatic hardware/model takeaway banner.
+  - **Prompt-by-Prompt Output Diff** showing deterministic `PASS` / `FAIL` grading and raw model outputs side-by-side.
+
 ---
 
 ## REST API Reference
@@ -63,3 +71,6 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `POST /api/v1/models/{ns}/{name}/smoke` | Trigger an on-demand live smoke test (Kubernetes or oMLX) |
 | `GET /api/v1/activity` | Recent reconciliation and rollback activity feed |
 | `GET /api/v1/activity/logs` | Fetch pod container logs, Kubernetes events, and conditions for a `Model` or `ModelServer` |
+| `GET /api/v1/benchmarks` | List persisted `ModelBenchmark` runs |
+| `POST /api/v1/benchmarks` | Create and start a new `ModelBenchmark` CR |
+| `DELETE /api/v1/benchmarks/{ns}/{name}` | Delete a saved `ModelBenchmark` CR |

@@ -115,3 +115,33 @@ Works on both **Kubernetes** and **oMLX** models:
 - **Live Telemetry:** `status.size` (oMLX weight size or Kubernetes `resources.requests.memory`), `status.kvCacheUsage` (live `vllm:kv_cache_usage_perc` scraped from vLLM `/metrics`), `status.smokeStatus`, and `status.serviceEndpoint`.
 - Default (`kubectl get models`): `ENGINE`, `MODELID`, `DESIRED`, `PHASE`, `READY`, `SMOKE`, `SIZE`, `KV%`, `AGE`
 - Wide (`kubectl get models -o wide`): adds `SERVERS` and `MESSAGE`
+
+---
+
+## `ModelBenchmark` (`modelbenchmarks.kubeocto.io`)
+
+Runs and persists repeatable performance and quality benchmarks against any `Model` managed by KubeOcto (`kubectl get mbench`).
+
+### Spec Fields
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `spec.modelRef` | string | Yes | Target `Model` CR name in the same namespace |
+| `spec.serverRef` | string | No | Pin to a specific `ModelServer` when the model spans multiple servers |
+| `spec.suite` | `standard` \| `perf` \| `quality` \| `quick` | No | Preset suite (default: `standard` = perf + quality) |
+| `spec.tag` | string | No | Optional user tag/note (e.g. `mlx-4bit`, `vllm-fp8`) for comparing configs |
+| `spec.performance.concurrency` | `[]int` | No | Concurrency levels to sweep (default: `[1, 4, 8]`) |
+| `spec.performance.promptTokens` | int | No | Approximate prompt length in tokens (default: `512`) |
+| `spec.performance.outputTokens` | int | No | `max_tokens` per request (default: `256`) |
+| `spec.performance.requestsPerLevel` | int | No | Requests per concurrency level (default: `4`) |
+| `spec.performance.warmupRequests` | int | No | Unmeasured warmup requests (default: `1`) |
+| `spec.quality.categories` | `[]string` | No | Subset of `reasoning`, `coding`, `json`, `instruction`, `needle` (default: all 5) |
+| `spec.quality.contextLengths` | `[]int` | No | Context lengths for Needle-in-Haystack tests (default: `[4096, 16384]`) |
+| `spec.authSecretRef` | `{name, key}` | No | Optional Bearer token override; auto-reuses `Model.spec.smokeTest.authSecretRef` or `ModelServer.spec.omlx.authSecretRef` when omitted |
+| `spec.timeout` | duration string | No | Total benchmark timeout (default: `15m`) |
+
+### Status & Printer Columns
+
+`ModelBenchmark.status` persists `hardware` snapshot (server, engine, hardware label, memory GiB, endpoint, auth source), `performance` (`singleStreamTokPerSec`, `peakTokPerSec`, `ttftP50Ms`, `ttftP95Ms`, `tpotP50Ms`, `efficiencyTokPerSecPerGiB`, per-concurrency `levels`), and `quality` (`overallScore`, per-category scores, and per-case prompt/response outputs).
+
+`kubectl get modelbenchmarks` (`mbench`) displays `MODEL`, `SERVER`, `SUITE`, `PHASE`, `QUALITY`, `DECODE(T/S)`, `PEAK(T/S)`, `TTFT(MS)`, `AGE`.

@@ -13,6 +13,7 @@
 - **Zero agents, zero SSH on Macs:** Because oMLX already exposes an HTTP `/admin/api`, KubeOcto reconciles oMLX hosts directly from inside the cluster — no daemon, no `kubeconfig`, and no inbound cluster access on your Macs.
 - **Template-first Kubernetes workloads & managed Services:** Embed standard Kubernetes `PodTemplateSpec` and Deployment metadata directly in a `Model` CR. Fan out one manifest across multiple GPU nodes with `serverRefs`, expose any model with a managed `ClusterIP` `Service` (`spec.service.enabled: true`), adopt existing Deployments with **zero downtime**, and automatically clean up orphaned Deployments when scaling down servers.
 - **Built-in smoke tests & automatic rollback:** Run declarative Go HTTP inference checks (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`) on both **Kubernetes** and **oMLX** models, with automatic rollback to the last-known-good revision on Kubernetes rollout failure or timeout.
+- **Model Benchmarking & Side-by-Side Comparison (`ModelBenchmark`):** Run repeatable streaming performance sweeps (TTFT p50/p95, TPOT, `c=1/4/8` throughput, `tok/s per GiB`) and air-gap-safe deterministic quality suites (Reasoning, Coding, JSON/Tools, Instruction Following, Long-Context Needle-in-Haystack), persist results as CRDs, and compare models & hardware on a Pareto scatter plot, baseline delta matrix, and prompt-by-prompt output diff.
 
 ## Architecture
 
@@ -43,7 +44,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.2.4 \
+  --version 0.3.0 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -60,7 +61,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.2.4
+  --set image.tag=v0.3.0
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):
