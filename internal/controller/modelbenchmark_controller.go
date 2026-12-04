@@ -467,7 +467,7 @@ mkdir -p /tmp/out
 lm_eval --model local-chat-completions \
   --tasks "%s" \
   --model_args "%s" \
-  --gen_kwargs "max_gen_toks=%d" \
+  --gen_kwargs "max_gen_toks=%d,until=<|endoftext|>" \
   --apply_chat_template %s %s \
   --output_path /tmp/out
 RES_FILE=$(find /tmp/out -name "results_*.json" | head -n 1)
