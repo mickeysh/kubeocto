@@ -1588,9 +1588,9 @@
       const bestPk = sel.reduce((a, b) => ((b.status?.performance?.peakTokPerSec||0) > (a.status?.performance?.peakTokPerSec||0) ? b : a));
       $("benchVerdict").innerHTML = `<strong>Hardware &amp; Model Takeaway:</strong> <strong>${esc(bestQ.spec.modelRef)}</strong> (${esc(bestQ.status?.hardware?.server||"")}) leads quality (<strong>${(bestQ.status?.quality?.overallScore||0).toFixed(1)}%</strong>). For single-user latency, <strong>${esc(bestC1.spec.modelRef)}</strong> (${esc(bestC1.status?.hardware?.server||"")}) is fastest at <strong>${(bestC1.status?.performance?.singleStreamTokPerSec||0).toFixed(1)} tok/s</strong>. For batch concurrency, <strong>${esc(bestPk.spec.modelRef)}</strong> (${esc(bestPk.status?.hardware?.server||"")}) peaks at <strong>${(bestPk.status?.performance?.peakTokPerSec||0).toFixed(0)} tok/s</strong>.`;
 
-      // Scatter plot
+      // Scatter plot (selected runs only)
       const xKey = $("benchXAxis").value;
-      const done = state.benchmarks.filter(b => b.status?.phase === "Succeeded" && b.status?.quality?.totalCount > 0 && b.status?.performance?.singleStreamTokPerSec > 0);
+      const done = sel.filter(b => b.status?.quality?.totalCount > 0 && b.status?.performance?.singleStreamTokPerSec > 0);
       if (done.length) {
         const getX = b => xKey === "toksPeak" ? (b.status.performance.peakTokPerSec||0) : xKey === "eff" ? (b.status.performance.efficiencyTokPerSecPerGiB||0) : xKey === "ttft" ? (b.status.performance.ttftP50Ms||0) : (b.status.performance.singleStreamTokPerSec||0);
         const W = 800, H = 260, P = { l: 50, r: 28, t: 18, b: 36 };
