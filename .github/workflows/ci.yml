@@ -51,9 +51,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -70,9 +70,12 @@ jobs:
       - name: Build local test image
         run: docker build -t kubeocto:ci .
       - name: Create KinD cluster
-        uses: helm/kind-action@v1.12.0
-        with:
-          cluster_name: kubeocto-ci
+        run: |
+          if ! command -v kind >/dev/null 2>&1; then
+            curl -fsSL -o /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+            chmod +x /usr/local/bin/kind
+          fi
+          kind create cluster --name kubeocto-ci --wait 120s
       - name: Load image into KinD
         run: kind load docker-image kubeocto:ci --name kubeocto-ci
       - name: Install KubeOcto via Helm
