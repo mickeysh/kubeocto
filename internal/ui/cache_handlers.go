@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -265,6 +266,7 @@ func (s *Server) handleCreateCache(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchCacheRequest struct {
+	Size                 string   `json:"size,omitempty"`
 	ReclaimPolicy        *string  `json:"reclaimPolicy,omitempty"`
 	ClearHFToken         bool     `json:"clearHFToken,omitempty"`
 	HFTokenSecretName    string   `json:"hfTokenSecretName,omitempty"`
@@ -293,6 +295,25 @@ func (s *Server) handlePatchCache(w http.ResponseWriter, r *http.Request) {
 	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &mc); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
+	}
+
+	if sizeStr := strings.TrimSpace(req.Size); sizeStr != "" {
+		newQty, err := resource.ParseQuantity(sizeStr)
+		if err != nil || newQty.Sign() <= 0 {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid storage size %q (use e.g. 500Gi or 1Ti)", sizeStr))
+			return
+		}
+		curStr := strings.TrimSpace(mc.Spec.Storage.Size)
+		if curStr == "" {
+			curStr = strings.TrimSpace(mc.Status.Capacity)
+		}
+		if curStr != "" {
+			if curQty, cerr := resource.ParseQuantity(curStr); cerr == nil && newQty.Cmp(curQty) < 0 {
+				writeErr(w, http.StatusBadRequest, fmt.Sprintf("Kubernetes PVCs can only be expanded, not shrunk (current: %s, requested: %s)", curQty.String(), newQty.String()))
+				return
+			}
+		}
+		mc.Spec.Storage.Size = sizeStr
 	}
 
 	if req.ReclaimPolicy != nil && !mc.Status.Adopted && mc.Spec.Storage.ExistingPVC == "" {

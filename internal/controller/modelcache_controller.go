@@ -107,8 +107,12 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		modes = append(modes, string(m))
 	}
 	mc.Status.AccessModes = modes
+	var expandingTo string
 	if capQty, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok {
 		mc.Status.Capacity = capQty.String()
+		if reqQty, rok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; rok && reqQty.Cmp(capQty) > 0 {
+			expandingTo = reqQty.String()
+		}
 	} else if reqQty, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
 		mc.Status.Capacity = reqQty.String()
 	}
@@ -203,6 +207,13 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
+	if expandingTo != "" {
+		if !strings.Contains(mc.Status.Message, "expanding") {
+			mc.Status.Message = fmt.Sprintf("%s (expanding PVC to %s…)", mc.Status.Message, expandingTo)
+		}
+		requeueAfter = 5 * time.Second
+	}
+
 	if err := r.Status().Update(ctx, &mc); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -215,11 +226,17 @@ func (r *ModelCacheReconciler) ensurePVC(ctx context.Context, mc *v1alpha1.Model
 		if err := r.Get(ctx, types.NamespacedName{Namespace: mc.Namespace, Name: mc.Spec.Storage.ExistingPVC}, &pvc); err != nil {
 			return nil, true, fmt.Errorf("adopted PVC %q not found: %w", mc.Spec.Storage.ExistingPVC, err)
 		}
+		if err := r.maybeExpandPVC(ctx, mc, &pvc); err != nil {
+			return nil, true, err
+		}
 		return &pvc, true, nil
 	}
 
 	var existing corev1.PersistentVolumeClaim
 	if err := r.Get(ctx, types.NamespacedName{Namespace: mc.Namespace, Name: mc.Name}, &existing); err == nil {
+		if err := r.maybeExpandPVC(ctx, mc, &existing); err != nil {
+			return nil, false, err
+		}
 		return &existing, false, nil
 	} else if !apierrors.IsNotFound(err) {
 		return nil, false, err
@@ -275,6 +292,32 @@ func (r *ModelCacheReconciler) ensurePVC(ctx context.Context, mc *v1alpha1.Model
 		return nil, false, err
 	}
 	return pvc, false, nil
+}
+
+// maybeExpandPVC expands pvc.Spec.Resources.Requests[storage] when mc.Spec.Storage.Size
+// is strictly larger than the current PVC request. Kubernetes PVCs cannot be shrunk, so
+// smaller values are safely ignored.
+func (r *ModelCacheReconciler) maybeExpandPVC(ctx context.Context, mc *v1alpha1.ModelCache, pvc *corev1.PersistentVolumeClaim) error {
+	sizeStr := strings.TrimSpace(mc.Spec.Storage.Size)
+	if sizeStr == "" {
+		return nil
+	}
+	desiredQty, err := resource.ParseQuantity(sizeStr)
+	if err != nil {
+		return fmt.Errorf("invalid storage size %q: %w", sizeStr, err)
+	}
+	if pvc.Spec.Resources.Requests == nil {
+		pvc.Spec.Resources.Requests = corev1.ResourceList{}
+	}
+	curQty, hasCur := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+	if hasCur && desiredQty.Cmp(curQty) <= 0 {
+		return nil
+	}
+	pvc.Spec.Resources.Requests[corev1.ResourceStorage] = desiredQty
+	if err := r.Update(ctx, pvc); err != nil {
+		return fmt.Errorf("failed to expand PVC %s to %s (ensure StorageClass allowVolumeExpansion is true): %w", pvc.Name, desiredQty.String(), err)
+	}
+	return nil
 }
 
 func (r *ModelCacheReconciler) findAttachedWorkloads(ctx context.Context, ns, cacheName, pvcName string) ([]string, []string) {

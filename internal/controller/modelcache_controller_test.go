@@ -229,3 +229,74 @@ func TestModelBenchmarkCancelOnDelete(t *testing.T) {
 		t.Fatalf("expected active benchmark context to be cancelled on CR deletion")
 	}
 }
+
+func TestModelCachePVCExpansion(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = corev1.AddToScheme(scheme)
+	_ = batchv1.AddToScheme(scheme)
+	ctx := context.Background()
+
+	mc := &v1alpha1.ModelCache{
+		ObjectMeta: metav1.ObjectMeta{Name: "expand-cache", Namespace: "models"},
+		Spec: v1alpha1.ModelCacheSpec{
+			Storage: v1alpha1.ModelCacheStorageSpec{
+				Size: "200Gi",
+			},
+		},
+	}
+	k8sCli := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(mc).WithObjects(mc).Build()
+	r := &ModelCacheReconciler{Client: k8sCli, Scheme: scheme}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "models", Name: "expand-cache"}}
+
+	// First reconcile adds finalizer; second allocates 200Gi PVC.
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("finalizer reconcile: %v", err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("initial reconcile: %v", err)
+	}
+	var pvc corev1.PersistentVolumeClaim
+	if err := k8sCli.Get(ctx, req.NamespacedName, &pvc); err != nil {
+		t.Fatalf("expected PVC created: %v", err)
+	}
+	if got := pvc.Spec.Resources.Requests.Storage().String(); got != "200Gi" {
+		t.Fatalf("expected initial PVC size 200Gi, got %s", got)
+	}
+
+	// Expanding spec.storage.size to 500Gi updates PVC request to 500Gi.
+	if err := k8sCli.Get(ctx, req.NamespacedName, mc); err != nil {
+		t.Fatalf("get mc: %v", err)
+	}
+	mc.Spec.Storage.Size = "500Gi"
+	if err := k8sCli.Update(ctx, mc); err != nil {
+		t.Fatalf("update mc size: %v", err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("expand reconcile: %v", err)
+	}
+	if err := k8sCli.Get(ctx, req.NamespacedName, &pvc); err != nil {
+		t.Fatalf("get expanded PVC: %v", err)
+	}
+	if got := pvc.Spec.Resources.Requests.Storage().String(); got != "500Gi" {
+		t.Fatalf("expected expanded PVC size 500Gi, got %s", got)
+	}
+
+	// Shrinking spec.storage.size to 100Gi MUST be ignored (PVC stays 500Gi).
+	if err := k8sCli.Get(ctx, req.NamespacedName, mc); err != nil {
+		t.Fatalf("get mc: %v", err)
+	}
+	mc.Spec.Storage.Size = "100Gi"
+	if err := k8sCli.Update(ctx, mc); err != nil {
+		t.Fatalf("update mc smaller size: %v", err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("shrink reconcile: %v", err)
+	}
+	if err := k8sCli.Get(ctx, req.NamespacedName, &pvc); err != nil {
+		t.Fatalf("get PVC after shrink attempt: %v", err)
+	}
+	if got := pvc.Spec.Resources.Requests.Storage().String(); got != "500Gi" {
+		t.Fatalf("expected PVC size to remain 500Gi on shrink attempt, got %s", got)
+	}
+}
