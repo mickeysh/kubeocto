@@ -83,6 +83,10 @@ type ModelBenchmarkSpec struct {
 	// +optional
 	ServerRef string `json:"serverRef,omitempty"`
 
+	// CacheRef optionally mounts a managed ModelCache PVC (HF datasets, lm-eval pip wheels, HF_TOKEN) into lm-eval Jobs.
+	// +optional
+	CacheRef *CacheRefSpec `json:"cacheRef,omitempty"`
+
 	// Suite selects a preset: "standard" (perf + quality), "perf", "quality", or "quick".
 	// +optional
 	Suite string `json:"suite,omitempty"`

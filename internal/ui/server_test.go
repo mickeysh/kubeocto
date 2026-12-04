@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
@@ -155,5 +157,105 @@ func TestUIServerEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/servers/models/gpu-1", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE server failed: %d", rec.Code)
+	}
+}
+
+func TestCacheAndBenchmarkEndpoints(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = storagev1.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	sc := &storagev1.StorageClass{
+		ObjectMeta:  metav1.ObjectMeta{Name: "shared-rwx", Annotations: map[string]string{"storageclass.kubernetes.io/is-default-class": "true"}},
+		Provisioner: "csi.example.io/fs",
+	}
+	mdl := &v1alpha1.Model{
+		ObjectMeta: metav1.ObjectMeta{Name: "qwen4-35b", Namespace: "models"},
+		Spec: v1alpha1.ModelSpec{
+			Engine: "vllm", ModelID: "qwen4-35b", ServerRefs: []string{"gpu-1"},
+			Kubernetes: &v1alpha1.KubernetesModelConfig{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{
+						Name: "vllm", Args: []string{"Qwen/Qwen4-35B-A3B-FP8", "--served-model-name", "qwen4-35b"},
+					}}},
+				},
+			},
+		},
+	}
+
+	k8sCli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sc, mdl).Build()
+	uiSrv := &Server{Addr: ":0", Version: "v0.3.1", Client: k8sCli}
+	h := uiSrv.Handler()
+
+	// 1. StorageClasses
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/storageclasses", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"shared-rwx"`) {
+		t.Fatalf("GET /api/v1/storageclasses failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Auto-detected model HF repos
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/caches/model-repos?namespace=models", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Qwen/Qwen4-35B-A3B-FP8"`) {
+		t.Fatalf("GET /api/v1/caches/model-repos failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Create ModelCache with pasted HF token (verifies Secret created, token never echoed, Retain default)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/caches", bytes.NewBufferString(`{
+		"namespace":"models","name":"hf-cache","size":"200Gi","storageClassName":"shared-rwx",
+		"accessModes":["ReadWriteMany"],"hfTokenRaw":"hf_secret_12345","models":["Qwen/Qwen4-35B-A3B-FP8"],
+		"cacheLmEvalWheels":true,"prewarmNow":true
+	}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/caches failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "hf_secret_12345") {
+		t.Fatalf("HF token raw value leaked in POST /api/v1/caches response!")
+	}
+	var sec corev1.Secret
+	if err := k8sCli.Get(httptest.NewRequest(http.MethodGet, "/", nil).Context(), types.NamespacedName{Namespace: "models", Name: "hf-cache-hf-token"}, &sec); err != nil {
+		t.Fatalf("expected HF token Secret to be created: %v", err)
+	}
+
+	// 4. List & Warm cache
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/caches?namespace=models", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"hf-cache"`) {
+		t.Fatalf("GET /api/v1/caches failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/caches/models/hf-cache/warm", bytes.NewBufferString(`{"addDatasets":["openai/gsm8k"]}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openai/gsm8k"`) {
+		t.Fatalf("POST /api/v1/caches/.../warm failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 5. Benchmark CRUD with cacheRef
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/benchmarks", bytes.NewBufferString(`{
+		"namespace":"models","name":"bm-1","modelRef":"qwen4-35b","suite":"lm-eval",
+		"lmEvalTasks":["gsm8k"],"cacheRef":{"name":"hf-cache"}
+	}`)))
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"hf-cache"`) {
+		t.Fatalf("POST /api/v1/benchmarks failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/benchmarks?namespace=models", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"bm-1"`) {
+		t.Fatalf("GET /api/v1/benchmarks failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/benchmarks/models/bm-1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/benchmarks failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Delete cache (default retain)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/caches/models/hf-cache", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/caches failed: %d %s", rec.Code, rec.Body.String())
 	}
 }

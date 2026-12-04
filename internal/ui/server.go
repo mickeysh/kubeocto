@@ -105,6 +105,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/benchmarks", s.handleCreateBenchmark)
 	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)
 
+	mux.HandleFunc("GET /api/v1/storageclasses", s.handleListStorageClasses)
+	mux.HandleFunc("GET /api/v1/caches", s.handleListCaches)
+	mux.HandleFunc("GET /api/v1/caches/model-repos", s.handleCacheModelRepos)
+	mux.HandleFunc("POST /api/v1/caches", s.handleCreateCache)
+	mux.HandleFunc("POST /api/v1/caches/{ns}/{name}/warm", s.handleWarmCache)
+	mux.HandleFunc("DELETE /api/v1/caches/{ns}/{name}", s.handleDeleteCache)
+
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
@@ -573,13 +580,16 @@ type serviceParams struct {
 }
 
 type patchModelRequest struct {
-	State      *v1alpha1.ModelState `json:"state,omitempty"`
-	ServerRefs []string             `json:"serverRefs,omitempty"`
-	Pinned     *bool                `json:"pinned,omitempty"`
-	Settings   map[string]any       `json:"settings,omitempty"`
-	VLLM       *vllmParams          `json:"vllm,omitempty"`
-	SmokeTest  *smokeTestParams     `json:"smokeTest,omitempty"`
-	Service    *serviceParams       `json:"service,omitempty"`
+	State      *v1alpha1.ModelState   `json:"state,omitempty"`
+	ServerRefs []string               `json:"serverRefs,omitempty"`
+	Pinned     *bool                  `json:"pinned,omitempty"`
+	Settings   map[string]any         `json:"settings,omitempty"`
+	VLLM       *vllmParams            `json:"vllm,omitempty"`
+	SmokeTest  *smokeTestParams       `json:"smokeTest,omitempty"`
+	Service    *serviceParams         `json:"service,omitempty"`
+	SourceRepo *string                `json:"sourceRepo,omitempty"`
+	CacheRef   *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
+	ClearCache bool                   `json:"clearCache,omitempty"`
 }
 
 func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
@@ -696,6 +706,15 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.SourceRepo != nil {
+		m.Spec.SourceRepo = strings.TrimSpace(*req.SourceRepo)
+	}
+	if req.ClearCache {
+		m.Spec.CacheRef = nil
+	} else if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
+		m.Spec.CacheRef = req.CacheRef
+	}
+
 	if err := s.Client.Update(r.Context(), &m); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -721,8 +740,10 @@ type createModelRequest struct {
 	SmokeType              string         `json:"smokeType,omitempty"`
 	SmokePath              string         `json:"smokePath,omitempty"`
 	SmokeExpect            string         `json:"smokeExpect,omitempty"`
-	Service                *serviceParams `json:"service,omitempty"`
-	VLLM                   *vllmParams    `json:"vllm,omitempty"`
+	Service                *serviceParams         `json:"service,omitempty"`
+	VLLM                   *vllmParams            `json:"vllm,omitempty"`
+	SourceRepo             string                 `json:"sourceRepo,omitempty"`
+	CacheRef               *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
 }
 
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
@@ -821,10 +842,14 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 		Spec: v1alpha1.ModelSpec{
 			Engine:     req.Engine,
 			ModelID:    req.ModelID,
+			SourceRepo: strings.TrimSpace(req.SourceRepo),
 			ServerRefs: req.ServerRefs,
 			State:      state,
 			Port:       req.Port,
 		},
+	}
+	if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
+		m.Spec.CacheRef = req.CacheRef
 	}
 
 	if req.Engine == "omlx" {
@@ -1529,9 +1554,10 @@ type createBenchmarkRequest struct {
 	ContextLengths []int    `json:"contextLengths,omitempty"`
 	LMEvalTasks    []string `json:"lmEvalTasks,omitempty"`
 	LMEvalLimit    int      `json:"lmEvalLimit,omitempty"`
-	LMEvalImage    string   `json:"lmEvalImage,omitempty"`
-	LMEvalCachePVC string   `json:"lmEvalCachePVC,omitempty"`
-	IncludePerf    *bool    `json:"includePerf,omitempty"`
+	LMEvalImage    string                 `json:"lmEvalImage,omitempty"`
+	LMEvalCachePVC string                 `json:"lmEvalCachePVC,omitempty"`
+	CacheRef       *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
+	IncludePerf    *bool                  `json:"includePerf,omitempty"`
 }
 
 func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
@@ -1588,6 +1614,9 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			Categories:     req.Categories,
 			ContextLengths: req.ContextLengths,
 		}
+	}
+	if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
+		b.Spec.CacheRef = req.CacheRef
 	}
 	if suite == "lm-eval" {
 		b.Spec.LMEval = &v1alpha1.BenchmarkLMEvalSpec{

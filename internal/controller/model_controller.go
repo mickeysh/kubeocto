@@ -121,6 +121,17 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	}
 
 	specHash := computeTemplateHash(model.Spec.Kubernetes.Template)
+	var attachedCache *v1alpha1.ModelCache
+	if model.Spec.CacheRef != nil && model.Spec.CacheRef.Name != "" {
+		var mc v1alpha1.ModelCache
+		if err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: model.Spec.CacheRef.Name}, &mc); err != nil {
+			return r.setError(ctx, model, "CacheNotFound", fmt.Sprintf("ModelCache %q not found: %v", model.Spec.CacheRef.Name, err), 15*time.Second)
+		}
+		attachedCache = &mc
+		if b, jerr := json.Marshal(model.Spec.CacheRef); jerr == nil {
+			specHash = computeTemplateHash(model.Spec.Kubernetes.Template) + "-" + hashBytes(b)[:8]
+		}
+	}
 	rolloutTimeout := defaultRolloutTimeout
 	if model.Spec.Kubernetes.RolloutTimeout != "" {
 		if d, err := time.ParseDuration(model.Spec.Kubernetes.RolloutTimeout); err == nil && d > 0 {
@@ -175,7 +186,7 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 		var dep appsv1.Deployment
 		err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: depName}, &dep)
 		if apierrors.IsNotFound(err) {
-			dep = r.buildNewDeployment(model, srv, depName, desiredReplicas, specHash)
+			dep = r.buildNewDeployment(model, srv, depName, desiredReplicas, specHash, attachedCache, len(servers))
 			logger.Info("creating Deployment for Model", "model", model.Name, "deployment", depName, "node", nodeName)
 			if err := r.Create(ctx, &dep); err != nil {
 				return r.setError(ctx, model, "CreateDeploymentFailed", err.Error(), requeue)
@@ -236,9 +247,9 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			dep.Annotations[annSpecHash] = specHash
 			mutated = true
 		} else if dep.Annotations[annSpecHash] != specHash {
-			// User updated spec.kubernetes.template -> roll out new template.
+			// User updated spec.kubernetes.template or spec.cacheRef -> roll out new template.
 			logger.Info("updating Deployment template for Model", "model", model.Name, "deployment", depName, "newHash", specHash)
-			dep.Spec.Template = buildPodTemplate(model, srv, depName, dep.Spec.Selector.MatchLabels)
+			dep.Spec.Template = buildPodTemplate(model, srv, depName, dep.Spec.Selector.MatchLabels, attachedCache, len(servers))
 			dep.Annotations[annSpecHash] = specHash
 			dep.Annotations[annRolloutStartedAt] = time.Now().UTC().Format(time.RFC3339)
 			delete(dep.Annotations, annSmokePassedHash)
@@ -546,7 +557,7 @@ func (r *ModelReconciler) rollbackDeployment(ctx context.Context, dep *appsv1.De
 	return r.Update(ctx, dep)
 }
 
-func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, replicas int32, specHash string) appsv1.Deployment {
+func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, replicas int32, specHash string, mc *v1alpha1.ModelCache, serverCount int) appsv1.Deployment {
 	labels := map[string]string{"app": depName}
 	annotations := map[string]string{
 		annManagedBy:        "kubeocto",
@@ -569,7 +580,7 @@ func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha
 	}
 
 	matchLabels := map[string]string{"app": depName}
-	tpl := buildPodTemplate(model, srv, depName, matchLabels)
+	tpl := buildPodTemplate(model, srv, depName, matchLabels, mc, serverCount)
 
 	dep := appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -589,8 +600,11 @@ func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha
 	return dep
 }
 
-func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, matchLabels map[string]string) corev1.PodTemplateSpec {
+func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, matchLabels map[string]string, mc *v1alpha1.ModelCache, serverCount int) corev1.PodTemplateSpec {
 	tpl := *model.Spec.Kubernetes.Template.DeepCopy()
+	if mc != nil && model.Spec.CacheRef != nil {
+		_ = InjectCacheIntoPodSpec(&tpl.Spec, model.Spec.CacheRef, mc, serverCount)
+	}
 	if tpl.Labels == nil {
 		tpl.Labels = map[string]string{}
 	}
@@ -642,8 +656,12 @@ func resolveModelPort(model *v1alpha1.Model, dep *appsv1.Deployment) int32 {
 
 func computeTemplateHash(tpl corev1.PodTemplateSpec) string {
 	b, _ := json.Marshal(tpl)
+	return hashBytes(b)[:12]
+}
+
+func hashBytes(b []byte) string {
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])[:12]
+	return hex.EncodeToString(sum[:])
 }
 
 // scrapeVLLMKVCacheUsage performs a best-effort scrape of vllm:kv_cache_usage_perc from /metrics.

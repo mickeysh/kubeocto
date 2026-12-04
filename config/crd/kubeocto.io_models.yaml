@@ -74,6 +74,16 @@ spec:
                   type: string
                 modelId:
                   type: string
+                sourceRepo:
+                  type: string
+                cacheRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string}
+                    mountPath: {type: string}
+                    mountKernels: {type: boolean}
+                    injectHFToken: {type: boolean}
                 serverRef:
                   type: string
                 serverRefs:

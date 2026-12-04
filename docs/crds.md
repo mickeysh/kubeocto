@@ -151,3 +151,30 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 `ModelBenchmark.status` persists `hardware` snapshot (server, engine, hardware label, memory GiB, endpoint, auth source), `performance` (`singleStreamTokPerSec`, `peakTokPerSec`, `ttftP50Ms`, `ttftP95Ms`, `tpotP50Ms`, `efficiencyTokPerSecPerGiB`, per-concurrency `levels`), and `quality` (`overallScore`, per-category scores, and per-case prompt/response outputs).
 
 `kubectl get modelbenchmarks` (`mbench`) displays `MODEL`, `SERVER`, `SUITE`, `PHASE`, `QUALITY`, `DECODE(T/S)`, `PEAK(T/S)`, `TTFT(MS)`, `AGE`.
+
+---
+
+## `ModelCache` (`modelcaches.kubeocto.io`)
+
+Allocates or adopts a PersistentVolumeClaim (`kubectl get mcache`) for caching HuggingFace model weights, `lm-eval` datasets & offline pip wheelhouses, and GPU kernel caches (`TRITON_CACHE_DIR`, `VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_BASE`).
+
+### Spec Fields
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `spec.storage.size` | quantity string | Conditional | PVC size to allocate (e.g., `200Gi`, `500Gi`); required unless `existingPVC` is set |
+| `spec.storage.storageClassName` | string | No | Kubernetes `StorageClass` name (uses cluster default when omitted) |
+| `spec.storage.accessModes` | `[]string` | No | PVC access modes (default: `["ReadWriteMany"]`; use `ReadWriteOnce` for single-node NVMe) |
+| `spec.storage.existingPVC` | string | No | Adopt an existing PVC in the same namespace instead of creating one (adopted PVCs are never deleted) |
+| `spec.storage.reclaimPolicy` | `Retain` \| `Delete` | No | Whether a KubeOcto-created PVC is kept (`Retain`, **default**) or deleted (`Delete`) when this `ModelCache` CR is deleted |
+| `spec.hfTokenSecretRef` | `{name, key}` | No | Optional Secret containing `HF_TOKEN` for gated repos and faster `hf_transfer` pulls |
+| `spec.contents.models` | `[]string` | No | HuggingFace `org/repo` model IDs to pre-warm into `/cache/huggingface/hub` |
+| `spec.contents.datasets` | `[]string` | No | HuggingFace / `lm-eval` dataset IDs to pre-warm into `/cache/huggingface/datasets` |
+| `spec.contents.cacheLmEvalWheels` | bool | No | Pre-download `lm-eval[api,ifeval,math]` wheels into `/cache/pip/wheels` for fast offline benchmark startup |
+| `spec.contents.includeKernels` | `*bool` | No | Prepare `/cache/kernels` subdirectories for Triton, vLLM, FlashInfer, TorchInductor, and CUDA (default: `true`) |
+| `spec.prewarm.auto` | bool | No | Automatically run a pre-warm `batch/v1 Job` once the PVC binds (default: `false`) |
+| `spec.prewarm.triggerNonce` | string | No | Bump to trigger an on-demand pre-warm Job |
+
+### Attaching to `Model` & `ModelBenchmark` (`spec.cacheRef`)
+
+Set `spec.cacheRef.name` on any Kubernetes `Model` or `ModelBenchmark` to mount the `ModelCache` PVC, inject `HF_HOME` / kernel cache env vars, and inject `HF_TOKEN` via `secretKeyRef`. `Model.spec.sourceRepo` can optionally be set when container args use a local path so the UI can auto-detect the HuggingFace repo ID for pre-warming.

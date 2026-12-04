@@ -117,7 +117,12 @@
   <header>
     <div class="brand">
       <img src="assets/logo-horizontal.png" alt="KubeOcto" />
-      <span class="pill-ver"><span class="dot"></span> v0.3.0 Docs</span>
+      <select id="docVersionSel" class="search-box mono" style="width:auto;padding:5px 10px;font-size:12px;font-weight:600;color:var(--teal);border-color:rgba(20,184,166,.35);" aria-label="Documentation Version" onchange="selectDocVersion(this.value)">
+        <option value="v0.3.1" selected>v0.3.1 (Latest)</option>
+        <option value="v0.3.0">v0.3.0</option>
+        <option value="v0.2.4">v0.2.4</option>
+        <option value="v0.2.3">v0.2.3</option>
+      </select>
     </div>
     <div class="top-actions">
       <input id="docSearch" class="search-box" type="search" placeholder="Filter sections..." oninput="filterNav(this.value)" />
@@ -142,7 +147,8 @@
         <a class="nav-link" href="#smoketests">Smoke Tests &amp; Rollback</a>
       </div>
       <div class="nav-group">
-        <div class="nav-title">v0.3.0 Observability &amp; Eval</div>
+        <div class="nav-title">v0.3.x Eval, Cache &amp; Ops</div>
+        <a class="nav-link" href="#caches">Cache Volumes (ModelCache)</a>
         <a class="nav-link" href="#benchmarks">Benchmarking &amp; Compare</a>
         <a class="nav-link" href="#activity">Activity &amp; Log Sidebar</a>
         <a class="nav-link" href="#api">REST API &amp; RBAC Reference</a>
@@ -156,7 +162,7 @@
           <img src="assets/banner.jpg" alt="KubeOcto Banner" />
           <div class="hero-body">
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-              <span class="badge badge-teal">Release v0.3.0</span>
+              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.1</span>
               <span class="badge badge-orange">Go Operator + Zero-CDN Web UI</span>
               <span class="badge badge-green">Apache-2.0</span>
             </div>
@@ -166,6 +172,7 @@
             </p>
           </div>
         </div>
+        <div id="versionCallout" class="card" style="margin-top:12px; margin-bottom:14px; padding:12px 16px; border-left:3px solid var(--teal); font-size:12.5px;"></div>
 
         <div class="grid-3">
           <div class="card card-accent">
@@ -527,6 +534,54 @@ kubectl -n models get mbench</code></pre></div>
         </div>
       </section>
 
+      <!-- 8b. CACHE VOLUMES -->
+      <section id="caches">
+        <h2>Managed Cache Volumes (<span class="mono">ModelCache</span>)</h2>
+        <p>Allocate or adopt PersistentVolumeClaims (<code>RWX</code> or <code>RWO</code>) to cache HuggingFace model weights, <code>lm-eval</code> datasets &amp; offline pip wheelhouses, and Triton/vLLM/FlashInfer kernel caches — with optional <code>HF_TOKEN</code> authentication and safe <code>Retain</code> reclaim policy by default.</p>
+        <div class="mode-tabs">
+          <div class="mode-bar">
+            <button class="mode-btn active" onclick="switchMode(this,'mc-k')">kubectl / YAML</button>
+            <button class="mode-btn" onclick="switchMode(this,'mc-u')">Web UI</button>
+          </div>
+          <div class="mode-pane active" data-pane="mc-k">
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>apiVersion: kubeocto.io/v1alpha1
+kind: ModelCache
+metadata:
+  name: hf-shared-cache
+  namespace: models
+spec:
+  storage:
+    size: 500Gi
+    storageClassName: shared-rwx        # optional; cluster default if omitted
+    accessModes: ["ReadWriteMany"]      # RWX for multi-node &amp; benchmarks; RWO for local NVMe
+    reclaimPolicy: Retain               # Retain (default) or Delete
+  hfTokenSecretRef:                     # optional: faster pulls + gated repos
+    name: hf-credentials
+    key: token
+  contents:
+    models: ["Qwen/Qwen4-35B-A3B-FP8"]
+    datasets: ["openai/gsm8k", "google/IFEval"]
+    cacheLmEvalWheels: true
+    includeKernels: true
+  prewarm:
+    auto: true</code></pre></div>
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Attach to any Model or ModelBenchmark:
+spec:
+  cacheRef:
+    name: hf-shared-cache
+    mountPath: /cache         # injects HF_HOME, kernel caches &amp; HF_TOKEN secretKeyRef</code></pre></div>
+          </div>
+          <div class="mode-pane" data-pane="mc-u">
+            <ol class="steps">
+              <li>Open the <strong>Cache Volumes</strong> tab and click <strong>+ Allocate Cache Volume</strong>.</li>
+              <li>Choose <strong>Allocate New PVC</strong> (Capacity, StorageClass, <code>RWX</code>/<code>RWO</code>, and optional delete-PVC checkbox — defaults to <code>Retain</code>) or <strong>Adopt Existing PVC</strong>.</li>
+              <li>Optionally attach a HuggingFace token by picking an <strong>existing Kubernetes Secret</strong> or <strong>pasting a token once</strong> (KubeOcto creates the Secret securely and never exposes the value).</li>
+              <li>Pick repos from <strong>auto-detected existing Models</strong> (or type any HF repo/dataset), toggle <strong>lm-eval pip wheelhouse</strong> &amp; <strong>Pre-warm immediately</strong>, then attach the cache in one click from <strong>Deploy Model</strong> or <strong>Run Benchmark</strong>.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
       <!-- 9. ACTIVITY & LOGS -->
       <section id="activity">
         <h2>Activity, Rollbacks &amp; Live Log Sidebar</h2>
@@ -567,14 +622,15 @@ kubectl -n models get mbench</code></pre></div>
         <p class="muted">Runs as non-root (<code>65532:65532</code>) on <code>gcr.io/distroless/static:nonroot</code> with <code>readOnlyRootFilesystem: true</code>:</p>
         <ul>
           <li><code>kubeocto.io</code>: <code>modelservers</code>, <code>models</code>, <code>modelbenchmarks</code> (+ <code>/status</code>, <code>/finalizers</code>)</li>
-          <li><code>apps</code>: <code>deployments</code>, <code>replicasets</code> · <code>batch</code>: <code>jobs</code> (for <code>lm-eval</code>)</li>
-          <li><code>""</code> (core): <code>services</code> (CRUD), <code>pods</code> (get/list/watch/patch), <code>pods/log</code> (get), <code>events</code> (get/list/watch/create/patch), <code>nodes</code> &amp; <code>secrets</code> (read-only)</li>
-          <li><code>coordination.k8s.io</code>: <code>leases</code> (optional leader election)</li>
+          <li><code>kubeocto.io</code>: <code>modelservers</code>, <code>models</code>, <code>modelbenchmarks</code>, <code>modelcaches</code> (CRUD + status + finalizers)</li>
+          <li><code>apps</code>: <code>deployments</code>, <code>replicasets</code> · <code>batch</code>: <code>jobs</code> (for <code>lm-eval</code> &amp; cache pre-warming)</li>
+          <li><code>""</code> (core): <code>persistentvolumeclaims</code> &amp; <code>services</code> (CRUD), <code>secrets</code> (get/list/watch/create/update/patch), <code>pods</code> (get/list/watch/patch), <code>pods/log</code> (get), <code>events</code> (get/list/watch/create/patch), <code>nodes</code> (read-only)</li>
+          <li><code>storage.k8s.io</code>: <code>storageclasses</code> (read-only) · <code>coordination.k8s.io</code>: <code>leases</code> (optional leader election)</li>
         </ul>
       </section>
 
       <footer>
-        <span>KubeOcto v0.3.0 — Apache-2.0 Open Source License</span>
+        <span id="footerVer">KubeOcto v0.3.1 — Apache-2.0 Open Source License</span>
         <span><a href="https://github.com/mickeysh/kubeocto">github.com/mickeysh/kubeocto</a> · <a href="crds.md">CRD Reference (MD)</a> · <a href="web-ui.md">Web UI (MD)</a></span>
       </footer>
     </main>
@@ -615,6 +671,30 @@ kubectl -n models get mbench</code></pre></div>
         a.classList.toggle("hidden", s && !a.textContent.toLowerCase().includes(s));
       });
     }
+
+    const VERSION_NOTES = {
+      "v0.3.1": { label: "v0.3.1 (Latest)", summary: "Managed Cache Volumes (ModelCache CRD / PVC allocation & adoption), Retain-by-default reclaim policy, HF Token Secret picker & creator, auto-detected HF repo pre-warming, and 1-click cache mounting for Models & lm-eval Benchmarks." },
+      "v0.3.0": { label: "v0.3.0", summary: "ModelBenchmark CRD, 50-case 7-category quality suite (2048-token reasoning budget), official EleutherAI lm-eval K8s Jobs, Pareto Compare UI with 4-chart Export PDF, cancel-on-delete, and dark-mode GitHub Pages docs." },
+      "v0.2.4": { label: "v0.2.4", summary: "Full Server & Model CRUD, bidirectional Form ↔ Raw YAML sync, managed ClusterIP Services, 7-protocol smoke tests for Kubernetes & oMLX, and Activity & Rollbacks log sidebar." },
+      "v0.2.3": { label: "v0.2.3", summary: "Initial embedded zero-CDN Web UI (:8090), REST API, Helm UI Service, and GitHub Actions CI/Release pipelines." },
+    };
+
+    function selectDocVersion(ver) {
+      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.1"];
+      const badge = document.getElementById("heroVerBadge");
+      if (badge) badge.textContent = "Release " + ver;
+      const foot = document.getElementById("footerVer");
+      if (foot) foot.textContent = `KubeOcto ${ver} — Apache-2.0 Open Source License`;
+      const callout = document.getElementById("versionCallout");
+      if (callout) {
+        const cleanVer = ver.replace(/^v/, "");
+        callout.innerHTML = `<strong>Viewing ${info.label}:</strong> ${info.summary} <a href="https://github.com/mickeysh/kubeocto/releases/tag/${ver}" target="_blank" rel="noopener" style="margin-left:6px;">Release Notes ↗</a>`;
+        document.querySelectorAll("pre code").forEach(el => {
+          el.textContent = el.textContent.replace(/--version\s+\d+\.\d+\.\d+/g, `--version ${cleanVer}`);
+        });
+      }
+    }
+    selectDocVersion("v0.3.1");
 
     // Highlight active sidebar section on scroll
     const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));

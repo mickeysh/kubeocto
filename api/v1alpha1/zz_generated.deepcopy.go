@@ -327,6 +327,11 @@ func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 		*out = new(KubernetesModelConfig)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.CacheRef != nil {
+		in, out := &in.CacheRef, &out.CacheRef
+		*out = new(CacheRefSpec)
+		(*in).DeepCopyInto(*out)
+	}
 }
 
 func (in *ModelSpec) DeepCopy() *ModelSpec {
