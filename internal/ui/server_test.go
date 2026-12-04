@@ -108,7 +108,20 @@ func TestUIServerEndpoints(t *testing.T) {
 		t.Fatalf("PUT yaml failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 6. Activity & Activity logs
+	// 6. Preview & Parse YAML round-trip (vLLM)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/models/preview-yaml", bytes.NewBufferString(`{"namespace":"models","name":"qwen-vllm","engine":"vllm","modelId":"Qwen/Qwen3-8B","serverRefs":["gpu-1"],"port":8000,"vllm":{"gpuMemUtil":"0.85","maxModelLen":"32768"}}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "--gpu-memory-utilization") {
+		t.Fatalf("POST /api/v1/models/preview-yaml failed: %d %s", rec.Code, rec.Body.String())
+	}
+	previewYAML := rec.Body.String()
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/models/parse-yaml", bytes.NewBufferString(previewYAML)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"engine":"vllm"`) {
+		t.Fatalf("POST /api/v1/models/parse-yaml failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 7. Activity & Activity logs
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/activity/logs?kind=Model&namespace=models&name=qwen3-8b", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"qwen3-8b"`) {

@@ -975,6 +975,105 @@
     }
 
     // ---------------- DEPLOY / CLONE MODAL ----------------
+    function collectDeployFormPayload() {
+      const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+      if (state.deployMode === "omlx") {
+        const repo = $("omlxRepo").value.trim();
+        const modelId = repo ? repo.split("/").pop() : "";
+        const name = $("omlxName").value.trim() || (modelId ? ("mac-" + modelId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48)) : "");
+        const omlxSettings = {};
+        if ($("omlxCtx").value) omlxSettings.max_context_window = Number($("omlxCtx").value);
+        if ($("omlxTtl").value) omlxSettings.ttl_seconds = Number($("omlxTtl").value);
+        if ($("omlxTemp").value) omlxSettings.temperature = Number($("omlxTemp").value);
+        if ($("omlxThink").checked) omlxSettings.enable_thinking = true;
+        if ($("omlxSsd").checked) omlxSettings.qwen4_ple_ssd_offload = true;
+        return {
+          namespace: targetNs, name, engine: "omlx", modelId,
+          serverRefs: [$("omlxServer").value].filter(Boolean),
+          state: $("omlxState").value || "loaded",
+          hfRepo: repo, pinned: $("omlxPinned").checked,
+          deleteFromDiskOnDelete: $("omlxDelDisk").checked, omlxSettings,
+        };
+      }
+      const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+      return {
+        namespace: targetNs, name: $("k8sName").value.trim(), engine: "vllm",
+        modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: "loaded",
+        image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || 8000,
+        memoryRequest: $("k8sMem").value.trim(), enableSmokeTest: $("k8sSmoke").checked,
+        vllm: {
+          image: $("k8sImage").value.trim(), memoryRequest: $("k8sMem").value.trim(),
+          gpuMemUtil: $("k8sGpuUtil").value.trim(), maxModelLen: $("k8sMaxLen").value.trim(),
+          maxNumSeqs: $("k8sMaxSeqs").value.trim(), kvCacheDtype: $("k8sKvDtype").value,
+          reasoningParser: $("k8sReason").value.trim(), toolCallParser: $("k8sTool").value.trim(),
+          extraArgs: $("k8sExtraArgs").value, memGuardGiB: Number($("k8sMemGuard").value) || 0,
+          modelsHostDir: $("k8sHostDir").value.trim(),
+        },
+      };
+    }
+
+    function populateDeployFormFromModel(m, isClone = false) {
+      if (!m || !m.spec) return;
+      const srvs = modelServers(m);
+      const nameVal = (m.metadata?.name || "") + (isClone ? "-copy" : "");
+      if (m.spec.engine === "omlx") {
+        setDeployMode("omlx");
+        $("omlxName").value = nameVal;
+        $("omlxRepo").value = m.spec.omlx?.hfRepo || m.spec.modelId || "";
+        if (srvs.length && Array.from($("omlxServer").options).some(o => o.value === srvs[0])) {
+          $("omlxServer").value = srvs[0];
+        }
+        $("omlxState").value = m.spec.state === "on-demand" ? "on-demand" : "loaded";
+        const s = m.spec.omlx?.settings || {};
+        $("omlxCtx").value = s.max_context_window ?? "";
+        $("omlxTtl").value = s.ttl_seconds ?? "";
+        $("omlxTemp").value = s.temperature ?? "";
+        $("omlxPinned").checked = !!m.spec.omlx?.pinned;
+        $("omlxThink").checked = !!s.enable_thinking;
+        $("omlxSsd").checked = !!s.qwen4_ple_ssd_offload;
+        $("omlxDelDisk").checked = !!m.spec.omlx?.deleteFromDiskOnDelete;
+      } else {
+        setDeployMode("k8s");
+        const podSpec = m.spec.kubernetes?.template?.spec || {};
+        const c = podSpec.containers?.[0] || {};
+        const args = c.args || [];
+        $("k8sName").value = nameVal;
+        $("k8sModelId").value = m.spec.modelId || "";
+        if (srvs.length) {
+          document.querySelectorAll(".k8s-srv-cb").forEach(cb => { cb.checked = srvs.includes(cb.value); });
+        }
+        $("k8sImage").value = c.image || "vllm/vllm-openai:latest";
+        $("k8sPort").value = m.spec.port || c.ports?.[0]?.containerPort || 8000;
+        $("k8sMem").value = c.resources?.requests?.memory || "16Gi";
+        $("k8sSmoke").checked = !!m.spec.smokeTest;
+        $("k8sGpuUtil").value = argVal(args, "--gpu-memory-utilization");
+        $("k8sMaxLen").value = argVal(args, "--max-model-len");
+        $("k8sMaxSeqs").value = argVal(args, "--max-num-seqs");
+        $("k8sKvDtype").value = argVal(args, "--kv-cache-dtype");
+        $("k8sReason").value = argVal(args, "--reasoning-parser");
+        $("k8sTool").value = argVal(args, "--tool-call-parser");
+        const vol = (podSpec.volumes || []).find(v => v.hostPath?.path);
+        $("k8sHostDir").value = vol?.hostPath?.path || "";
+        const mg = (podSpec.initContainers || []).find(ic => ic.name === "mem-guard");
+        const mgMatch = (mg?.command || []).join(" ").match(/need (\d+)/);
+        $("k8sMemGuard").value = mgMatch ? mgMatch[1] : "";
+        // Collect any remaining extra args not mapped to the standard fields
+        const knownPair = new Set(["--served-model-name", "--host", "--port", "--gpu-memory-utilization", "--max-model-len", "--max-num-seqs", "--kv-cache-dtype", "--reasoning-parser", "--tool-call-parser"]);
+        const extras = [];
+        for (let i = 0; i < args.length; i++) {
+          if (i === 0 && !args[i].startsWith("-")) continue;
+          if (args[i] === "--enable-auto-tool-choice") continue;
+          if (knownPair.has(args[i])) { i++; continue; }
+          if (args[i].startsWith("-") && i + 1 < args.length && !args[i + 1].startsWith("-")) {
+            extras.push(`${args[i]} ${args[i + 1]}`); i++;
+          } else {
+            extras.push(args[i]);
+          }
+        }
+        $("k8sExtraArgs").value = extras.join("\n");
+      }
+    }
+
     function openModal(cloneObj = null) {
       const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       $("dmTargetNs").textContent = `target namespace: ${targetNs}`;
@@ -982,26 +1081,15 @@
       const omlxSrvs = state.servers.filter(s => s.spec?.type === "omlx"), k8sSrvs = state.servers.filter(s => s.spec?.type === "kubernetes");
       $("omlxServer").innerHTML = omlxSrvs.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)}</option>`).join("") || `<option value="mac-studio">mac-studio</option>`;
       $("k8sServersBox").innerHTML = k8sSrvs.map((s, i) => `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${(cloneObj ? modelServers(cloneObj).includes(s.metadata.name) : i===0)?'checked':''}/> ${esc(s.metadata.name)}</label>`).join("");
+      $("dmYamlText").value = "";
       if (cloneObj) {
-        if (cloneObj.spec?.engine === "omlx") {
-          setDeployMode("omlx");
-          $("omlxRepo").value = cloneObj.spec.omlx?.hfRepo || "";
-          $("omlxName").value = cloneObj.metadata.name + "-copy";
-        } else {
-          setDeployMode("k8s");
-          const c = cloneObj.spec?.kubernetes?.template?.spec?.containers?.[0] || {};
-          const args = c.args || [];
-          $("k8sName").value = cloneObj.metadata.name + "-copy";
-          $("k8sModelId").value = cloneObj.spec?.modelId || "";
-          $("k8sImage").value = c.image || "";
-          $("k8sPort").value = cloneObj.spec?.port || 8000;
-          $("k8sMem").value = c.resources?.requests?.memory || "16Gi";
-          $("k8sGpuUtil").value = argVal(args, "--gpu-memory-utilization");
-          $("k8sMaxLen").value = argVal(args, "--max-model-len");
-          $("k8sMaxSeqs").value = argVal(args, "--max-num-seqs");
-        }
+        populateDeployFormFromModel(cloneObj, true);
       }
-      setDeployView("form");
+      state.deployView = "form";
+      $("dmFormPane").classList.remove("hidden");
+      $("dmYamlPane").classList.add("hidden");
+      $("dmBtnForm").classList.add("on");
+      $("dmBtnYaml").classList.remove("on");
       $("modalWrap").classList.add("open");
     }
     function closeModal() { $("modalWrap").classList.remove("open"); }
@@ -1017,53 +1105,46 @@
       $("modeOmlx").className = mode === "omlx" ? "btn btn-teal" : "btn btn-ghost";
       $("modeK8s").className = mode === "k8s" ? "btn btn-teal" : "btn btn-ghost";
     }
-    function setDeployView(v) {
+    async function setDeployView(v) {
+      if (v === state.deployView) return;
+      if (v === "yaml") {
+        try {
+          const payload = collectDeployFormPayload();
+          const yml = await api("/api/v1/models/preview-yaml", { method: "POST", body: JSON.stringify(payload) });
+          $("dmYamlText").value = yml;
+        } catch (e) {
+          toast("YAML preview failed: " + e.message);
+        }
+      } else if (v === "form" && $("dmYamlText").value.trim()) {
+        try {
+          const parsed = await api("/api/v1/models/parse-yaml", { method: "POST", raw: true, headers: { "Content-Type": "text/yaml" }, body: $("dmYamlText").value });
+          populateDeployFormFromModel(parsed, false);
+        } catch (e) {
+          toast("Could not parse YAML into form: " + e.message);
+        }
+      }
       state.deployView = v;
       $("dmFormPane").classList.toggle("hidden", v !== "form");
       $("dmYamlPane").classList.toggle("hidden", v !== "yaml");
       $("dmBtnForm").classList.toggle("on", v === "form");
       $("dmBtnYaml").classList.toggle("on", v === "yaml");
-      if (v === "yaml" && !$("dmYamlText").value.trim()) {
-        const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
-        $("dmYamlText").value = `apiVersion: kubeocto.io/v1alpha1\nkind: Model\nmetadata:\n  name: my-model\n  namespace: ${targetNs}\nspec:\n  engine: omlx\n  serverRef: ${$("omlxServer").value || "mac-studio"}\n  modelId: Qwen3-8B-4bit\n  state: loaded\n  omlx:\n    hfRepo: mlx-community/Qwen3-8B-4bit\n`;
-      }
     }
     async function submitDeploy() {
-      const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       try {
         if (state.deployView === "yaml") {
           await api("/api/v1/models/yaml", { method: "POST", raw: true, headers: { "Content-Type": "text/yaml" }, body: $("dmYamlText").value });
           toast("Applied raw Model YAML");
-        } else if (state.deployMode === "omlx") {
-          const repo = $("omlxRepo").value.trim();
-          if (!repo) return toast("HuggingFace repo ID is required");
-          const modelId = repo.split("/").pop();
-          const name = $("omlxName").value.trim() || ("mac-" + modelId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48));
-          const omlxSettings = {};
-          if ($("omlxCtx").value) omlxSettings.max_context_window = Number($("omlxCtx").value);
-          if ($("omlxTtl").value) omlxSettings.ttl_seconds = Number($("omlxTtl").value);
-          if ($("omlxTemp").value) omlxSettings.temperature = Number($("omlxTemp").value);
-          if ($("omlxThink").checked) omlxSettings.enable_thinking = true;
-          if ($("omlxSsd").checked) omlxSettings.qwen4_ple_ssd_offload = true;
-          await api("/api/v1/models", { method: "POST", body: JSON.stringify({ namespace: targetNs, name, engine: "omlx", modelId, serverRefs: [$("omlxServer").value], state: $("omlxState").value, hfRepo: repo, pinned: $("omlxPinned").checked, deleteFromDiskOnDelete: $("omlxDelDisk").checked, omlxSettings }) });
-          toast(`Created Model/${name}`);
         } else {
-          const name = $("k8sName").value.trim(), modelId = $("k8sModelId").value.trim(), srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
-          if (!name || !modelId || !srvs.length) return toast("Name, Model ID, and at least one server are required");
-          await api("/api/v1/models", {
-            method: "POST",
-            body: JSON.stringify({
-              namespace: targetNs, name, engine: "vllm", modelId, serverRefs: srvs, state: "loaded",
-              image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || 8000, memoryRequest: $("k8sMem").value.trim(), enableSmokeTest: $("k8sSmoke").checked,
-              vllm: {
-                image: $("k8sImage").value.trim(), memoryRequest: $("k8sMem").value.trim(), gpuMemUtil: $("k8sGpuUtil").value.trim(),
-                maxModelLen: $("k8sMaxLen").value.trim(), maxNumSeqs: $("k8sMaxSeqs").value.trim(), kvCacheDtype: $("k8sKvDtype").value,
-                reasoningParser: $("k8sReason").value.trim(), toolCallParser: $("k8sTool").value.trim(), extraArgs: $("k8sExtraArgs").value,
-                memGuardGiB: Number($("k8sMemGuard").value) || 0, modelsHostDir: $("k8sHostDir").value.trim(),
-              },
-            }),
-          });
-          toast(`Created Model/${name} on ${srvs.join(", ")}`);
+          const payload = collectDeployFormPayload();
+          if (state.deployMode === "omlx") {
+            if (!payload.hfRepo) return toast("HuggingFace repo ID is required");
+            await api("/api/v1/models", { method: "POST", body: JSON.stringify(payload) });
+            toast(`Created Model/${payload.name}`);
+          } else {
+            if (!payload.name || !payload.modelId || !payload.serverRefs.length) return toast("Name, Model ID, and at least one server are required");
+            await api("/api/v1/models", { method: "POST", body: JSON.stringify(payload) });
+            toast(`Created Model/${payload.name} on ${payload.serverRefs.join(", ")}`);
+          }
         }
         closeModal(); switchTab("models"); await loadAll();
       } catch (e) { toast("Deploy failed: " + e.message); }

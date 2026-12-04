@@ -90,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/models", s.handleListModels)
 	mux.HandleFunc("POST /api/v1/models", s.handleCreateModel)
+	mux.HandleFunc("POST /api/v1/models/preview-yaml", s.handlePreviewModelYAML)
+	mux.HandleFunc("POST /api/v1/models/parse-yaml", s.handleParseModelYAML)
 	mux.HandleFunc("POST /api/v1/models/yaml", s.handleCreateModelYAML)
 	mux.HandleFunc("GET /api/v1/models/{ns}/{name}/yaml", s.handleModelYAML)
 	mux.HandleFunc("PUT /api/v1/models/{ns}/{name}/yaml", s.handlePutModelYAML)
@@ -687,6 +689,81 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	m := buildModelFromCreateRequest(req)
+
+	if err := s.Client.Create(r.Context(), m); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (s *Server) handlePreviewModelYAML(w http.ResponseWriter, r *http.Request) {
+	var req createModelRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Namespace == "" {
+		req.Namespace = "default"
+	}
+	if req.Engine == "" {
+		req.Engine = "omlx"
+	}
+	if req.Engine == "omlx" {
+		if req.HFRepo == "" {
+			req.HFRepo = "mlx-community/Qwen3-8B-4bit"
+		}
+		if req.ModelID == "" {
+			parts := strings.Split(req.HFRepo, "/")
+			req.ModelID = parts[len(parts)-1]
+		}
+		if req.Name == "" {
+			req.Name = "my-omlx-model"
+		}
+		if len(req.ServerRefs) == 0 {
+			req.ServerRefs = []string{"mac-studio"}
+		}
+	} else {
+		if req.ModelID == "" {
+			req.ModelID = "Qwen/Qwen3-8B"
+		}
+		if req.Name == "" {
+			req.Name = "my-vllm-model"
+		}
+		if len(req.ServerRefs) == 0 {
+			req.ServerRefs = []string{"gpu-1"}
+		}
+	}
+
+	m := buildModelFromCreateRequest(req)
+	m.APIVersion = v1alpha1.GroupVersion.String()
+	m.Kind = "Model"
+	b, err := sigyaml.Marshal(m)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b)
+}
+
+func (s *Server) handleParseModelYAML(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var m v1alpha1.Model
+	if err := sigyaml.Unmarshal(raw, &m); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid YAML: %v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 	state := v1alpha1.ModelState(req.State)
 	if state == "" {
 		state = v1alpha1.ModelStateLoaded
@@ -826,12 +903,7 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-
-	if err := s.Client.Create(r.Context(), m); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusCreated, m)
+	return m
 }
 
 func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
