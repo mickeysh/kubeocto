@@ -815,6 +815,9 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 			}
 		}
 		m.Spec.Omlx = cfg
+		if req.EnableSmokeTest {
+			m.Spec.SmokeTest = buildSmokeTestSpec(req.SmokeType, req.SmokePath, req.SmokeExpect)
+		}
 	} else {
 		port := req.Port
 		if port <= 0 {
@@ -973,6 +976,20 @@ func (s *Server) handleSmokeModel(w http.ResponseWriter, r *http.Request) {
 		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: m.Spec.SmokeTest.AuthSecretRef.Name}, &sec); err == nil {
 			authToken = string(sec.Data[m.Spec.SmokeTest.AuthSecretRef.Key])
 		}
+	} else if m.Spec.Engine == "omlx" {
+		srvName := m.Spec.ServerRef
+		if srvName == "" && len(m.Spec.ServerRefs) > 0 {
+			srvName = m.Spec.ServerRefs[0]
+		}
+		if srvName != "" {
+			var srv v1alpha1.ModelServer
+			if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: srvName}, &srv); err == nil && srv.Spec.Omlx != nil && srv.Spec.Omlx.AuthSecretRef != nil {
+				var sec corev1.Secret
+				if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: srv.Spec.Omlx.AuthSecretRef.Name}, &sec); err == nil {
+					authToken = string(sec.Data[srv.Spec.Omlx.AuthSecretRef.Key])
+				}
+			}
+		}
 	}
 
 	type srvResult struct {
@@ -984,11 +1001,14 @@ func (s *Server) handleSmokeModel(w http.ResponseWriter, r *http.Request) {
 	allPassed := true
 
 	for _, st := range m.Status.Servers {
-		if st.Address == "" || m.Spec.Port == 0 {
+		if st.Address == "" {
 			continue
 		}
 		baseURL := st.Address
 		if !strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://") {
+			if m.Spec.Port == 0 {
+				continue
+			}
 			baseURL = fmt.Sprintf("http://%s:%d", baseURL, m.Spec.Port)
 		}
 		err := smoke.Run(ctx, baseURL, m.Spec.ModelID, authToken, m.Spec.SmokeTest)

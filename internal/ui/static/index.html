@@ -304,6 +304,26 @@
                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="omlxDelDisk" type="checkbox" /> deleteFromDiskOnDelete</label>
               </div>
             </details>
+            <details class="acc">
+              <summary><span>▸ Smoke Test</span><span class="mono muted">auto-reuses server auth</span></summary>
+              <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="omlxSmoke" type="checkbox" onchange="syncOmlxSmokeFields()" /> Enable smoke test (auto-runs when loaded)</label>
+                <div id="omlxSmokeOpts" class="grid-3" style="opacity:0.45;">
+                  <div class="field"><label>Model / Test Type</label>
+                    <select id="omlxSmokeType" class="input mono" onchange="syncOmlxSmokeFields()">
+                      <option value="chat">chat (LLM / VLM)</option>
+                      <option value="embeddings">embeddings</option>
+                      <option value="rerank">rerank</option>
+                      <option value="audio_speech">audio_speech (TTS)</option>
+                      <option value="models">models (/v1/models)</option>
+                      <option value="http">http (GET path)</option>
+                    </select>
+                  </div>
+                  <div class="field"><label>Path (optional)</label><input id="omlxSmokePath" class="input mono" placeholder="default" /></div>
+                  <div class="field"><label>Expect Contains</label><input id="omlxSmokeExpect" class="input mono" placeholder="391" /></div>
+                </div>
+              </div>
+            </details>
           </div>
 
           <div id="formK8s" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
@@ -800,7 +820,7 @@
             <div id="placeDiff" class="hidden mono" style="font-size:12px; padding:8px 10px; border-radius:8px;"></div>
             <button class="btn btn-orange" onclick="applyPlacement('${ns}','${name}')">Apply Server Placement</button>
           </div>
-          ${!isOmlx && m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
+          ${m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
           <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted"><strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}</div>
           <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
             <button class="btn btn-danger btn-sm" onclick="deleteModel('${ns}','${name}')">Delete Model CR</button>
@@ -823,6 +843,16 @@
             <div style="display:flex; gap:14px; font-size:12px;">
               <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epThink" type="checkbox" /> enable_thinking</label>
               <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epSsd" type="checkbox" /> qwen4_ple_ssd_offload</label>
+            </div>
+            <div class="grid-3" style="padding-top:8px; border-top:1px solid var(--border);">
+              <div class="field"><label>Smoke Test Type</label>
+                <select id="epSmokeType" class="input mono">
+                  <option value="" ${!m.spec?.smokeTest?'selected':''}>disabled</option>
+                  ${["chat","embeddings","rerank","audio_speech","models","http"].map(t => `<option value="${t}" ${m.spec?.smokeTest?.type===t?'selected':''}>${t}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label>Smoke Path</label><input id="epSmokePath" class="input mono" value="${esc(m.spec?.smokeTest?.path || '')}" placeholder="default" /></div>
+              <div class="field"><label>Expect Contains</label><input id="epSmokeExpect" class="input mono" value="${esc(m.spec?.smokeTest?.expectContains || '')}" placeholder="391" /></div>
             </div>
             <button class="btn btn-teal" onclick="saveOmlxParams('${ns}','${name}')">Apply Settings to oMLX</button>
           </div>`;
@@ -884,8 +914,17 @@
       if ($("epTtl").value) settings.ttl_seconds = Number($("epTtl").value);
       if ($("epThink").checked) settings.enable_thinking = true;
       if ($("epSsd").checked) settings.qwen4_ple_ssd_offload = true;
-      if (!Object.keys(settings).length) return toast("Enter at least one setting");
-      await patchModel(ns, name, { settings });
+      const stType = $("epSmokeType") ? $("epSmokeType").value : "";
+      const body = {
+        smokeTest: {
+          enabled: !!stType,
+          type: stType,
+          path: $("epSmokePath") ? $("epSmokePath").value.trim() : "",
+          expectContains: $("epSmokeExpect") ? $("epSmokeExpect").value.trim() : "",
+        },
+      };
+      if (Object.keys(settings).length) body.settings = settings;
+      await patchModel(ns, name, body);
     }
 
     async function saveVllmParams(ns, name) {
@@ -1012,6 +1051,14 @@
     }
 
     // ---------------- DEPLOY / CLONE MODAL ----------------
+    function syncOmlxSmokeFields() {
+      const on = $("omlxSmoke").checked;
+      $("omlxSmokeOpts").style.opacity = on ? "1" : "0.45";
+      const t = $("omlxSmokeType").value;
+      $("omlxSmokePath").placeholder = t === "http" ? "/health" : "default";
+      $("omlxSmokeExpect").placeholder = t === "chat" ? "391" : "optional";
+    }
+
     function syncSmokeFields() {
       const on = $("k8sSmoke").checked;
       $("k8sSmokeOpts").style.opacity = on ? "1" : "0.45";
@@ -1038,6 +1085,10 @@
           state: $("omlxState").value || "loaded",
           hfRepo: repo, pinned: $("omlxPinned").checked,
           deleteFromDiskOnDelete: $("omlxDelDisk").checked, omlxSettings,
+          enableSmokeTest: $("omlxSmoke").checked,
+          smokeType: $("omlxSmokeType").value,
+          smokePath: $("omlxSmokePath").value.trim(),
+          smokeExpect: $("omlxSmokeExpect").value.trim(),
         };
       }
       const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
@@ -1080,6 +1131,11 @@
         $("omlxThink").checked = !!s.enable_thinking;
         $("omlxSsd").checked = !!s.qwen4_ple_ssd_offload;
         $("omlxDelDisk").checked = !!m.spec.omlx?.deleteFromDiskOnDelete;
+        $("omlxSmoke").checked = !!m.spec.smokeTest;
+        $("omlxSmokeType").value = m.spec.smokeTest?.type || "chat";
+        $("omlxSmokePath").value = m.spec.smokeTest?.path || "";
+        $("omlxSmokeExpect").value = m.spec.smokeTest?.expectContains || "";
+        syncOmlxSmokeFields();
       } else {
         setDeployMode("k8s");
         const podSpec = m.spec.kubernetes?.template?.spec || {};

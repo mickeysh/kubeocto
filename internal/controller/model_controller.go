@@ -799,15 +799,62 @@ func (r *ModelReconciler) reconcileOmlxModel(ctx context.Context, model *v1alpha
 				}
 			}
 		}
+		smokeStatus := ""
+		ready := found.Loaded
+		phase := "Loaded"
+		reason := "Loaded"
+		msg := "model is loaded in unified memory"
+		if found.Loaded && model.Spec.SmokeTest != nil {
+			smokeCond := meta.FindStatusCondition(model.Status.Conditions, "SmokePassed")
+			if smokeCond != nil && smokeCond.Status == metav1.ConditionTrue && smokeCond.ObservedGeneration == model.Generation {
+				smokeStatus = "Passed"
+			} else {
+				var authToken string
+				authRef := model.Spec.SmokeTest.AuthSecretRef
+				if authRef == nil && srv.Spec.Omlx != nil {
+					authRef = srv.Spec.Omlx.AuthSecretRef
+				}
+				if authRef != nil {
+					var sec corev1.Secret
+					if err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: authRef.Name}, &sec); err == nil {
+						authToken = strings.TrimSpace(string(sec.Data[authRef.Key]))
+					}
+				}
+				if sErr := smoke.Run(ctx, srv.Spec.Omlx.Endpoint, model.Spec.ModelID, authToken, model.Spec.SmokeTest); sErr != nil {
+					smokeStatus = "Failed"
+					ready = false
+					phase = "Error"
+					reason = "SmokeTestFailed"
+					msg = fmt.Sprintf("smoke test failed: %v", sErr)
+					meta.SetStatusCondition(&model.Status.Conditions, metav1.Condition{
+						Type:               "SmokePassed",
+						Status:             metav1.ConditionFalse,
+						ObservedGeneration: model.Generation,
+						Reason:             "SmokeTestFailed",
+						Message:            sErr.Error(),
+					})
+				} else {
+					smokeStatus = "Passed"
+					meta.SetStatusCondition(&model.Status.Conditions, metav1.Condition{
+						Type:               "SmokePassed",
+						Status:             metav1.ConditionTrue,
+						ObservedGeneration: model.Generation,
+						Reason:             "SmokeTestPassed",
+						Message:            "smoke test passed on oMLX",
+					})
+				}
+			}
+		}
 		return r.updateOmlxStatus(ctx, model, srv, omlxStatusUpdate{
-			phase:     "Loaded",
-			ready:     found.Loaded,
-			loaded:    found.Loaded,
-			pinned:    found.Pinned,
-			modelType: found.ModelType,
-			size:      found.DisplaySize(),
-			reason:    "Loaded",
-			message:   "model is loaded in unified memory",
+			phase:       phase,
+			ready:       ready,
+			loaded:      found.Loaded,
+			pinned:      found.Pinned,
+			modelType:   found.ModelType,
+			size:        found.DisplaySize(),
+			smokeStatus: smokeStatus,
+			reason:      reason,
+			message:     msg,
 		}, requeue)
 
 	case v1alpha1.ModelStateUnloaded:
@@ -995,6 +1042,7 @@ type omlxStatusUpdate struct {
 	pinned           bool
 	modelType        string
 	size             string
+	smokeStatus      string
 	downloadTaskID   string
 	downloadProgress int
 	reason           string
@@ -1018,13 +1066,15 @@ func (r *ModelReconciler) updateOmlxStatus(ctx context.Context, model *v1alpha1.
 		model.Status.DownloadProgress = u.downloadProgress
 	}
 	model.Status.ServerList = srv.Name
+	model.Status.SmokeStatus = u.smokeStatus
 	model.Status.Servers = []v1alpha1.ServerModelStatus{{
-		Server:  srv.Name,
-		Address: srv.Spec.Omlx.Endpoint,
-		Phase:   u.phase,
-		Ready:   u.ready,
-		Loaded:  u.loaded,
-		Message: u.message,
+		Server:      srv.Name,
+		Address:     srv.Spec.Omlx.Endpoint,
+		Phase:       u.phase,
+		Ready:       u.ready,
+		Loaded:      u.loaded,
+		SmokeStatus: u.smokeStatus,
+		Message:     u.message,
 	}}
 	model.Status.Message = u.message
 	model.Status.LastSyncTime = &now
