@@ -512,13 +512,14 @@ kubectl -n models get mbench</code></pre></div>
           <div class="mode-pane" data-pane="bm-u">
             <ol class="steps">
               <li>Open the <strong>Benchmarks</strong> tab and click <strong>+ Run Benchmark</strong> (or click <strong>Run Benchmark</strong> inside any Model's drawer).</li>
-              <li>Select the target Model, Server, Suite Preset (<code>Standard</code>, <code>Deep</code>, <code>Official lm-eval</code>, <code>Quick</code>, <code>Perf</code>, or <code>Quality</code>), and optional tag. Auth is automatically reused from <code>Model/smokeTest</code> or <code>ModelServer</code>.</li>
-              <li>Watch live progress in <strong>Saved Results</strong>. Use the header <strong>Select All</strong> checkbox and <strong>Delete Selected</strong> button for bulk cleanup.</li>
+              <li>Select the target Model, Server, Suite Preset (<code>Standard</code>, <code>Deep</code>, <code>Official lm-eval</code>, <code>Quick</code>, <code>Perf</code>, or <code>Quality</code>), and optional tag. Auth is automatically reused from <code>Model/smokeTest</code> or <code>ModelServer</code>, and both built-in quality suites and <code>lm-eval</code> enforce a <code>2048</code>-token floor for reasoning models.</li>
+              <li>Watch live progress in <strong>Saved Results</strong>. Use the header <strong>Select All</strong> checkbox and <strong>Delete Selected</strong> button for bulk cleanup — deleting a running benchmark immediately cancels in-flight requests and terminates any owned <code>lm-eval</code> Job.</li>
               <li>Check <strong>2 or more</strong> completed runs and click <strong>Compare Selected →</strong> to explore:
                 <ul>
-                  <li><strong>Quality vs. Performance Pareto Scatter Plot</strong> (switch X-axis between <code>c=1 tok/s</code>, <code>Peak tok/s</code>, <code>Efficiency tok/s/GiB</code>, and <code>TTFT p50</code>).</li>
+                  <li><strong>Quality vs. Performance Pareto Scatter Plot</strong> (scoped to the selected runs; switch X-axis between <code>c=1 tok/s</code>, <code>Peak tok/s</code>, <code>Efficiency tok/s/GiB</code>, and <code>TTFT p50</code>).</li>
                   <li><strong>Baseline Delta Matrix</strong> with green winner cells, <code>%</code> deltas vs. any chosen baseline, and an automatic Hardware/Model Takeaway banner.</li>
                   <li><strong>Prompt-by-Prompt Output Diff</strong> to inspect raw model outputs and deterministic <code>PASS</code>/<code>FAIL</code> grading side-by-side.</li>
+                  <li><strong>Export PDF</strong> — generate a publication-ready landscape PDF report (zero external CDNs) containing all 4 Pareto Frontier charts in a 2×2 vector SVG grid, the full comparison matrix, and every prompt output diff.</li>
                 </ul>
               </li>
             </ol>

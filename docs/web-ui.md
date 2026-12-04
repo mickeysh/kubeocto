@@ -35,12 +35,13 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
   - **Conditions** history and a one-click **Open Model / Open Server** jump button.
 
 ### 6. Model Benchmarking & Side-by-Side Comparison (`Benchmarks` Tab)
-- **Saved Results leaderboard:** View persisted `ModelBenchmark` runs across Apple Silicon (oMLX) and Kubernetes GPU nodes with live progress bars, quality category mini-bars, decode/peak throughput, TTFT p50/p95, and memory efficiency (`tok/s per GiB`).
-- **Run Benchmark modal:** Pick any model/server, suite preset (`Standard`, `Deep` 7-category 50-case suite, `Official lm-eval` K8s Job with `gsm8k`/`ifeval`/`mmlu_pro`/`bbh`/`gpqa_diamond`/`truthfulqa_mc2` + sample limit & optional HF cache PVC, `Quick Sanity`, `Perf Only`, `Quality Only`), concurrency levels, and categories — with automatic auth reuse from `Model/smokeTest` or `ModelServer`.
+- **Saved Results leaderboard:** View persisted `ModelBenchmark` runs across Apple Silicon (oMLX) and Kubernetes GPU nodes with live progress bars, quality category mini-bars, decode/peak throughput, TTFT p50/p95, memory efficiency (`tok/s per GiB`), **Select All**, and **Delete Selected (N)** bulk cleanup. Deleting a running benchmark immediately cancels in-flight HTTP sweeps and terminates owned `lm-eval` Jobs.
+- **Run Benchmark modal:** Pick any model/server, suite preset (`Standard`, `Deep` 7-category 50-case suite, `Official lm-eval` K8s Job with `gsm8k`/`ifeval`/`bbh_cot_zeroshot`/`mmlu_flan_cot_zeroshot`/`minerva_math`/`gpqa_diamond_cot_zeroshot` + sample limit & optional HF cache PVC, `Quick Sanity`, `Perf Only`, `Quality Only`), concurrency levels, and categories — with automatic auth reuse from `Model/smokeTest` or `ModelServer` and a `>= 2048`-token reasoning budget floor.
 - **Side-by-Side Compare view:** Select 2+ completed runs to compare them with:
-  - **Quality vs. Performance Pareto Scatter Plot** (switchable X-axis: `c=1 tok/s`, `Peak tok/s`, `Efficiency`, `TTFT p50`).
+  - **Quality vs. Performance Pareto Scatter Plot** (scoped strictly to the selected runs, switchable X-axis: `c=1 tok/s`, `Peak tok/s`, `Efficiency`, `TTFT p50`).
   - **Baseline Delta Matrix** with green winner highlights, `%` deltas against any chosen baseline, and an automatic hardware/model takeaway banner.
   - **Prompt-by-Prompt Output Diff** showing deterministic `PASS` / `FAIL` grading and raw model outputs side-by-side.
+  - **Export PDF:** One-click zero-CDN landscape PDF report containing the executive takeaway, **all 4 Pareto Frontier charts** in a 2×2 vector SVG grid, the full **Side-by-Side Comparison Matrix**, and every **Quality Prompt Output Diff** case.
 
 ---
 
