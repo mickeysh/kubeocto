@@ -1160,7 +1160,7 @@ func (r *ModelReconciler) reconcileKubernetesService(ctx context.Context, model 
 
 	svcName := model.Spec.Service.Name
 	if svcName == "" {
-		svcName = model.Name
+		svcName = strings.ReplaceAll(model.Name, ".", "-")
 	}
 	svcType := model.Spec.Service.Type
 	if svcType == "" {
@@ -1296,6 +1296,36 @@ func (r *ModelReconciler) reconcileKubernetesService(ctx context.Context, model 
 	}
 
 	cleanupManaged(svcName)
+
+	// If selecting by kubeocto.io/model, ensure live pods of adopted Deployments carry the label (zero restart).
+	if selector["kubeocto.io/model"] == model.Name {
+		for _, d := range activeDeps {
+			if d.Spec.Selector == nil {
+				continue
+			}
+			sel, sErr := metav1.LabelSelectorAsSelector(d.Spec.Selector)
+			if sErr != nil {
+				continue
+			}
+			var pods corev1.PodList
+			if err := r.List(ctx, &pods, client.InNamespace(model.Namespace), client.MatchingLabelsSelector{Selector: sel}); err != nil {
+				continue
+			}
+			for i := range pods.Items {
+				p := &pods.Items[i]
+				if p.Labels["kubeocto.io/model"] == model.Name {
+					continue
+				}
+				patch := client.MergeFrom(p.DeepCopy())
+				if p.Labels == nil {
+					p.Labels = map[string]string{}
+				}
+				p.Labels["kubeocto.io/model"] = model.Name
+				_ = r.Patch(ctx, p, patch)
+			}
+		}
+	}
+
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", svcName, model.Namespace, port), nil
 }
 
