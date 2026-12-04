@@ -1370,6 +1370,9 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 		var bPods corev1.PodList
 		var bPodLogs []activityPodLog
 		if err := s.Client.List(ctx, &bPods, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/benchmark": b.Name}); err == nil {
+			sort.Slice(bPods.Items, func(i, j int) bool {
+				return bPods.Items[i].CreationTimestamp.Time.After(bPods.Items[j].CreationTimestamp.Time)
+			})
 			for _, p := range bPods.Items {
 				involvedNames[p.Name] = true
 				var restarts int32
@@ -1459,6 +1462,9 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 		var cPods corev1.PodList
 		var cPodLogs []activityPodLog
 		if err := s.Client.List(ctx, &cPods, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/cache": mc.Name}); err == nil {
+			sort.Slice(cPods.Items, func(i, j int) bool {
+				return cPods.Items[i].CreationTimestamp.Time.After(cPods.Items[j].CreationTimestamp.Time)
+			})
 			for _, p := range cPods.Items {
 				involvedNames[p.Name] = true
 				var restarts int32
