@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  go-test:
+    name: Go Vet & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: true
+      - name: Verify go.mod / go.sum are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+      - name: Go vet
+        run: go vet ./...
+      - name: Go test
+        run: go test -race -cover ./...
+
+  helm-and-manifests:
+    name: Helm Lint, CRD Sync & Kustomize
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: "v3.17.1"
+      - name: Verify CRDs in config/crd and charts/kubeocto/crds match
+        run: diff -ru config/crd/ charts/kubeocto/crds/
+      - name: Helm lint
+        run: helm lint charts/kubeocto
+      - name: Helm template (UI enabled & disabled)
+        run: |
+          helm template kubeocto charts/kubeocto -n kubeocto-system --set ui.enabled=true > /dev/null
+          helm template kubeocto charts/kubeocto -n kubeocto-system --set ui.enabled=false > /dev/null
+      - name: Validate Kustomize build
+        run: kubectl kustomize config/ > /dev/null
+
+  docker-build:
+    name: Multi-Arch Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+
+  kind-e2e:
+    name: KinD E2E (Helm + Web UI)
+    runs-on: ubuntu-latest
+    needs: [go-test, helm-and-manifests]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: "v3.17.1"
+      - name: Build local test image
+        run: docker build -t kubeocto:ci .
+      - name: Create KinD cluster
+        uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: kubeocto-ci
+      - name: Load image into KinD
+        run: kind load docker-image kubeocto:ci --name kubeocto-ci
+      - name: Install KubeOcto via Helm
+        run: |
+          helm install kubeocto charts/kubeocto \
+            -n kubeocto-system --create-namespace \
+            --set image.repository=kubeocto \
+            --set image.tag=ci \
+            --set image.pullPolicy=Never
+          kubectl -n kubeocto-system rollout status deploy/kubeocto-controller --timeout=120s
+      - name: Apply sample ModelServer & Model and verify Web UI + REST API
+        run: |
+          kubectl create namespace models
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: kubeocto.io/v1alpha1
+          kind: ModelServer
+          metadata:
+            name: kind-node
+            namespace: models
+          spec:
+            type: kubernetes
+            kubernetes:
+              nodeName: kubeocto-ci-control-plane
+          ---
+          apiVersion: kubeocto.io/v1alpha1
+          kind: Model
+          metadata:
+            name: ci-smoke-model
+            namespace: models
+          spec:
+            engine: container
+            modelId: ci-demo
+            serverRef: kind-node
+            state: unloaded
+            kubernetes:
+              template:
+                spec:
+                  containers:
+                    - name: demo
+                      image: busybox:1.36
+                      command: ["sleep", "3600"]
+          EOF
+          sleep 5
+          kubectl -n models get modelservers,models -o wide
+          kubectl -n kubeocto-system port-forward svc/kubeocto-ui 18090:8090 &
+          PF_PID=$!
+          trap "kill $PF_PID 2>/dev/null || true" EXIT
+          sleep 3
+          curl -sf http://127.0.0.1:18090/api/v1/health | grep -q '"status":"ok"'
+          curl -sf http://127.0.0.1:18090/ | grep -q "KubeOcto"
+          curl -sf "http://127.0.0.1:18090/api/v1/servers?namespace=models" | grep -q '"kind-node"'
+          curl -sf "http://127.0.0.1:18090/api/v1/models?namespace=models" | grep -q '"ci-smoke-model"'
+          echo "KinD E2E PASSED"

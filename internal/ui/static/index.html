@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KubeOcto — AI Inference Fleet</title>
+  <link rel="icon" href="/favicon.ico" />
+  <style>
+    :root {
+      --bg: #F5F7FA;
+      --surface: #FFFFFF;
+      --surface-alt: #EEF2F7;
+      --border: #DCE3EE;
+      --text: #181F36;
+      --muted: #5A6785;
+      --teal: #2A929D;
+      --teal-dark: #20757E;
+      --teal-soft: #E6F4F6;
+      --orange: #DF6220;
+      --orange-dark: #BF5016;
+      --orange-soft: #FDF0E8;
+      --navy: #181F36;
+      --success: #168A62;
+      --success-soft: #E6F6F0;
+      --warn: #B86E14;
+      --warn-soft: #FEF4E6;
+      --err: #C83737;
+      --err-soft: #FCEAEA;
+      --code-bg: #181F36;
+      --code-fg: #E6EEF8;
+      --shadow: 0 1px 2px rgba(24,31,54,0.06);
+    }
+    body.dark {
+      --bg: #121728;
+      --surface: #181F36;
+      --surface-alt: #202946;
+      --border: #2C375B;
+      --text: #EDF2FA;
+      --muted: #93A1C6;
+      --teal: #34ABB8;
+      --teal-dark: #2A929D;
+      --teal-soft: rgba(42,146,157,0.18);
+      --orange: #EC7333;
+      --orange-dark: #DF6220;
+      --orange-soft: rgba(223,98,32,0.18);
+      --navy: #0E1322;
+      --success: #34C38F;
+      --success-soft: rgba(52,195,143,0.16);
+      --warn: #F0A942;
+      --warn-soft: rgba(240,169,66,0.16);
+      --err: #F16A6A;
+      --err-soft: rgba(241,106,106,0.16);
+      --code-bg: #0E1322;
+      --code-fg: #E6EEF8;
+      --shadow: 0 1px 3px rgba(0,0,0,0.3);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 14px;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.15s, color 0.15s;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .container { max-width: 1280px; margin: 0 auto; padding: 0 20px; }
+    header {
+      position: sticky; top: 0; z-index: 30;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .topbar { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand img { height: 34px; width: auto; display: block; }
+    .live-badge {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500;
+      padding: 4px 10px; border-radius: 999px; background: var(--teal-soft); color: var(--teal);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .pulse { animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .actions { display: flex; align-items: center; gap: 8px; }
+
+    button, select, input {
+      font: inherit; color: var(--text);
+    }
+    .input {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 10px; font-size: 12px;
+    }
+    .input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      border-radius: 8px; font-size: 12px; font-weight: 600; padding: 7px 12px;
+      cursor: pointer; border: 1px solid transparent; transition: all 0.12s;
+    }
+    .btn-teal { background: var(--teal); color: #fff; }
+    .btn-teal:hover { background: var(--teal-dark); }
+    .btn-orange { background: var(--orange); color: #fff; }
+    .btn-orange:hover { background: var(--orange-dark); }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--text); font-weight: 500; }
+    .btn-ghost:hover { background: var(--surface-alt); }
+    .btn-danger { background: var(--err-soft); color: var(--err); border-color: transparent; }
+    .btn-danger:hover { filter: brightness(0.95); }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+
+    main { padding: 20px 0 48px; display: flex; flex-direction: column; gap: 20px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+    .kpi { padding: 16px; position: relative; overflow: hidden; }
+    .kpi-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .tabs-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--border); gap: 12px; overflow-x: auto;
+    }
+    .tabs { display: flex; gap: 22px; white-space: nowrap; }
+    .tab {
+      background: none; border: none; border-bottom: 2px solid transparent;
+      padding: 10px 2px; font-size: 14px; font-weight: 500; color: var(--muted);
+      cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--teal); border-bottom-color: var(--teal); font-weight: 600; }
+    .count-pill {
+      font-size: 12px; padding: 1px 8px; border-radius: 999px;
+      background: var(--surface-alt); color: var(--muted);
+    }
+    .tab.active .count-pill { background: var(--teal-soft); color: var(--teal); }
+
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      font-size: 12px; font-weight: 500; padding: 5px 12px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer;
+    }
+    .pill:hover { border-color: var(--teal); color: var(--text); }
+    .pill.active { background: var(--teal); border-color: var(--teal); color: #fff; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    thead tr { background: var(--surface-alt); border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; padding: 11px 12px; }
+    td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr { cursor: pointer; transition: background 0.1s; }
+    tbody tr:hover { background: var(--surface-alt); }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
+      padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+    }
+    .tag {
+      display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500;
+      padding: 2px 8px; border-radius: 6px; white-space: nowrap;
+    }
+    .kv-bar { display: flex; align-items: center; gap: 8px; }
+    .bar-track { width: 52px; height: 6px; border-radius: 999px; background: var(--surface-alt); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; }
+
+    .servers-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    @media (max-width: 1024px) { .servers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 640px) { .servers-grid { grid-template-columns: 1fr; } }
+    .srv-card { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+    .srv-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; border-radius: 8px; background: var(--surface-alt); font-size: 12px; }
+    .chip {
+      font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted); cursor: pointer;
+    }
+    .chip.loaded { background: var(--teal-soft); color: var(--teal); border-color: transparent; }
+
+    .activity-item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .activity-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .activity-item:first-child { padding-top: 0; }
+
+    .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); z-index: 40; display: none; }
+    .backdrop.open { display: block; }
+    .drawer {
+      position: fixed; top: 0; right: 0; bottom: 0; width: 100%; max-width: 480px; z-index: 50;
+      background: var(--surface); border-left: 1px solid var(--border);
+      box-shadow: -12px 0 32px rgba(0,0,0,0.18);
+      transform: translateX(100%); transition: transform 0.2s ease;
+      display: flex; flex-direction: column;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .drawer-body { padding: 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
+    pre.yaml {
+      margin: 0; padding: 14px; border-radius: 10px; background: var(--code-bg); color: var(--code-fg);
+      font-size: 12px; line-height: 1.5; overflow-x: auto;
+    }
+
+    .modal-wrap {
+      position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 60;
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-wrap.open { display: flex; }
+    .modal { width: 100%; max-width: 520px; overflow: hidden; }
+    .modal-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .modal-body { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .modal-foot { padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-alt); display: flex; justify-content: flex-end; gap: 8px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    .field .input { width: 100%; }
+
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 70;
+      background: var(--navy); color: #fff; font-size: 12px; font-weight: 500;
+      padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+      display: none; align-items: center; gap: 8px;
+    }
+    .toast.show { display: inline-flex; }
+    .hidden { display: none !important; }
+    .muted { color: var(--muted); }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container topbar">
+      <div class="brand">
+        <img src="/logo-horizontal.png" alt="KubeOcto" />
+        <span class="live-badge">
+          <span class="dot pulse" style="background:var(--teal);"></span>
+          <span id="versionLabel">v0.2.3</span> · Live
+        </span>
+      </div>
+      <div class="actions">
+        <select id="nsSelect" class="input mono" aria-label="Namespace">
+          <option value="all">ns: all</option>
+        </select>
+        <button id="refreshBtn" class="btn btn-ghost" title="Refresh now">↻</button>
+        <button id="themeBtn" class="btn btn-ghost" title="Toggle theme">🌙</button>
+        <button id="deployBtn" class="btn btn-orange">＋ Deploy Model</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="kpis" id="kpiStrip"></section>
+
+    <div class="tabs-bar">
+      <nav class="tabs">
+        <button class="tab active" data-tab="models">Models <span class="count-pill mono" id="cntModels">0</span></button>
+        <button class="tab" data-tab="servers">Servers <span class="count-pill mono" id="cntServers">0</span></button>
+        <button class="tab" data-tab="activity">Activity &amp; Rollbacks <span class="count-pill mono" id="cntActivity">0</span></button>
+      </nav>
+      <div class="muted" style="font-size:12px;">Auto-refresh: <span class="mono">10s</span></div>
+    </div>
+
+    <section id="panel-models" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div class="pills" id="enginePills">
+          <button class="pill active" data-engine="all">All</button>
+          <button class="pill" data-engine="omlx">Apple oMLX</button>
+          <button class="pill" data-engine="vllm">vLLM</button>
+          <button class="pill" data-engine="nim">NIM</button>
+          <button class="pill" data-engine="container">Container</button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <select id="serverFilter" class="input"><option value="all">All Servers</option></select>
+          <input id="searchInput" class="input" type="text" placeholder="Search model or ID..." style="width:210px;" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Engine</th>
+                <th>Server(s)</th>
+                <th>Phase</th>
+                <th>Smoke</th>
+                <th>Size</th>
+                <th>KV%</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="modelsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-servers" class="hidden">
+      <div class="servers-grid" id="serversGrid"></div>
+    </section>
+
+    <section id="panel-activity" class="hidden">
+      <div class="card" style="padding:18px 20px;" id="activityFeed"></div>
+    </section>
+  </main>
+
+  <!-- Slide-over Model Inspector -->
+  <div id="backdrop" class="backdrop"></div>
+  <aside id="drawer" class="drawer">
+    <div class="drawer-head">
+      <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+        <img src="/icon-color.png" alt="" style="width:30px; height:30px; object-fit:contain;" />
+        <div style="min-width:0;">
+          <div id="drawerTitle" style="font-weight:700; font-size:15px;" class="truncate"></div>
+          <div id="drawerSub" class="mono muted truncate" style="font-size:12px;"></div>
+        </div>
+      </div>
+      <button id="closeDrawer" class="btn btn-ghost btn-sm">✕</button>
+    </div>
+    <div class="tabs-bar" style="padding:0 20px;">
+      <nav class="tabs">
+        <button class="tab active dtab" data-dtab="controls" style="font-size:13px;">Controls &amp; Config</button>
+        <button class="tab dtab" data-dtab="yaml" style="font-size:13px;">CRD YAML</button>
+      </nav>
+    </div>
+    <div id="drawerBody" class="drawer-body"></div>
+  </aside>
+
+  <!-- Deploy Model Modal -->
+  <div id="modalWrap" class="modal-wrap">
+    <div class="card modal">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <img src="/icon-color.png" alt="" style="width:26px; height:26px;" />
+          <strong>Deploy New Model</strong>
+        </div>
+        <button id="closeModal" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid-2">
+          <button id="modeOmlx" class="btn btn-teal"> Apple Silicon (oMLX)</button>
+          <button id="modeK8s" class="btn btn-ghost">☸ Kubernetes GPU (vLLM)</button>
+        </div>
+
+        <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="field">
+            <label>HuggingFace Repo ID</label>
+            <input id="omlxRepo" class="input mono" placeholder="mlx-community/SmolLM2-135M-Instruct-8bit" />
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Resource Name (optional)</label>
+              <input id="omlxName" class="input mono" placeholder="auto-generated" />
+            </div>
+            <div class="field">
+              <label>Target oMLX Server</label>
+              <select id="omlxServer" class="input"></select>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Desired State</label>
+              <select id="omlxState" class="input">
+                <option value="loaded">loaded (warm in memory)</option>
+                <option value="on-demand">on-demand</option>
+              </select>
+            </div>
+            <div style="display:flex; flex-direction:column; justify-content:flex-end; gap:6px; font-size:12px;">
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="omlxPinned" type="checkbox" /> Pin in memory</label>
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="omlxDelDisk" type="checkbox" /> Delete weights on CR delete</label>
+            </div>
+          </div>
+        </div>
+
+        <div id="formK8s" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="grid-2">
+            <div class="field">
+              <label>Resource Name</label>
+              <input id="k8sName" class="input mono" placeholder="my-vllm-model" />
+            </div>
+            <div class="field">
+              <label>Served Model ID</label>
+              <input id="k8sModelId" class="input mono" placeholder="Qwen/Qwen3-8B" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Container Image</label>
+            <input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" />
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>HTTP Port</label>
+              <input id="k8sPort" class="input mono" type="number" value="8000" />
+            </div>
+            <div class="field">
+              <label>Memory Request</label>
+              <input id="k8sMem" class="input mono" value="16Gi" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Target Kubernetes Servers</label>
+            <div id="k8sServersBox" style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;"></div>
+          </div>
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+            <input id="k8sSmoke" type="checkbox" checked /> Enable HTTP chat smoke test + auto-rollback on failure
+          </label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="cancelModal" class="btn btn-ghost">Cancel</button>
+        <button id="submitDeploy" class="btn btn-teal">Create Model CR</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"><span class="dot" style="background:var(--orange);"></span><span id="toastMsg"></span></div>
+
+  <script>
+    const state = {
+      ns: "all",
+      namespaces: [],
+      servers: [],
+      models: [],
+      activity: [],
+      tab: "models",
+      engine: "all",
+      server: "all",
+      search: "",
+      selected: null,
+      dtab: "controls",
+      deployMode: "omlx",
+    };
+
+    const $ = id => document.getElementById(id);
+
+    function toast(msg) {
+      $("toastMsg").textContent = msg;
+      $("toast").classList.add("show");
+      clearTimeout(window._t);
+      window._t = setTimeout(() => $("toast").classList.remove("show"), 3200);
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { const j = await res.json(); if (j.error) msg = j.error; } catch {}
+        throw new Error(msg);
+      }
+      const ct = res.headers.get("content-type") || "";
+      return ct.includes("application/json") ? res.json() : res.text();
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    function phaseBadge(phase) {
+      const m = {
+        Loaded:      ["var(--success-soft)", "var(--success)"],
+        Ready:       ["var(--success-soft)", "var(--success)"],
+        Connected:   ["var(--success-soft)", "var(--success)"],
+        OnDemand:    ["var(--teal-soft)",    "var(--teal)"],
+        Unloaded:    ["var(--surface-alt)",  "var(--muted)"],
+        Downloading: ["var(--orange-soft)",  "var(--orange)"],
+        Starting:    ["var(--warn-soft)",    "var(--warn)"],
+        Loading:     ["var(--warn-soft)",    "var(--warn)"],
+        RolledBack:  ["var(--err-soft)",     "var(--err)"],
+        Error:       ["var(--err-soft)",     "var(--err)"],
+      };
+      const [bg, fg] = m[phase] || ["var(--surface-alt)", "var(--muted)"];
+      const pulse = (phase === "Downloading" || phase === "Starting" || phase === "Loading") ? "pulse" : "";
+      return `<span class="badge" style="background:${bg};color:${fg};"><span class="dot ${pulse}" style="background:${fg};"></span>${esc(phase || "Pending")}</span>`;
+    }
+
+    function engineTag(eng) {
+      const e = eng || "container";
+      const s = e === "omlx" ? "background:var(--orange-soft);color:var(--orange);"
+              : e === "vllm" ? "background:var(--teal-soft);color:var(--teal);"
+              : "background:var(--surface-alt);color:var(--text);";
+      const ico = e === "omlx" ? "" : e === "vllm" ? "⚡" : e === "nim" ? "◆" : "⬡";
+      return `<span class="tag mono" style="${s}">${ico} ${esc(e)}</span>`;
+    }
+
+    async function loadAll() {
+      try {
+        const [h, nsResp] = await Promise.all([api("/api/v1/health"), api("/api/v1/namespaces")]);
+        if (h.version) $("versionLabel").textContent = h.version;
+        state.namespaces = nsResp.namespaces || [];
+        if (state.ns === "all" && state.namespaces.length === 1) state.ns = state.namespaces[0];
+        renderNamespaceSelect();
+
+        const q = `?namespace=${encodeURIComponent(state.ns)}`;
+        const [srvs, mdls, act] = await Promise.all([
+          api("/api/v1/servers" + q),
+          api("/api/v1/models" + q),
+          api("/api/v1/activity" + q),
+        ]);
+        state.servers = srvs.items || [];
+        state.models = mdls.items || [];
+        state.activity = act.items || [];
+        render();
+      } catch (e) {
+        toast("Sync error: " + e.message);
+      }
+    }
+
+    function renderNamespaceSelect() {
+      const sel = $("nsSelect");
+      const opts = [`<option value="all">ns: all</option>`]
+        .concat(state.namespaces.map(n => `<option value="${esc(n)}">ns: ${esc(n)}</option>`));
+      sel.innerHTML = opts.join("");
+      sel.value = state.ns;
+    }
+
+    function render() {
+      renderKPIs();
+      renderServerDropdown();
+      renderModels();
+      renderServers();
+      renderActivity();
+      if (state.selected) renderDrawer();
+    }
+
+    function renderKPIs() {
+      const readySrvs = state.servers.filter(s => s.status?.ready).length;
+      const omlxCount = state.servers.filter(s => s.spec?.type === "omlx").length;
+      const k8sCount = state.servers.filter(s => s.spec?.type === "kubernetes").length;
+      const readyMdls = state.models.filter(m => m.status?.ready).length;
+      const loadedMdls = state.models.filter(m => m.status?.phase === "Loaded").length;
+      const onDemand = state.models.filter(m => m.status?.phase === "OnDemand").length;
+      const smokePassed = state.models.filter(m => m.status?.smokeStatus === "Passed").length;
+      const smokeTotal = state.models.filter(m => m.spec?.smokeTest).length;
+      const rolledBack = state.models.filter(m => m.status?.phase === "RolledBack").length;
+
+      $("kpiStrip").innerHTML = [
+        { l: "Servers Online", v: `${readySrvs} / ${state.servers.length}`, s: `${omlxCount} oMLX · ${k8sCount} K8s GPU`, c: "var(--teal)" },
+        { l: "Models Ready", v: `${readyMdls} / ${state.models.length}`, s: `${loadedMdls} Loaded · ${onDemand} On-Demand`, c: "var(--success)" },
+        { l: "Smoke Tests", v: `${smokePassed} / ${smokeTotal}`, s: rolledBack ? `${rolledBack} Rolled Back` : "Auto-rollback armed", c: rolledBack ? "var(--err)" : "var(--orange)" },
+        { l: "Active Namespace", v: state.ns, s: `${state.models.length} CRs reconciled`, c: "var(--teal)" },
+      ].map(k => `
+        <div class="card kpi">
+          <div class="kpi-bar" style="background:${k.c};"></div>
+          <div class="kpi-label">${esc(k.l)}</div>
+          <div class="kpi-val mono">${esc(k.v)}</div>
+          <div class="kpi-sub">${esc(k.s)}</div>
+        </div>
+      `).join("");
+
+      $("cntModels").textContent = state.models.length;
+      $("cntServers").textContent = state.servers.length;
+      $("cntActivity").textContent = state.activity.length;
+    }
+
+    function renderServerDropdown() {
+      const sel = $("serverFilter");
+      const cur = sel.value || "all";
+      sel.innerHTML = `<option value="all">All Servers</option>` +
+        state.servers.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)} (${esc(s.spec.type)})</option>`).join("");
+      sel.value = cur;
+    }
+
+    function modelServers(m) {
+      if (m.status?.serverList) return m.status.serverList.split(",").filter(Boolean);
+      const arr = [];
+      if (m.spec?.serverRef) arr.push(m.spec.serverRef);
+      if (Array.isArray(m.spec?.serverRefs)) arr.push(...m.spec.serverRefs);
+      return [...new Set(arr)];
+    }
+
+    function renderModels() {
+      const list = state.models.filter(m => {
+        const eng = m.spec?.engine || "container";
+        if (state.engine !== "all" && eng !== state.engine) return false;
+        const srvs = modelServers(m);
+        if (state.server !== "all" && !srvs.includes(state.server)) return false;
+        if (state.search) {
+          const q = state.search.toLowerCase();
+          if (!m.metadata.name.toLowerCase().includes(q) && !(m.spec?.modelId || "").toLowerCase().includes(q)) return false;
+        }
+        return true;
+      });
+
+      const tbody = $("modelsBody");
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map(m => {
+        const ns = m.metadata.namespace, name = m.metadata.name;
+        const st = m.status || {};
+        const srvs = modelServers(m);
+        const phase = st.phase || "Pending";
+        const isLoaded = phase === "Loaded";
+        const isBusy = phase === "Downloading" || phase === "Starting" || phase === "Loading";
+        const smokeHtml = st.smokeStatus === "Passed"
+          ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">✓ Passed</span>`
+          : st.smokeStatus === "Failed"
+          ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">✕ Failed</span>`
+          : `<span class="muted">—</span>`;
+        let kvHtml = `<span class="muted">—</span>`;
+        if (st.kvCacheUsage) {
+          const pct = parseFloat(st.kvCacheUsage) || 0;
+          kvHtml = `<div class="kv-bar"><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:${pct>70?'var(--orange)':'var(--teal)'};"></div></div><span class="mono" style="font-size:12px;">${esc(st.kvCacheUsage)}</span></div>`;
+        }
+        return `
+          <tr onclick="openDrawer('${esc(ns)}','${esc(name)}')">
+            <td>
+              <div style="font-weight:600;">${esc(name)} ${st.pinned ? '<span title="Pinned" style="color:var(--orange);">📌</span>' : ''}</div>
+              <div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div>
+            </td>
+            <td>${engineTag(m.spec?.engine)}</td>
+            <td><div style="display:flex; flex-wrap:wrap; gap:4px;">${srvs.map(s => `<span class="tag mono" style="background:var(--surface-alt);">${esc(s)}</span>`).join("")}</div></td>
+            <td>${phaseBadge(phase)}</td>
+            <td>${smokeHtml}</td>
+            <td class="mono" style="font-size:12px;">${esc(st.size || "—")}</td>
+            <td>${kvHtml}</td>
+            <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
+              ${isBusy
+                ? `<span class="mono" style="font-size:12px; color:var(--orange);">Reconciling…</span>`
+                : isLoaded
+                ? `<button class="btn btn-ghost btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">Unload</button>`
+                : `<button class="btn btn-teal btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">Load</button>`
+              }
+              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" onclick="openDrawer('${esc(ns)}','${esc(name)}')">⋯</button>
+            </td>
+          </tr>`;
+      }).join("");
+    }
+
+    function renderServers() {
+      $("serversGrid").innerHTML = state.servers.map(s => {
+        const st = s.status || {};
+        const isOmlx = s.spec?.type === "omlx";
+        const srvMdls = state.models.filter(m => modelServers(m).includes(s.metadata.name));
+        return `
+          <div class="card srv-card">
+            <div style="display:flex; flex-direction:column; gap:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                <div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <strong class="mono" style="font-size:15px;">${esc(s.metadata.name)}</strong>
+                    <span class="tag" style="${isOmlx ? 'background:var(--orange-soft);color:var(--orange);' : 'background:var(--teal-soft);color:var(--teal);'}">
+                      ${isOmlx ? " oMLX" : "☸ Kubernetes"}
+                    </span>
+                  </div>
+                  <div class="muted" style="font-size:12px; margin-top:2px;">${esc(st.serverVersion || s.spec?.kubernetes?.nodeName || "")}</div>
+                </div>
+                ${phaseBadge(st.phase || "Pending")}
+              </div>
+              <div class="srv-meta">
+                <div><div class="muted">Address</div><div class="mono truncate" style="font-weight:500;">${esc(st.address || s.spec?.omlx?.endpoint || "—")}</div></div>
+                <div><div class="muted">Models</div><div class="mono" style="font-weight:600;">${st.loadedModels ?? 0} / ${st.totalModels ?? 0} loaded</div></div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${srvMdls.map(m => `<button class="chip mono ${m.status?.phase==='Loaded'?'loaded':''}" onclick="openDrawer('${esc(m.metadata.namespace)}','${esc(m.metadata.name)}')">${esc(m.metadata.name)}</button>`).join("")}
+              </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:1px solid var(--border); font-size:12px;">
+              <span class="mono muted">${esc(st.memory || s.metadata.namespace)}</span>
+              <button class="btn btn-teal btn-sm" onclick="filterServer('${esc(s.metadata.name)}')">View Models</button>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    function renderActivity() {
+      const el = $("activityFeed");
+      if (!state.activity.length) {
+        el.innerHTML = `<div class="muted" style="text-align:center; padding:24px; font-size:12px;">No recent reconciliation events.</div>`;
+        return;
+      }
+      el.innerHTML = state.activity.map(a => {
+        const c = a.type === "success" ? "var(--success)" : a.type === "orange" ? "var(--orange)" : "var(--teal)";
+        return `
+          <div class="activity-item">
+            <span class="dot" style="background:${c}; margin-top:6px; flex-shrink:0;"></span>
+            <div style="flex:1; min-width:0;">
+              <div style="display:flex; justify-content:space-between; gap:8px;">
+                <strong style="font-size:13px;">${esc(a.title)}</strong>
+                <span class="mono muted" style="font-size:11px; flex-shrink:0;">${esc(a.time)}</span>
+              </div>
+              <div class="muted" style="font-size:12px; margin-top:2px;">${esc(a.detail)}</div>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    async function patchModel(ns, name, body) {
+      try {
+        await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        });
+        toast(`Updated ${name}`);
+        await loadAll();
+      } catch (e) {
+        toast("Patch failed: " + e.message);
+      }
+    }
+
+    async function deleteModel(ns, name) {
+      if (!confirm(`Delete Model ${ns}/${name}?`)) return;
+      try {
+        await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "DELETE" });
+        toast(`Deleted ${name}`);
+        closeDrawer();
+        await loadAll();
+      } catch (e) {
+        toast("Delete failed: " + e.message);
+      }
+    }
+
+    async function triggerSmoke(ns, name) {
+      toast(`Running smoke test on ${name}…`);
+      try {
+        const res = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/smoke`, { method: "POST" });
+        toast(res.passed ? `Smoke test PASSED on ${name}` : `Smoke test FAILED on ${name}`);
+      } catch (e) {
+        toast("Smoke test error: " + e.message);
+      }
+    }
+
+    function openDrawer(ns, name) {
+      state.selected = { ns, name };
+      state.dtab = "controls";
+      $("backdrop").classList.add("open");
+      $("drawer").classList.add("open");
+      renderDrawer();
+    }
+
+    function closeDrawer() {
+      state.selected = null;
+      $("backdrop").classList.remove("open");
+      $("drawer").classList.remove("open");
+    }
+
+    async function renderDrawer() {
+      if (!state.selected) return;
+      const m = state.models.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
+      if (!m) return;
+      $("drawerTitle").textContent = m.metadata.name;
+      $("drawerSub").textContent = `${m.metadata.namespace} · ${m.spec?.modelId || ""}`;
+
+      document.querySelectorAll(".dtab").forEach(b => b.classList.toggle("active", b.dataset.dtab === state.dtab));
+
+      const body = $("drawerBody");
+      if (state.dtab === "yaml") {
+        body.innerHTML = `<div class="muted" style="font-size:12px;">Loading YAML…</div>`;
+        try {
+          const yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/yaml`);
+          body.innerHTML = `<pre class="yaml mono">${esc(yml)}</pre>`;
+        } catch (e) {
+          body.innerHTML = `<div style="color:var(--err);">${esc(e.message)}</div>`;
+        }
+        return;
+      }
+
+      const st = m.status || {};
+      const isOmlx = m.spec?.engine === "omlx";
+      const desired = m.spec?.state || (isOmlx ? "on-demand" : "loaded");
+      const ns = esc(m.metadata.namespace), name = esc(m.metadata.name);
+
+      body.innerHTML = `
+        <div class="grid-2" style="font-size:12px;">
+          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Phase</div><div style="margin-top:4px;">${phaseBadge(st.phase)}</div></div>
+          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Size</div><div class="mono" style="margin-top:4px; font-weight:700; font-size:14px;">${esc(st.size || "—")}</div></div>
+          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Server(s)</div><div class="mono" style="margin-top:4px; font-weight:600;">${esc(modelServers(m).join(", "))}</div></div>
+          <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">${isOmlx ? "Pinned" : "Smoke / KV%"}</div><div class="mono" style="margin-top:4px; font-weight:600;">${isOmlx ? (st.pinned ? "📌 Pinned" : "No") : esc((st.smokeStatus || "—") + (st.kvCacheUsage ? " · " + st.kvCacheUsage : ""))}</div></div>
+        </div>
+
+        <div>
+          <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase; margin-bottom:6px;">Desired State</div>
+          <div style="display:grid; grid-template-columns:repeat(${isOmlx?3:2},1fr); gap:8px;">
+            <button class="btn ${desired==='loaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'loaded'})">Loaded</button>
+            ${isOmlx ? `<button class="btn ${desired==='on-demand'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'on-demand'})">On-Demand</button>` : ""}
+            <button class="btn ${desired==='unloaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'unloaded'})">Unloaded</button>
+          </div>
+        </div>
+
+        ${isOmlx ? `
+          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
+            <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">oMLX Settings</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
+              <span>Pin in unified memory</span>
+              <button class="btn ${st.pinned?'btn-orange':'btn-ghost'} btn-sm" onclick="patchModel('${ns}','${name}',{pinned:${!st.pinned}})">${st.pinned ? "Unpin" : "Pin"}</button>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <input id="ctxVal" class="input mono" type="number" placeholder="max_context_window (e.g. 32768)" style="flex:1;" />
+              <button class="btn btn-teal btn-sm" onclick="patchModel('${ns}','${name}',{settings:{max_context_window:Number($('ctxVal').value)||32768}})">Apply</button>
+            </div>
+          </div>
+        ` : `
+          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
+            <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">Verification</div>
+            <button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')" ${m.spec?.smokeTest ? "" : "disabled"}>▶ Run Live Smoke Test</button>
+          </div>
+        `}
+
+        <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted">
+          <strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}
+        </div>
+
+        <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+          <button class="btn btn-danger btn-sm" onclick="deleteModel('${ns}','${name}')">Delete Model CR</button>
+        </div>
+      `;
+    }
+
+    function switchTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      ["models", "servers", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
+    }
+
+    function filterServer(name) {
+      state.server = name;
+      $("serverFilter").value = name;
+      switchTab("models");
+      renderModels();
+    }
+
+    function openModal() {
+      const omlxSrvs = state.servers.filter(s => s.spec?.type === "omlx");
+      const k8sSrvs = state.servers.filter(s => s.spec?.type === "kubernetes");
+      $("omlxServer").innerHTML = omlxSrvs.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)}</option>`).join("") || `<option value="mac-studio">mac-studio</option>`;
+      $("k8sServersBox").innerHTML = k8sSrvs.map((s, i) => `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${i===0?"checked":""}/> ${esc(s.metadata.name)}</label>`).join("");
+      $("modalWrap").classList.add("open");
+    }
+
+    function closeModal() { $("modalWrap").classList.remove("open"); }
+
+    function setDeployMode(mode) {
+      state.deployMode = mode;
+      $("formOmlx").classList.toggle("hidden", mode !== "omlx");
+      $("formK8s").classList.toggle("hidden", mode !== "k8s");
+      $("modeOmlx").className = mode === "omlx" ? "btn btn-teal" : "btn btn-ghost";
+      $("modeK8s").className = mode === "k8s" ? "btn btn-teal" : "btn btn-ghost";
+    }
+
+    async function submitDeploy() {
+      const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+      try {
+        if (state.deployMode === "omlx") {
+          const repo = $("omlxRepo").value.trim();
+          if (!repo) return toast("HuggingFace repo ID is required");
+          const modelId = repo.split("/").pop();
+          const name = $("omlxName").value.trim() || ("mac-" + modelId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48));
+          await api("/api/v1/models", {
+            method: "POST",
+            body: JSON.stringify({
+              namespace: targetNs,
+              name,
+              engine: "omlx",
+              modelId,
+              serverRefs: [$("omlxServer").value],
+              state: $("omlxState").value,
+              hfRepo: repo,
+              pinned: $("omlxPinned").checked,
+              deleteFromDiskOnDelete: $("omlxDelDisk").checked,
+            }),
+          });
+          toast(`Created Model/${name} — HF download starting`);
+        } else {
+          const name = $("k8sName").value.trim();
+          const modelId = $("k8sModelId").value.trim();
+          const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+          if (!name || !modelId || !srvs.length) return toast("Name, Model ID, and at least one server are required");
+          await api("/api/v1/models", {
+            method: "POST",
+            body: JSON.stringify({
+              namespace: targetNs,
+              name,
+              engine: "vllm",
+              modelId,
+              serverRefs: srvs,
+              state: "loaded",
+              image: $("k8sImage").value.trim(),
+              port: Number($("k8sPort").value) || 8000,
+              memoryRequest: $("k8sMem").value.trim(),
+              enableSmokeTest: $("k8sSmoke").checked,
+            }),
+          });
+          toast(`Created Model/${name} on ${srvs.join(", ")}`);
+        }
+        closeModal();
+        switchTab("models");
+        await loadAll();
+      } catch (e) {
+        toast("Deploy failed: " + e.message);
+      }
+    }
+
+    // Bindings
+    document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    document.querySelectorAll("#enginePills .pill").forEach(b => b.addEventListener("click", () => {
+      state.engine = b.dataset.engine;
+      document.querySelectorAll("#enginePills .pill").forEach(p => p.classList.toggle("active", p.dataset.engine === state.engine));
+      renderModels();
+    }));
+    $("nsSelect").addEventListener("change", e => { state.ns = e.target.value; loadAll(); });
+    $("serverFilter").addEventListener("change", e => { state.server = e.target.value; renderModels(); });
+    $("searchInput").addEventListener("input", e => { state.search = e.target.value; renderModels(); });
+    $("refreshBtn").addEventListener("click", loadAll);
+    $("themeBtn").addEventListener("click", () => {
+      const dark = document.body.classList.toggle("dark");
+      $("themeBtn").textContent = dark ? "☀️" : "🌙";
+    });
+    $("closeDrawer").addEventListener("click", closeDrawer);
+    $("backdrop").addEventListener("click", closeDrawer);
+    document.querySelectorAll(".dtab").forEach(b => b.addEventListener("click", () => { state.dtab = b.dataset.dtab; renderDrawer(); }));
+    $("deployBtn").addEventListener("click", openModal);
+    $("closeModal").addEventListener("click", closeModal);
+    $("cancelModal").addEventListener("click", closeModal);
+    $("modeOmlx").addEventListener("click", () => setDeployMode("omlx"));
+    $("modeK8s").addEventListener("click", () => setDeployMode("k8s"));
+    $("submitDeploy").addEventListener("click", submitDeploy);
+
+    loadAll();
+    setInterval(loadAll, 10000);
+  </script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/kubeocto/kubeocto
+  repository: ghcr.io/mickeysh/kubeocto
   pullPolicy: IfNotPresent
   tag: "" # Defaults to Chart.appVersion
 
@@ -23,6 +23,10 @@ leaderElection:
 metrics:
   enabled: true
   port: 8080
+
+ui:
+  enabled: true
+  port: 8090
 
 healthProbe:
   port: 8081

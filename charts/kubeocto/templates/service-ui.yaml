@@ -1,0 +1,17 @@
+{{- if .Values.ui.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kubeocto.fullname" . }}-ui
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubeocto.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ .Values.ui.port }}
+      targetPort: ui
+      protocol: TCP
+  selector:
+    {{- include "kubeocto.selectorLabels" . | nindent 4 }}
+{{- end }}
