@@ -280,6 +280,26 @@ func (in *KubernetesModelConfig) DeepCopy() *KubernetesModelConfig {
 	return out
 }
 
+func (in *ModelServiceSpec) DeepCopyInto(out *ModelServiceSpec) {
+	*out = *in
+	if in.Annotations != nil {
+		in, out := &in.Annotations, &out.Annotations
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
+}
+
+func (in *ModelServiceSpec) DeepCopy() *ModelServiceSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(ModelServiceSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
 func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 	*out = *in
 	if in.ServerRefs != nil {
@@ -290,6 +310,11 @@ func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 	if in.SmokeTest != nil {
 		in, out := &in.SmokeTest, &out.SmokeTest
 		*out = new(SmokeTestSpec)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.Service != nil {
+		in, out := &in.Service, &out.Service
+		*out = new(ModelServiceSpec)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.Omlx != nil {

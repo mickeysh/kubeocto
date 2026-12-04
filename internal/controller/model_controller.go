@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -150,10 +152,12 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	var firstErrMsg string
 	var kvSum float64
 	var kvCount int
+	desiredDeps := make(map[string]struct{}, len(servers))
 
 	for i := range servers {
 		srv := &servers[i]
 		depName := deploymentNameFor(model, srv.Name)
+		desiredDeps[depName] = struct{}{}
 		nodeName := ""
 		if srv.Spec.Kubernetes != nil {
 			nodeName = srv.Spec.Kubernetes.NodeName
@@ -433,6 +437,30 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 		})
 	}
 
+	// Clean up orphaned Deployments previously managed by this Model whose server was removed from serverRefs.
+	var depList appsv1.DeploymentList
+	var activeDeps []appsv1.Deployment
+	if err := r.List(ctx, &depList, client.InNamespace(model.Namespace)); err == nil {
+		for i := range depList.Items {
+			d := &depList.Items[i]
+			if _, keep := desiredDeps[d.Name]; keep {
+				activeDeps = append(activeDeps, *d)
+				continue
+			}
+			if d.Annotations[annManagedBy] == "kubeocto" && d.Annotations[annModelOwner] == model.Name {
+				logger.Info("deleting orphaned Deployment after serverRef removal", "model", model.Name, "deployment", d.Name)
+				_ = r.Delete(ctx, d)
+			}
+		}
+	}
+
+	// Reconcile optional Kubernetes Service (ClusterIP by default).
+	svcEndpoint, svcErr := r.reconcileKubernetesService(ctx, model, activeDeps)
+	if svcErr != nil {
+		logger.Error(svcErr, "failed to reconcile Service for Model", "model", model.Name)
+	}
+	model.Status.ServiceEndpoint = svcEndpoint
+
 	// Aggregate ModelStatus.
 	now := metav1.Now()
 	model.Status.Servers = statuses
@@ -572,6 +600,7 @@ func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName 
 	if _, ok := tpl.Labels["app"]; !ok {
 		tpl.Labels["app"] = depName
 	}
+	tpl.Labels["kubeocto.io/model"] = model.Name
 	if srv.Spec.Kubernetes != nil {
 		if tpl.Spec.NodeSelector == nil {
 			tpl.Spec.NodeSelector = map[string]string{}
@@ -783,15 +812,62 @@ func (r *ModelReconciler) reconcileOmlxModel(ctx context.Context, model *v1alpha
 				}
 			}
 		}
+		smokeStatus := ""
+		ready := found.Loaded
+		phase := "Loaded"
+		reason := "Loaded"
+		msg := "model is loaded in unified memory"
+		if found.Loaded && model.Spec.SmokeTest != nil {
+			smokeCond := meta.FindStatusCondition(model.Status.Conditions, "SmokePassed")
+			if smokeCond != nil && smokeCond.Status == metav1.ConditionTrue && smokeCond.ObservedGeneration == model.Generation {
+				smokeStatus = "Passed"
+			} else {
+				var authToken string
+				authRef := model.Spec.SmokeTest.AuthSecretRef
+				if authRef == nil && srv.Spec.Omlx != nil {
+					authRef = srv.Spec.Omlx.AuthSecretRef
+				}
+				if authRef != nil {
+					var sec corev1.Secret
+					if err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: authRef.Name}, &sec); err == nil {
+						authToken = strings.TrimSpace(string(sec.Data[authRef.Key]))
+					}
+				}
+				if sErr := smoke.Run(ctx, srv.Spec.Omlx.Endpoint, model.Spec.ModelID, authToken, model.Spec.SmokeTest); sErr != nil {
+					smokeStatus = "Failed"
+					ready = false
+					phase = "Error"
+					reason = "SmokeTestFailed"
+					msg = fmt.Sprintf("smoke test failed: %v", sErr)
+					meta.SetStatusCondition(&model.Status.Conditions, metav1.Condition{
+						Type:               "SmokePassed",
+						Status:             metav1.ConditionFalse,
+						ObservedGeneration: model.Generation,
+						Reason:             "SmokeTestFailed",
+						Message:            sErr.Error(),
+					})
+				} else {
+					smokeStatus = "Passed"
+					meta.SetStatusCondition(&model.Status.Conditions, metav1.Condition{
+						Type:               "SmokePassed",
+						Status:             metav1.ConditionTrue,
+						ObservedGeneration: model.Generation,
+						Reason:             "SmokeTestPassed",
+						Message:            "smoke test passed on oMLX",
+					})
+				}
+			}
+		}
 		return r.updateOmlxStatus(ctx, model, srv, omlxStatusUpdate{
-			phase:     "Loaded",
-			ready:     found.Loaded,
-			loaded:    found.Loaded,
-			pinned:    found.Pinned,
-			modelType: found.ModelType,
-			size:      found.DisplaySize(),
-			reason:    "Loaded",
-			message:   "model is loaded in unified memory",
+			phase:       phase,
+			ready:       ready,
+			loaded:      found.Loaded,
+			pinned:      found.Pinned,
+			modelType:   found.ModelType,
+			size:        found.DisplaySize(),
+			smokeStatus: smokeStatus,
+			reason:      reason,
+			message:     msg,
 		}, requeue)
 
 	case v1alpha1.ModelStateUnloaded:
@@ -979,6 +1055,7 @@ type omlxStatusUpdate struct {
 	pinned           bool
 	modelType        string
 	size             string
+	smokeStatus      string
 	downloadTaskID   string
 	downloadProgress int
 	reason           string
@@ -1002,13 +1079,19 @@ func (r *ModelReconciler) updateOmlxStatus(ctx context.Context, model *v1alpha1.
 		model.Status.DownloadProgress = u.downloadProgress
 	}
 	model.Status.ServerList = srv.Name
+	if u.smokeStatus != "" {
+		model.Status.SmokeStatus = u.smokeStatus
+	} else if model.Spec.SmokeTest == nil {
+		model.Status.SmokeStatus = ""
+	}
 	model.Status.Servers = []v1alpha1.ServerModelStatus{{
-		Server:  srv.Name,
-		Address: srv.Spec.Omlx.Endpoint,
-		Phase:   u.phase,
-		Ready:   u.ready,
-		Loaded:  u.loaded,
-		Message: u.message,
+		Server:      srv.Name,
+		Address:     srv.Spec.Omlx.Endpoint,
+		Phase:       u.phase,
+		Ready:       u.ready,
+		Loaded:      u.loaded,
+		SmokeStatus: model.Status.SmokeStatus,
+		Message:     u.message,
 	}}
 	model.Status.Message = u.message
 	model.Status.LastSyncTime = &now
@@ -1057,9 +1140,203 @@ func findModel(models []omlx.Model, id string) (omlx.Model, bool) {
 	return omlx.Model{}, false
 }
 
+func (r *ModelReconciler) reconcileKubernetesService(ctx context.Context, model *v1alpha1.Model, activeDeps []appsv1.Deployment) (string, error) {
+	logger := log.FromContext(ctx)
+
+	cleanupManaged := func(keepName string) {
+		var svcList corev1.ServiceList
+		if err := r.List(ctx, &svcList, client.InNamespace(model.Namespace)); err != nil {
+			return
+		}
+		for i := range svcList.Items {
+			s := &svcList.Items[i]
+			if s.Annotations[annManagedBy] == "kubeocto" && s.Annotations[annModelOwner] == model.Name && s.Name != keepName {
+				logger.Info("deleting managed Service for Model", "model", model.Name, "service", s.Name)
+				_ = r.Delete(ctx, s)
+			}
+		}
+	}
+
+	if model.Spec.Service == nil || !model.Spec.Service.Enabled {
+		cleanupManaged("")
+		return "", nil
+	}
+
+	svcName := model.Spec.Service.Name
+	if svcName == "" {
+		svcName = strings.ReplaceAll(model.Name, ".", "-")
+	}
+	svcType := model.Spec.Service.Type
+	if svcType == "" {
+		svcType = corev1.ServiceTypeClusterIP
+	}
+	port := model.Spec.Service.Port
+	if port <= 0 {
+		port = model.Spec.Port
+	}
+	if port <= 0 && len(activeDeps) > 0 {
+		port = resolveModelPort(model, &activeDeps[0])
+	}
+	if port <= 0 {
+		port = 8000
+	}
+	targetPort := model.Spec.Service.TargetPort
+	if targetPort <= 0 {
+		if model.Spec.Port > 0 {
+			targetPort = model.Spec.Port
+		} else {
+			targetPort = port
+		}
+	}
+
+	// Choose pod selector without forcing restarts on pre-existing adopted single-server Deployments.
+	selector := map[string]string{"kubeocto.io/model": model.Name}
+	if len(activeDeps) > 0 {
+		allHaveModelLabel := true
+		for _, d := range activeDeps {
+			if d.Spec.Template.Labels["kubeocto.io/model"] != model.Name {
+				allHaveModelLabel = false
+				break
+			}
+		}
+		if !allHaveModelLabel {
+			if len(activeDeps) == 1 && activeDeps[0].Spec.Selector != nil && len(activeDeps[0].Spec.Selector.MatchLabels) > 0 {
+				selector = map[string]string{}
+				for k, v := range activeDeps[0].Spec.Selector.MatchLabels {
+					selector[k] = v
+				}
+			} else {
+				// For multi-server adopted Deployments, check if they share a common pod label (e.g. llm-d.ai/pool).
+				common := map[string]string{}
+				for k, v := range activeDeps[0].Spec.Template.Labels {
+					if k == "app" || k == "pod-template-hash" {
+						continue
+					}
+					common[k] = v
+				}
+				for _, d := range activeDeps[1:] {
+					for k, v := range common {
+						if d.Spec.Template.Labels[k] != v {
+							delete(common, k)
+						}
+					}
+				}
+				if len(common) > 0 {
+					selector = common
+				}
+			}
+		}
+	}
+
+	desiredAnns := map[string]string{
+		annManagedBy:  "kubeocto",
+		annModelOwner: model.Name,
+	}
+	for k, v := range model.Spec.Service.Annotations {
+		desiredAnns[k] = v
+	}
+	desiredPorts := []corev1.ServicePort{{
+		Name:       "http",
+		Protocol:   corev1.ProtocolTCP,
+		Port:       port,
+		TargetPort: intstr.FromInt32(targetPort),
+	}}
+
+	var existing corev1.Service
+	err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: svcName}, &existing)
+	if apierrors.IsNotFound(err) {
+		svc := corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        svcName,
+				Namespace:   model.Namespace,
+				Labels:      map[string]string{"kubeocto.io/model": model.Name},
+				Annotations: desiredAnns,
+			},
+			Spec: corev1.ServiceSpec{
+				Type:     svcType,
+				Selector: selector,
+				Ports:    desiredPorts,
+			},
+		}
+		_ = controllerutil.SetControllerReference(model, &svc, r.Scheme)
+		if err := r.Create(ctx, &svc); err != nil {
+			return "", err
+		}
+		cleanupManaged(svcName)
+		return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", svcName, model.Namespace, port), nil
+	} else if err != nil {
+		return "", err
+	}
+
+	// Only update Services managed by KubeOcto; never overwrite user-managed Services.
+	if existing.Annotations[annManagedBy] == "kubeocto" && existing.Annotations[annModelOwner] == model.Name {
+		mutated := false
+		if existing.Spec.Type != svcType {
+			existing.Spec.Type = svcType
+			mutated = true
+		}
+		if !reflect.DeepEqual(existing.Spec.Selector, selector) {
+			existing.Spec.Selector = selector
+			mutated = true
+		}
+		if len(existing.Spec.Ports) != 1 || existing.Spec.Ports[0].Port != port || existing.Spec.Ports[0].TargetPort != intstr.FromInt32(targetPort) {
+			existing.Spec.Ports = desiredPorts
+			mutated = true
+		}
+		if existing.Annotations == nil {
+			existing.Annotations = map[string]string{}
+		}
+		for k, v := range desiredAnns {
+			if existing.Annotations[k] != v {
+				existing.Annotations[k] = v
+				mutated = true
+			}
+		}
+		if mutated {
+			if err := r.Update(ctx, &existing); err != nil {
+				return "", err
+			}
+		}
+	}
+
+	cleanupManaged(svcName)
+
+	// If selecting by kubeocto.io/model, ensure live pods of adopted Deployments carry the label (zero restart).
+	if selector["kubeocto.io/model"] == model.Name {
+		for _, d := range activeDeps {
+			if d.Spec.Selector == nil {
+				continue
+			}
+			sel, sErr := metav1.LabelSelectorAsSelector(d.Spec.Selector)
+			if sErr != nil {
+				continue
+			}
+			var pods corev1.PodList
+			if err := r.List(ctx, &pods, client.InNamespace(model.Namespace), client.MatchingLabelsSelector{Selector: sel}); err != nil {
+				continue
+			}
+			for i := range pods.Items {
+				p := &pods.Items[i]
+				if p.Labels["kubeocto.io/model"] == model.Name {
+					continue
+				}
+				patch := client.MergeFrom(p.DeepCopy())
+				if p.Labels == nil {
+					p.Labels = map[string]string{}
+				}
+				p.Labels["kubeocto.io/model"] = model.Name
+				_ = r.Patch(ctx, p, patch)
+			}
+		}
+	}
+
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", svcName, model.Namespace, port), nil
+}
+
 func (r *ModelReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.Model{}).
 		Owns(&appsv1.Deployment{}).
+		Owns(&corev1.Service{}).
 		Complete(r)
 }

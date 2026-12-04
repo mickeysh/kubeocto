@@ -14,8 +14,8 @@ jobs:
     name: Go Vet & Unit Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
           cache: true
@@ -32,10 +32,9 @@ jobs:
     name: Helm Lint, CRD Sync & Kustomize
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
-        with:
-          version: "v3.17.1"
+      - uses: actions/checkout@v5
+      - name: Install Helm 3
+        run: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
       - name: Verify CRDs in config/crd and charts/kubeocto/crds match
         run: diff -ru config/crd/ charts/kubeocto/crds/
       - name: Helm lint
@@ -51,7 +50,7 @@ jobs:
     name: Multi-Arch Docker Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
@@ -65,10 +64,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: [go-test, helm-and-manifests]
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
-        with:
-          version: "v3.17.1"
+      - uses: actions/checkout@v5
+      - name: Install Helm 3
+        run: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
       - name: Build local test image
         run: docker build -t kubeocto:ci .
       - name: Create KinD cluster
@@ -125,6 +123,7 @@ jobs:
           sleep 3
           curl -sf http://127.0.0.1:18090/api/v1/health | grep -q '"status":"ok"'
           curl -sf http://127.0.0.1:18090/ | grep -q "KubeOcto"
+          curl -sf http://127.0.0.1:18090/api/v1/nodes | grep -q "kubeocto-ci-control-plane"
           curl -sf "http://127.0.0.1:18090/api/v1/servers?namespace=models" | grep -q '"kind-node"'
           curl -sf "http://127.0.0.1:18090/api/v1/models?namespace=models" | grep -q '"ci-smoke-model"'
           echo "KinD E2E PASSED"

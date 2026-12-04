@@ -4,36 +4,50 @@
 
 # KubeOcto
 
-**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for managing heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, NVIDIA NIM, or any containerized inference server** — through one unified pair of Custom Resource Definitions (CRDs).
+**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for managing heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, NVIDIA NIM, or any containerized inference server** — through one unified pair of Custom Resource Definitions (CRDs) and an embedded, zero-CDN Web UI.
 
 ## Why KubeOcto?
 
-- **One control plane for Macs and GPU nodes:** Inspect, start, stop, configure, and verify both Apple Silicon oMLX models and Kubernetes GPU models with `kubectl get modelservers,models -o wide`.
+- **One control plane for Macs and GPU nodes:** Inspect, start, stop, configure, and verify both Apple Silicon oMLX models and Kubernetes GPU models via `kubectl get modelservers,models -o wide` or the built-in **Web UI**.
+- **Embedded zero-CDN Web UI (`:8090`):** Dark-mode-first dashboard compiled straight into the Go binary (air-gap ready) with full Server & Model CRUD, bidirectional **Form ↔ Raw YAML** syncing, one-click unmanaged oMLX model adoption, live smoke testing, and a clickable **Activity & Rollbacks** sidebar streaming pod container logs and Kubernetes events.
 - **Zero agents, zero SSH on Macs:** Because oMLX already exposes an HTTP `/admin/api`, KubeOcto reconciles oMLX hosts directly from inside the cluster — no daemon, no `kubeconfig`, and no inbound cluster access on your Macs.
-- **Template-first Kubernetes workloads:** Embed standard Kubernetes `PodTemplateSpec` and Deployment metadata directly in a `Model` CR. Fan out one manifest across multiple GPU nodes with `serverRefs`, update labels/annotations without restarting pods, and adopt existing Deployments with **zero downtime**.
-- **Built-in smoke tests & automatic rollback:** Run declarative Go HTTP inference checks (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`) after every rollout and automatically roll back to the last-known-good revision on failure or rollout timeout.
+- **Template-first Kubernetes workloads & managed Services:** Embed standard Kubernetes `PodTemplateSpec` and Deployment metadata directly in a `Model` CR. Fan out one manifest across multiple GPU nodes with `serverRefs`, expose any model with a managed `ClusterIP` `Service` (`spec.service.enabled: true`), adopt existing Deployments with **zero downtime**, and automatically clean up orphaned Deployments when scaling down servers.
+- **Built-in smoke tests & automatic rollback:** Run declarative Go HTTP inference checks (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`) on both **Kubernetes** and **oMLX** models, with automatic rollback to the last-known-good revision on Kubernetes rollout failure or timeout.
 
 ## Architecture
 
 ```
-                     ┌──────────────────────────────────────┐
-                     │          Kubernetes Cluster          │
-                     │                                      │
-  kubectl / GitOps ──┼─► ModelServer + Model CRDs           │
-                     │         │                            │
-                     │         ▼                            │
-                     │   kubeocto-controller (Go)           │
-                     │    ├── omlx driver ──────────────────┼──► HTTP /admin/api ──► Apple Silicon Mac (oMLX)
-                     │    └── kubernetes driver             │         (via Service + EndpointSlice)
-                     │         ├── apps/v1 Deployments ─────┼──► GPU Nodes (vLLM / NIM / containers)
-                     │         └── HTTP Smoke Runner        │
-                     │             (auto-rollback on fail)  │
-                     └──────────────────────────────────────┘
+                     ┌──────────────────────────────────────────────┐
+                     │              Kubernetes Cluster              │
+                     │                                              │
+  Browser / Web UI ──┼─► :8090 Embedded UI & REST API               │
+  kubectl / GitOps ──┼─► ModelServer + Model CRDs                   │
+                     │         │                                    │
+                     │         ▼                                    │
+                     │   kubeocto-controller (Go)                   │
+                     │    ├── omlx driver ──────────────────────────┼──► HTTP /admin/api ──► Apple Silicon Mac (oMLX)
+                     │    │    └── HTTP Smoke Runner                │         (via Service + EndpointSlice)
+                     │    └── kubernetes driver                     │
+                     │         ├── apps/v1 Deployments ─────────────┼──► GPU Nodes (vLLM / NIM / containers)
+                     │         ├── core/v1 ClusterIP Services       │
+                     │         ├── vLLM /metrics KV% scraper        │
+                     │         └── HTTP Smoke Runner (auto-rollback)│
+                     └──────────────────────────────────────────────┘
 ```
 
 ## Installation
 
 ### Helm (Recommended)
+
+Install directly from the OCI chart on GHCR:
+
+```bash
+helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
+  --version 0.2.4 \
+  -n kubeocto-system --create-namespace
+```
+
+Or from a local checkout:
 
 ```bash
 helm upgrade --install kubeocto ./charts/kubeocto \
@@ -46,7 +60,14 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.2.1
+  --set image.tag=v0.2.4
+```
+
+Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):
+
+```bash
+kubectl -n kubeocto-system port-forward svc/kubeocto-ui 8090:8090
+# Open http://localhost:8090
 ```
 
 ### Kustomize
@@ -89,7 +110,7 @@ spec:
 
 ### 2. Declare your models (`Model`)
 
-**Apple Silicon oMLX model** (auto-downloads from HuggingFace if not on disk):
+**Apple Silicon oMLX model** (auto-downloads from HuggingFace if not on disk, with optional smoke test reusing server auth):
 
 ```yaml
 apiVersion: kubeocto.io/v1alpha1
@@ -102,6 +123,8 @@ spec:
   serverRef: mac-studio
   modelId: Qwen3-8B-4bit
   state: loaded # loaded | on-demand | unloaded
+  smokeTest:
+    type: chat
   omlx:
     hfRepo: mlx-community/Qwen3-8B-4bit
     pinned: true
@@ -110,7 +133,7 @@ spec:
       max_context_window: 32768
 ```
 
-**Kubernetes vLLM model** (with multi-node fan-out + smoke test + auto-rollback):
+**Kubernetes vLLM model** (with multi-node fan-out, managed `ClusterIP` Service, smoke test, and auto-rollback):
 
 ```yaml
 apiVersion: kubeocto.io/v1alpha1
@@ -124,6 +147,8 @@ spec:
   serverRefs: [gpu-1]
   state: loaded # loaded (replicas: 1) | unloaded (replicas: 0)
   port: 8000
+  service:
+    enabled: true # creates ClusterIP Service http://qwen3-8b-vllm.models.svc.cluster.local:8000
   smokeTest:
     type: chat
     prompt: "What is 17*23? Answer with the number only."
@@ -157,8 +182,9 @@ kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"l
 
 ## Documentation
 
-- [CRD Reference](docs/crds.md) — full schema for `ModelServer`, `Model`, smoke tests, rollback, and zero-downtime adoption
-- [Deployment Guide](docs/deployment.md) — Helm values, Kustomize, networking (`Service` + `EndpointSlice`), RBAC, and upgrades
+- [Web UI & REST API Guide](docs/web-ui.md) — embedded dashboard features, Form ↔ Raw YAML sync, Activity & Rollbacks log sidebar, and REST API reference
+- [CRD Reference](docs/crds.md) — full schema for `ModelServer`, `Model`, managed `ClusterIP` Services, smoke tests (Kubernetes & oMLX), rollback, and zero-downtime adoption
+- [Deployment Guide](docs/deployment.md) — Helm values, OCI chart, Kustomize, networking (`Service` + `EndpointSlice`), exposing the Web UI, RBAC, and upgrades
 
 ## Development
 
@@ -166,7 +192,7 @@ kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"l
 make tidy          # update go.mod / go.sum in Docker
 make test          # run Go unit tests in Docker
 make helm-lint     # validate Helm chart
-make docker-build IMG=ghcr.io/kubeocto/kubeocto:dev
+make docker-build IMG=ghcr.io/mickeysh/kubeocto:dev
 ```
 
 ## License

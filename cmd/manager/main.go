@@ -6,6 +6,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -75,10 +76,15 @@ func main() {
 	}
 
 	if uiAddr != "" && uiAddr != "0" {
+		kubeClient, err := kubernetes.NewForConfig(mgr.GetConfig())
+		if err != nil {
+			setupLog.Error(err, "unable to create kubernetes clientset for pod logs; continuing without pod logs")
+		}
 		if err := mgr.Add(&ui.Server{
-			Addr:    uiAddr,
-			Version: "v0.2.3",
-			Client:  mgr.GetClient(),
+			Addr:       uiAddr,
+			Version:    "v0.2.4",
+			Client:     mgr.GetClient(),
+			KubeClient: kubeClient,
 		}); err != nil {
 			setupLog.Error(err, "unable to add Web UI server")
 			os.Exit(1)
