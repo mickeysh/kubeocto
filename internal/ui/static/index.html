@@ -789,6 +789,10 @@
         $("drawerCloneBtn").textContent = "Open Server";
         $("drawerCloneBtn").classList.remove("hidden");
         $("drawerCloneBtn").onclick = () => openServerDrawer(entry.namespace, entry.name);
+      } else if (entry.kind === "ModelBenchmark") {
+        $("drawerCloneBtn").textContent = "Open Benchmark";
+        $("drawerCloneBtn").classList.remove("hidden");
+        $("drawerCloneBtn").onclick = () => openBenchDrawer(entry.namespace, entry.name);
       } else {
         $("drawerCloneBtn").classList.add("hidden");
       }

@@ -1137,6 +1137,65 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var bms v1alpha1.ModelBenchmarkList
+	if err := s.Client.List(r.Context(), &bms, opts...); err == nil {
+		for _, b := range bms.Items {
+			phase := b.Status.Phase
+			if phase == "" {
+				phase = "Pending"
+			}
+			kind := "teal"
+			if phase == "Succeeded" {
+				kind = "success"
+			} else if phase == "Failed" {
+				kind = "orange"
+			}
+			ts := b.CreationTimestamp.Time
+			if b.Status.CompletedAt != nil && !b.Status.CompletedAt.IsZero() {
+				ts = b.Status.CompletedAt.Time
+			} else if b.Status.StartedAt != nil && !b.Status.StartedAt.IsZero() {
+				ts = b.Status.StartedAt.Time
+			}
+			srvLbl := b.Spec.ServerRef
+			if b.Status.Hardware != nil && b.Status.Hardware.Server != "" {
+				srvLbl = b.Status.Hardware.Server
+			}
+			if srvLbl == "" {
+				srvLbl = b.Spec.Suite
+			}
+			detail := b.Status.Message
+			if phase == "Running" && b.Status.CurrentStep != "" {
+				detail = fmt.Sprintf("%d%% — %s", b.Status.Progress, b.Status.CurrentStep)
+			} else if phase == "Succeeded" {
+				var parts []string
+				if b.Status.Quality != nil && b.Status.Quality.TotalCount > 0 {
+					parts = append(parts, fmt.Sprintf("Quality %.1f%%", b.Status.Quality.OverallScore))
+				}
+				if b.Status.Performance != nil && b.Status.Performance.SingleStreamTokPerSec > 0 {
+					parts = append(parts, fmt.Sprintf("%.1f tok/s (peak %.0f)", b.Status.Performance.SingleStreamTokPerSec, b.Status.Performance.PeakTokPerSec))
+				}
+				if b.Status.Duration != "" {
+					parts = append(parts, b.Status.Duration)
+				}
+				if len(parts) > 0 {
+					detail = strings.Join(parts, " · ")
+				}
+			}
+			items = append(items, activityEntry{
+				Time:      ts.UTC().Format(time.RFC3339),
+				Type:      kind,
+				Kind:      "ModelBenchmark",
+				Namespace: b.Namespace,
+				Name:      b.Name,
+				Reason:    "Benchmark" + phase,
+				Phase:     phase,
+				Title:     fmt.Sprintf("Benchmark %s · %s (%s)", phase, b.Spec.ModelRef, srvLbl),
+				Detail:    detail,
+				sortTime:  ts,
+			})
+		}
+	}
+
 	sort.Slice(items, func(i, j int) bool { return items[i].sortTime.After(items[j].sortTime) })
 	if len(items) > 40 {
 		items = items[:40]
@@ -1227,12 +1286,103 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 		resp["engine"] = string(srv.Spec.Type)
 		resp["conditions"] = srv.Status.Conditions
 		resp["address"] = srv.Status.Address
+	case "ModelBenchmark":
+		var b v1alpha1.ModelBenchmark
+		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &b); err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		resp["phase"] = b.Status.Phase
+		resp["engine"] = b.Spec.Suite
+		jobName := "lmeval-" + strings.ReplaceAll(b.Name, ".", "-")
+		if len(jobName) > 63 {
+			jobName = strings.TrimRight(jobName[:63], "-")
+		}
+		involvedNames[jobName] = true
+		deployNames = append(deployNames, jobName)
+
+		// Fetch any pods belonging to this benchmark Job (e.g. lm-eval Job pod).
+		var bPods corev1.PodList
+		var bPodLogs []activityPodLog
+		if err := s.Client.List(ctx, &bPods, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/benchmark": b.Name}); err == nil {
+			for _, p := range bPods.Items {
+				involvedNames[p.Name] = true
+				var restarts int32
+				for _, cs := range p.Status.ContainerStatuses {
+					restarts += cs.RestartCount
+				}
+				pl := activityPodLog{
+					Pod:        p.Name,
+					Deployment: jobName,
+					Node:       p.Spec.NodeName,
+					Phase:      string(p.Status.Phase),
+					Restarts:   restarts,
+					Previous:   previous && restarts > 0,
+				}
+				if s.KubeClient != nil {
+					opts := &corev1.PodLogOptions{TailLines: &tailLines, Previous: pl.Previous}
+					if len(p.Spec.Containers) > 0 {
+						opts.Container = p.Spec.Containers[0].Name
+					}
+					stream, err := s.KubeClient.CoreV1().Pods(ns).GetLogs(p.Name, opts).Stream(ctx)
+					if err != nil {
+						pl.Error = err.Error()
+					} else {
+						raw, _ := io.ReadAll(io.LimitReader(stream, 128*1024))
+						_ = stream.Close()
+						pl.Logs = string(raw)
+					}
+				}
+				bPodLogs = append(bPodLogs, pl)
+			}
+		}
+		// For built-in Go benchmarks without a K8s Job pod, synthesize a clear execution log.
+		if len(bPodLogs) == 0 {
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "ModelBenchmark: %s/%s (suite=%s, phase=%s, progress=%d%%)\n", b.Namespace, b.Name, b.Spec.Suite, b.Status.Phase, b.Status.Progress)
+			if b.Status.Hardware != nil {
+				fmt.Fprintf(&sb, "Target: %s on %s (%s)\nEndpoint: %s | Auth: %s\n", b.Status.Hardware.ModelID, b.Status.Hardware.Server, b.Status.Hardware.HardwareLabel, b.Status.Hardware.Endpoint, b.Status.Hardware.AuthSource)
+			}
+			if b.Status.CurrentStep != "" {
+				fmt.Fprintf(&sb, "Current step: %s\n", b.Status.CurrentStep)
+			}
+			if b.Status.Message != "" {
+				fmt.Fprintf(&sb, "Message: %s\n", b.Status.Message)
+			}
+			if b.Status.Performance != nil {
+				sb.WriteString("\n--- Performance Sweep ---\n")
+				for _, l := range b.Status.Performance.Levels {
+					fmt.Fprintf(&sb, "c=%d: total=%.1f tok/s | single=%.1f tok/s | TTFT p50=%.0fms p95=%.0fms | ok=%d err=%d\n",
+						l.Concurrency, l.TotalTokPerS, l.SingleTokPerS, l.TTFTP50Ms, l.TTFTP95Ms, l.Completed, l.Errors)
+				}
+			}
+			if b.Status.Quality != nil && len(b.Status.Quality.Cases) > 0 {
+				fmt.Fprintf(&sb, "\n--- Quality Cases (%.1f%%: %d/%d) ---\n", b.Status.Quality.OverallScore, b.Status.Quality.PassedCount, b.Status.Quality.TotalCount)
+				for _, c := range b.Status.Quality.Cases {
+					mark := "PASS"
+					if !c.Passed {
+						mark = "FAIL"
+					}
+					fmt.Fprintf(&sb, "[%s] (%s) %s (%dms)\n", mark, c.Category, c.Title, c.LatencyMs)
+					if c.Error != "" {
+						fmt.Fprintf(&sb, "       error: %s\n", c.Error)
+					}
+				}
+			}
+			bPodLogs = append(bPodLogs, activityPodLog{
+				Pod:   "in-controller-runner",
+				Phase: b.Status.Phase,
+				Logs:  sb.String(),
+			})
+		}
+		resp["pods"] = bPodLogs
 	default:
 		writeErr(w, http.StatusBadRequest, "unsupported kind")
 		return
 	}
 
-	// Collect backing pods for Kubernetes deployments
+	// Collect backing pods for Kubernetes deployments (skip if already populated by ModelBenchmark)
+	if existingPods, ok := resp["pods"].([]activityPodLog); !ok || len(existingPods) == 0 {
 	var podLogs []activityPodLog
 	seenPod := map[string]bool{}
 	for _, depName := range deployNames {
@@ -1294,6 +1444,7 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(podLogs, func(i, j int) bool { return podLogs[i].Pod < podLogs[j].Pod })
 	resp["pods"] = podLogs
+	}
 
 	// Collect Kubernetes Events for the resource, its deployments, ReplicaSets, and pods
 	var evList corev1.EventList
