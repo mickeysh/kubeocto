@@ -15,7 +15,7 @@ Represents an inference host in the fleet.
 | `spec.type` | `omlx` \| `kubernetes` | Yes | Server driver type |
 | `spec.syncInterval` | duration string | No | Reconciliation poll interval (default `30s`, minimum `5s`) |
 | `spec.omlx.endpoint` | string | When `type: omlx` | Base HTTP URL of the oMLX server |
-| `spec.omlx.authSecretRef` | `{name, key}` | No | Secret in same namespace holding the oMLX admin API key |
+| `spec.omlx.authSecretRef` | `{name, key}` | No | Secret in same namespace holding the oMLX admin/inference API key |
 | `spec.omlx.hfTokenSecretRef` | `{name, key}` | No | Optional Secret holding a HuggingFace token for gated repos |
 | `spec.omlx.discoverModels` | bool | No | Report models on the server without a matching `Model` CR in `status.unmanagedModels` |
 | `spec.omlx.globalSettings` | object | No | Arbitrary `/admin/api/global-settings` fields applied when `metadata.generation` changes |
@@ -42,7 +42,25 @@ Declares a model managed on one or more `ModelServer`s.
 | `spec.serverRef` | string | One of `serverRef`/`serverRefs` | Single target `ModelServer` name |
 | `spec.serverRefs` | `[]string` | One of `serverRef`/`serverRefs` | One or more target `ModelServer` names (same `spec.type`) |
 | `spec.state` | `loaded` \| `on-demand` \| `unloaded` | No | Desired state. Default: `loaded` (kubernetes) or `on-demand` (omlx) |
-| `spec.port` | int32 | No | HTTP port for smoke tests (auto-detected from container ports if omitted) |
+| `spec.port` | int32 | No | HTTP port for smoke tests and managed Services (auto-detected from container ports if omitted) |
+
+### Managed Kubernetes Service (`spec.service`)
+
+Optional managed `core/v1` `Service` for Kubernetes-backed models, load-balancing across all servers in `spec.serverRefs`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `false` | When `true`, creates/reconciles a `Service`. Setting `false` or omitting deletes only KubeOcto-managed Services |
+| `name` | string | `metadata.name` (dots replaced with `-`) | Custom Service name (DNS-1035 safe) |
+| `type` | `ServiceType` | `ClusterIP` | Kubernetes Service type (`ClusterIP`, `NodePort`, `LoadBalancer`) |
+| `port` | int32 | `spec.port` | Exposed Service port |
+| `targetPort` | int32 | `spec.port` | Container target port |
+| `annotations` | `map[string]string` | nil | Additional annotations stamped on the managed Service |
+
+#### Zero-Downtime Pod Selection
+- **New Deployments:** KubeOcto stamps `kubeocto.io/model: <model-name>` on every pod template and selects by it.
+- **Pre-existing Adopted Deployments:** Single-server Deployments reuse their existing `spec.selector.matchLabels`; multi-server adopted Deployments either share a common pod label or have `kubeocto.io/model: <model-name>` patched onto live pods in-place — giving instant Service Endpoints with **zero pod restarts**.
+- When active, `status.serviceEndpoint` reports the full in-cluster URL (e.g., `http://my-model.models.svc.cluster.local:8000`).
 
 ### oMLX Driver (`spec.omlx`)
 
@@ -61,23 +79,27 @@ Declares a model managed on one or more `ModelServer`s.
 | `deploymentNames` | `map[string]string` | `<model>-<server>` | Per-`ModelServer` override for the generated Deployment name |
 | `deploymentMetadata` | `{labels, annotations}` | nil | Stamped onto managed Deployments without restarting pods |
 | `strategy` | `DeploymentStrategy` | `Recreate` | Deployment rollout strategy |
-| `template` | `PodTemplateSpec` | Required | Standard Kubernetes Pod template; KubeOcto injects `kubernetes.io/hostname` and `app=<deployment>` |
+| `template` | `PodTemplateSpec` | Required | Standard Kubernetes Pod template; KubeOcto injects `kubernetes.io/hostname`, `app=<deployment>`, and `kubeocto.io/model=<model>` |
 | `rolloutTimeout` | duration string | `25m` | Max wait for a rollout before triggering rollback |
 
-#### Zero-Downtime Adoption
+#### Zero-Downtime Adoption & Orphan Cleanup
 If a `Deployment` with the target name already exists and lacks the `kubeocto.io/spec-hash` annotation, KubeOcto:
 1. Records the live `PodTemplateSpec` in `kubeocto.io/last-good-template`.
 2. Stamps `kubeocto.io/spec-hash` and syncs `deploymentMetadata` without modifying `spec.template` — causing **zero pod restarts**.
 3. Runs any configured `smokeTest` to validate the live instance.
 
-Any subsequent edit to `spec.kubernetes.template` changes the hash and triggers a normal rollout + smoke test + automatic rollback if unhealthy.
+Any subsequent edit to `spec.kubernetes.template` changes the hash and triggers a normal rollout + smoke test + automatic rollback if unhealthy. Removing a server from `spec.serverRefs` automatically deletes its orphaned KubeOcto-managed Deployment.
 
 ### Declarative Smoke Tests & Auto-Rollback (`spec.smokeTest`)
+
+Works on both **Kubernetes** and **oMLX** models:
+- **Kubernetes models:** Runs after rollout readiness; automatically rolls back to `kubeocto.io/last-good-template` on failure or rollout timeout when `rollbackOnFailure: true`.
+- **oMLX models:** Automatically runs once per generation when `state: loaded` (skipped for `on-demand` / `unloaded` so idle models stay unloaded in unified memory), reusing `ModelServer.spec.omlx.authSecretRef` if `smokeTest.authSecretRef` is omitted. Can also be triggered on demand from the Web UI.
 
 | Field | Type | Description |
 |---|---|---|
 | `type` | enum | `chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http` |
-| `path` | string | Optional endpoint path override |
+| `path` | string | Optional endpoint path override (defaults to `/health` for `http`) |
 | `prompt`, `maxTokens` | string, int | Parameters for `chat` |
 | `input` | string | Input text for `embeddings` or `audio_speech` |
 | `query`, `documents` | string, `[]string` | Inputs for `rerank` or `ranking` |
@@ -85,10 +107,11 @@ Any subsequent edit to `spec.kubernetes.template` changes the hash and triggers 
 | `expectEmbeddingDim` | int | Exact vector dimension required for `embeddings` |
 | `expectMinBytes` | int | Minimum byte length for `audio_speech` |
 | `timeout` | duration string | HTTP timeout (default `60s`) |
-| `authSecretRef` | `{name, key}` | Optional Secret for `Authorization: Bearer <token>` |
-| `rollbackOnFailure` | `*bool` | Defaults to `true`. Restores `kubeocto.io/last-good-template` on failure and sets `phase: RolledBack` |
+| `authSecretRef` | `{name, key}` | Optional Secret for `Authorization: Bearer <token>` (auto-falls back to `ModelServer` auth for oMLX) |
+| `rollbackOnFailure` | `*bool` | Defaults to `true`. Restores `kubeocto.io/last-good-template` on Kubernetes rollout failure and sets `phase: RolledBack` |
 
-### Printer Columns
+### Status & Printer Columns
 
-- Default (`kubectl get models`): `ENGINE`, `MODELID`, `DESIRED`, `PHASE`, `READY`, `SMOKE`, `SIZE`, `AGE`
+- **Live Telemetry:** `status.size` (oMLX weight size or Kubernetes `resources.requests.memory`), `status.kvCacheUsage` (live `vllm:kv_cache_usage_perc` scraped from vLLM `/metrics`), `status.smokeStatus`, and `status.serviceEndpoint`.
+- Default (`kubectl get models`): `ENGINE`, `MODELID`, `DESIRED`, `PHASE`, `READY`, `SMOKE`, `SIZE`, `KV%`, `AGE`
 - Wide (`kubectl get models -o wide`): adds `SERVERS` and `MESSAGE`
