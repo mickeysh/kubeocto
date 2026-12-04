@@ -677,7 +677,14 @@
           <label>Pick from Existing Kubernetes Models (auto-detected HF repo IDs)</label>
           <div id="cmModelChips" style="display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto;"></div>
         </div>
-        <div class="field"><label>HF Model Repos (comma-separated)</label><input id="cmModels" class="input mono" placeholder="Qwen/Qwen4-35B-A3B-FP8, nvidia/Nemotron-3-Embed-1B-NVFP4" /></div>
+        <div class="field">
+          <label>Added HF Model Repos</label>
+          <div id="cmModelPills" style="display:flex; flex-wrap:wrap; gap:6px; min-height:24px; margin-bottom:6px;"></div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input id="cmModelInput" class="input mono" style="flex:1; height:34px;" placeholder="Add HuggingFace repo ID (e.g. Qwen/Qwen4-35B-A3B-FP8)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('cm');}" />
+            <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('cm')">+ Add</button>
+          </div>
+        </div>
         <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
       </div>
 
@@ -2237,7 +2244,9 @@
       $("cmTargetNs").textContent = `target namespace: ${targetNs}`;
       $("cmName").value = ""; $("cmMode").value = "create"; $("cmSize").value = "200Gi"; $("cmExistingPVC").value = "";
       $("cmDeleteOnRemove").checked = false; $("cmHFMode").value = "none"; $("cmHFRaw").value = ""; $("cmHFNewSec").value = "";
-      $("cmModels").value = ""; $("cmDatasets").value = "";
+      state.cmModels = [];
+      renderCacheModelPills("cm");
+      $("cmModelInput").value = ""; $("cmDatasets").value = "";
       document.querySelectorAll(".cm-ds-cb").forEach(cb => { cb.checked = (cb.value === "openai/gsm8k" || cb.value === "google/IFEval"); });
       syncCacheModalUI();
       $("cacheDrawerBackdrop").classList.add("open");
@@ -2277,10 +2286,43 @@
       const keys = sec?.keys || ["token"];
       $("cmHFKey").innerHTML = keys.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
     }
+    function renderCacheModelPills(prefix) {
+      const list = prefix === "cm" ? (state.cmModels || []) : (state.dcModels || []);
+      const el = $(prefix === "cm" ? "cmModelPills" : "dcModelPills");
+      if (!el) return;
+      if (!list.length) {
+        el.innerHTML = `<span class="muted" style="font-size:11.5px;">No models added yet — pick one above or enter a repo ID below.</span>`;
+        return;
+      }
+      el.innerHTML = list.map((repo, idx) => `
+        <span class="mono" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 10px;border-radius:999px;font-size:11.5px;background:var(--surface);border:1px solid var(--border);color:var(--text);">
+          <span>${esc(repo)}</span>
+          <button type="button" onclick="removeCacheModelPill('${prefix}',${idx})" title="Remove ${esc(repo)}" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:0 2px;">&times;</button>
+        </span>`).join("");
+    }
+    function addCacheModelPill(prefix, repo) {
+      const clean = String(repo || "").trim();
+      if (!clean) return;
+      const key = prefix === "cm" ? "cmModels" : "dcModels";
+      if (!Array.isArray(state[key])) state[key] = [];
+      if (!state[key].includes(clean)) state[key].push(clean);
+      renderCacheModelPills(prefix);
+    }
+    function addCacheModelFromInput(prefix) {
+      const inp = $(prefix === "cm" ? "cmModelInput" : "dcModelInput");
+      if (!inp) return;
+      const parts = inp.value.split(",").map(s => s.trim()).filter(Boolean);
+      parts.forEach(p => addCacheModelPill(prefix, p));
+      inp.value = "";
+    }
+    function removeCacheModelPill(prefix, idx) {
+      const key = prefix === "cm" ? "cmModels" : "dcModels";
+      if (!Array.isArray(state[key])) return;
+      state[key].splice(idx, 1);
+      renderCacheModelPills(prefix);
+    }
     function appendCacheModelRepo(repo) {
-      const cur = $("cmModels").value.split(",").map(s => s.trim()).filter(Boolean);
-      if (!cur.includes(repo)) cur.push(repo);
-      $("cmModels").value = cur.join(", ");
+      addCacheModelPill("cm", repo);
     }
     async function submitCache() {
       const ns = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
@@ -2288,6 +2330,7 @@
       if (!name) return toast("Cache name is required");
       const adopt = $("cmMode").value === "adopt";
       const hm = $("cmHFMode").value;
+      addCacheModelFromInput("cm");
       const body = {
         namespace: ns, name,
         size: adopt ? "" : ($("cmSize").value.trim() || "200Gi"),
@@ -2299,7 +2342,7 @@
         hfTokenSecretKey: hm === "existing" ? $("cmHFKey").value : "token",
         hfTokenRaw: hm === "create" ? $("cmHFRaw").value.trim() : "",
         hfTokenNewSecretName: hm === "create" ? $("cmHFNewSec").value.trim() : "",
-        models: $("cmModels").value.split(",").map(s => s.trim()).filter(Boolean),
+        models: [...(state.cmModels || [])],
         datasets: [
           ...Array.from(document.querySelectorAll(".cm-ds-cb:checked")).map(cb => cb.value),
           ...$("cmDatasets").value.split(",").map(s => s.trim()).filter(Boolean),
@@ -2316,6 +2359,9 @@
     }
     function openCacheDrawer(ns, name) {
       state.drawerKind = "cache"; state.selected = { ns, name };
+      const c = state.caches.find(x => x.metadata.namespace === ns && x.metadata.name === name);
+      state.dcModelsKey = `${ns}/${name}`;
+      state.dcModels = [...(c?.spec?.contents?.models || [])];
       $("drawerCloneBtn").classList.add("hidden");
       $("backdrop").classList.add("open"); $("drawer").classList.add("open");
       renderDrawer();
@@ -2334,6 +2380,10 @@
       const extraDS = curDS.filter(d => !knownDS.includes(d));
       const incKernels = c.spec?.contents?.includeKernels !== false;
       const isDeletePolicy = (c.spec?.storage?.reclaimPolicy || "Retain") === "Delete";
+      if (state.dcModelsKey !== `${ns}/${name}`) {
+        state.dcModelsKey = `${ns}/${name}`;
+        state.dcModels = [...(c.spec?.contents?.models || [])];
+      }
       body.innerHTML = `
         <div class="grid-3">
           <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Capacity</div><div class="mono" style="font-size:16px;font-weight:700;">${esc(st.capacity || c.spec?.storage?.size || "—")}</div><div class="muted" style="font-size:11px;">${st.usedHuman ? `Used: ${esc(st.usedHuman)}` : "—"}</div></div>
@@ -2343,8 +2393,12 @@
         <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
           <strong style="font-size:12px; color:var(--teal);">HF Models &amp; GPU Kernel Caches</strong>
           <div class="field">
-            <label>HF Model Repos (comma-separated)</label>
-            <input id="dcModels" class="input mono" value="${esc((c.spec?.contents?.models || []).join(", "))}" placeholder="Qwen/Qwen4-35B-A3B-FP8" />
+            <label>HF Model Repos</label>
+            <div id="dcModelPills" style="display:flex; flex-wrap:wrap; gap:6px; min-height:24px; margin-bottom:6px;"></div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="dcModelInput" class="input mono" style="flex:1; height:34px;" placeholder="Add HuggingFace repo ID (e.g. RedHatAI/gemma-4-26B-A4B-it-NVFP4)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('dc');}" />
+              <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('dc')">+ Add</button>
+            </div>
           </div>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcKernels" type="checkbox" ${incKernels ? "checked" : ""} /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
         </div>
@@ -2391,9 +2445,11 @@
           </div>
         </div>
         <div class="muted mono" style="font-size:11px;">Status: ${esc(st.message || st.phase || "—")}${st.lastWarmJobName ? `<br/>Last Warm Job: ${esc(st.lastWarmJobName)} (${esc(st.lastWarmStatus || "")})` : ""}</div>`;
+      renderCacheModelPills("dc");
     }
     async function saveCacheSettings(ns, name, adopted, prewarmNow) {
-      const models = $("dcModels").value.split(",").map(s => s.trim()).filter(Boolean);
+      addCacheModelFromInput("dc");
+      const models = [...(state.dcModels || [])];
       const datasets = [
         ...Array.from(document.querySelectorAll(".dc-ds-cb:checked")).map(cb => cb.value),
         ...$("dcExtraDS").value.split(",").map(s => s.trim()).filter(Boolean),
