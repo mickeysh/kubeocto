@@ -244,7 +244,15 @@
       </div>
 
       <div id="benchComparePane" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
-        <div id="benchVerdict" class="verdict"></div>
+        <div style="display:flex; align-items:stretch; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+          <div id="benchVerdict" class="verdict" style="flex:1; min-width:260px;"></div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button id="benchExportPdfBtn" class="btn btn-teal" onclick="exportBenchComparePDF()" title="Export all 4 Pareto charts, comparison matrix, and full prompt output diff to PDF">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+              Export PDF
+            </button>
+          </div>
+        </div>
         <div class="card" style="padding:16px;">
           <div class="toolbar" style="margin-bottom:10px;">
             <div>
@@ -1573,8 +1581,57 @@
       if (state.benchSub === "compare") renderBenchCompare();
     }
 
+    const PARETO_AXES = [
+      { key: "toks1", title: "Decode Speed c=1 (tok/s)", unit: "tok/s", lowerBetter: false, get: b => b.status?.performance?.singleStreamTokPerSec || 0, fmt: v => v.toFixed(1) },
+      { key: "toksPeak", title: "Peak Throughput (tok/s)", unit: "tok/s", lowerBetter: false, get: b => b.status?.performance?.peakTokPerSec || 0, fmt: v => v.toFixed(0) },
+      { key: "eff", title: "Efficiency (tok/s per GiB)", unit: "t/s/GiB", lowerBetter: false, get: b => b.status?.performance?.efficiencyTokPerSecPerGiB || 0, fmt: v => v.toFixed(2) },
+      { key: "ttft", title: "TTFT p50 (ms — left is faster)", unit: "ms", lowerBetter: true, get: b => b.status?.performance?.ttftP50Ms || 0, fmt: v => v.toFixed(0) },
+    ];
+
+    function buildParetoSVG(done, xKey, opts = {}) {
+      const axis = PARETO_AXES.find(a => a.key === xKey) || PARETO_AXES[0];
+      if (!done.length) return `<div style="padding:18px;text-align:center;color:${opts.forPrint ? '#64748b' : 'var(--muted)'};font-size:12px;">No selected runs have both quality &amp; performance metrics.</div>`;
+      const W = opts.width || 800, H = opts.height || 260;
+      const P = { l: 48, r: 26, t: 18, b: 36 };
+      const cBorder = opts.forPrint ? "#e2e8f0" : "var(--border)";
+      const cMuted = opts.forPrint ? "#64748b" : "var(--muted)";
+      const cText = opts.forPrint ? "#0f172a" : "var(--text)";
+      const cSuccess = opts.forPrint ? "#059669" : "var(--success)";
+      const cTeal = opts.forPrint ? "#0d9488" : "var(--teal)";
+      const cOrange = opts.forPrint ? "#ea580c" : "var(--orange)";
+      const xs = done.map(axis.get), ys = done.map(b => b.status.quality.overallScore);
+      const minX = Math.min(...xs) * 0.85, maxX = Math.max(...xs) * 1.15 || 1;
+      const minY = Math.max(0, Math.min(...ys) - 8), maxY = Math.min(100, Math.max(...ys) + 5);
+      const sx = v => P.l + ((v - minX) / ((maxX - minX) || 1)) * (W - P.l - P.r);
+      const sy = v => H - P.b - ((v - minY) / ((maxY - minY) || 1)) * (H - P.t - P.b);
+      const pareto = done.filter(a => !done.some(b => b !== a && b.status.quality.overallScore >= a.status.quality.overallScore && (axis.lowerBetter ? axis.get(b) <= axis.get(a) : axis.get(b) >= axis.get(a)) && (b.status.quality.overallScore > a.status.quality.overallScore || axis.get(b) !== axis.get(a)))).sort((a,b) => sx(axis.get(a)) - sx(axis.get(b)));
+      const pPath = pareto.map((b, i) => `${i===0?'M':'L'}${sx(axis.get(b)).toFixed(1)},${sy(b.status.quality.overallScore).toFixed(1)}`).join(" ");
+      const yGrid = [0, 0.5, 1].map(f => {
+        const y = minY + f * (maxY - minY);
+        return `<line x1="${P.l}" y1="${sy(y).toFixed(1)}" x2="${W-P.r}" y2="${sy(y).toFixed(1)}" stroke="${cBorder}" stroke-dasharray="3,4"/><text x="${P.l-6}" y="${(sy(y)+4).toFixed(1)}" text-anchor="end" fill="${cMuted}" font-size="10" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">${y.toFixed(0)}%</text>`;
+      }).join("");
+      const xTicks = [0, 0.5, 1].map(f => {
+        const x = minX + f * (maxX - minX);
+        return `<text x="${sx(x).toFixed(1)}" y="${H-16}" text-anchor="middle" fill="${cMuted}" font-size="10" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">${axis.fmt(x)}</text>`;
+      }).join("");
+      const xLabel = `<text x="${((P.l + W - P.r) / 2).toFixed(1)}" y="${H-3}" text-anchor="middle" fill="${cMuted}" font-size="10">${esc(axis.title)}</text>`;
+      const pts = done.map(b => {
+        const cx = sx(axis.get(b)), cy = sy(b.status.quality.overallScore), isS = state.benchSel.has(benchKey(b));
+        const rad = Math.max(6, Math.min(14, Math.sqrt(b.status?.hardware?.memoryGiB || 10) * 1.9));
+        const col = b.status?.hardware?.serverType === "omlx" ? cTeal : cOrange;
+        const flipLeft = cx > W - P.r - 135;
+        const tx = flipLeft ? (cx - rad - 5) : (cx + rad + 5);
+        const anchor = flipLeft ? "end" : "start";
+        const clickAttr = opts.forPrint ? "" : ` style="cursor:pointer;" onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')"`;
+        return `<g${clickAttr}><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad.toFixed(1)}" fill="${col}" fill-opacity="${isS?0.9:0.45}" stroke="${isS?cText:col}" stroke-width="${isS?1.8:1}"/><text x="${tx.toFixed(1)}" y="${(cy+3.5).toFixed(1)}" text-anchor="${anchor}" fill="${cText}" font-size="${opts.forPrint?10:11}" font-weight="${isS?700:500}">${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</text></g>`;
+      }).join("");
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;${opts.forPrint?'':'max-height:280px;'}display:block;">${yGrid}${xTicks}${xLabel}${pareto.length > 1 ? `<path d="${pPath}" fill="none" stroke="${cSuccess}" stroke-width="2" stroke-dasharray="5,5" opacity="0.85"/>` : ""}${pts}</svg>`;
+    }
+
     function renderBenchCompare() {
       const sel = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      const pdfBtn = $("benchExportPdfBtn");
+      if (pdfBtn) pdfBtn.disabled = sel.length < 2;
       if (sel.length < 2) {
         $("benchVerdict").innerHTML = `Select at least <strong>2 completed benchmark runs</strong> in <strong>Saved Results</strong> to compare them side-by-side.`;
         $("benchScatterHost").innerHTML = ""; $("benchMatrixHost").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = "";
@@ -1591,28 +1648,7 @@
       // Scatter plot (selected runs only)
       const xKey = $("benchXAxis").value;
       const done = sel.filter(b => b.status?.quality?.totalCount > 0 && b.status?.performance?.singleStreamTokPerSec > 0);
-      if (done.length) {
-        const getX = b => xKey === "toksPeak" ? (b.status.performance.peakTokPerSec||0) : xKey === "eff" ? (b.status.performance.efficiencyTokPerSecPerGiB||0) : xKey === "ttft" ? (b.status.performance.ttftP50Ms||0) : (b.status.performance.singleStreamTokPerSec||0);
-        const W = 800, H = 260, P = { l: 50, r: 28, t: 18, b: 36 };
-        const xs = done.map(getX), ys = done.map(b => b.status.quality.overallScore);
-        const minX = Math.min(...xs) * 0.85, maxX = Math.max(...xs) * 1.15 || 1;
-        const minY = Math.max(0, Math.min(...ys) - 8), maxY = Math.min(100, Math.max(...ys) + 5);
-        const sx = v => P.l + ((v - minX) / ((maxX - minX) || 1)) * (W - P.l - P.r);
-        const sy = v => H - P.b - ((v - minY) / ((maxY - minY) || 1)) * (H - P.t - P.b);
-        const lowerBetter = xKey === "ttft";
-        const pareto = done.filter(a => !done.some(b => b !== a && b.status.quality.overallScore >= a.status.quality.overallScore && (lowerBetter ? getX(b) <= getX(a) : getX(b) >= getX(a)) && (b.status.quality.overallScore > a.status.quality.overallScore || getX(b) !== getX(a)))).sort((a,b) => sx(getX(a)) - sx(getX(b)));
-        const pPath = pareto.map((b, i) => `${i===0?'M':'L'}${sx(getX(b)).toFixed(1)},${sy(b.status.quality.overallScore).toFixed(1)}`).join(" ");
-        $("benchScatterHost").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:280px;display:block;">
-          ${[0,0.5,1].map(f => { const y = minY + f*(maxY-minY); return `<line x1="${P.l}" y1="${sy(y)}" x2="${W-P.r}" y2="${sy(y)}" stroke="var(--border)" stroke-dasharray="3,4"/><text x="${P.l-6}" y="${sy(y)+4}" text-anchor="end" fill="var(--muted)" font-size="11" class="mono">${y.toFixed(0)}%</text>`; }).join("")}
-          ${pareto.length > 1 ? `<path d="${pPath}" fill="none" stroke="var(--success)" stroke-width="2" stroke-dasharray="5,5" opacity="0.8"/>` : ""}
-          ${done.map(b => {
-            const cx = sx(getX(b)), cy = sy(b.status.quality.overallScore), isS = state.benchSel.has(benchKey(b));
-            const rad = Math.max(7, Math.min(16, Math.sqrt(b.status?.hardware?.memoryGiB || 10) * 2.1));
-            const col = b.status?.hardware?.serverType === "omlx" ? "var(--teal)" : "var(--orange)";
-            return `<g style="cursor:pointer;" onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')"><circle cx="${cx}" cy="${cy}" r="${rad}" fill="${col}" fill-opacity="${isS?0.9:0.45}" stroke="${isS?'var(--text)':col}" stroke-width="${isS?2:1}"/><text x="${cx+rad+5}" y="${cy+3}" fill="var(--text)" font-size="11" font-weight="${isS?700:500}">${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</text></g>`;
-          }).join("")}
-        </svg>`;
-      }
+      $("benchScatterHost").innerHTML = buildParetoSVG(done, xKey, { width: 800, height: 260, forPrint: false });
 
       // Delta matrix
       $("benchBaselineSel").innerHTML = sel.map(b => `<option value="${esc(benchKey(b))}" ${benchKey(b)===state.benchBase?'selected':''}>${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</option>`).join("");
@@ -1672,6 +1708,191 @@
           <pre class="log-box mono" style="max-height:200px;">${esc(c.error || c.response || "(empty)")}</pre>
         </div>`;
       }).join("");
+    }
+
+    function exportBenchComparePDF() {
+      const sel = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      if (sel.length < 2) { toast("Select at least 2 completed benchmark runs to export"); return; }
+      const base = sel.find(b => benchKey(b) === state.benchBase) || sel[0];
+      const done = sel.filter(b => b.status?.quality?.totalCount > 0 && b.status?.performance?.singleStreamTokPerSec > 0);
+      const now = new Date();
+      const dateStamp = now.toISOString().slice(0, 10);
+      const timeLabel = now.toLocaleString();
+      const verdictHtml = $("benchVerdict").innerHTML;
+      const matrixHtml = $("benchMatrixHost").innerHTML;
+
+      // Build all 4 Pareto Frontier charts in a 2x2 grid
+      const paretoGridHtml = PARETO_AXES.map(ax => `
+        <div class="chart-card">
+          <div class="chart-title">${esc(ax.title)}</div>
+          ${buildParetoSVG(done, ax.key, { width: 520, height: 215, forPrint: true })}
+        </div>`).join("");
+
+      // Collect all quality prompt cases across selected runs
+      const allCases = [];
+      const seen = new Set();
+      sel.forEach(b => (b.status?.quality?.cases || []).forEach(c => { if (!seen.has(c.id)) { seen.add(c.id); allCases.push(c); } }));
+      const clipTxt = (s, max = 1200) => {
+        const str = String(s || "(empty)");
+        return str.length > max ? str.slice(0, max) + "\n… [truncated]" : str;
+      };
+      const cols = Math.min(sel.length, 4);
+      const promptDiffHtml = allCases.length ? `
+        <div class="section page-break">
+          <div class="sec-head">
+            <div>
+              <h2>3. Quality Prompt Output Diff (${allCases.length} cases)</h2>
+              <div class="sec-sub">Deterministic pass/fail grading and raw model outputs side-by-side across all selected runs.</div>
+            </div>
+            <div class="summary-pills">
+              ${sel.map(b => {
+                const q = b.status?.quality || {};
+                return `<span class="pill"><strong>${esc(b.spec.modelRef)}</strong>: ${q.passedCount||0}/${q.totalCount||0} (${(q.overallScore||0).toFixed(1)}%)</span>`;
+              }).join("")}
+            </div>
+          </div>
+          ${allCases.map((ref, idx) => `
+            <div class="prompt-card">
+              <div class="prompt-head">
+                <span class="prompt-num">#${idx + 1}</span>
+                <strong>${esc(ref.title)}</strong>
+                ${ref.category ? `<span class="cat-tag">${esc(ref.category)}</span>` : ""}
+              </div>
+              <div class="prompt-meta">
+                <div><strong>Prompt:</strong> <span class="mono">${esc(clipTxt(ref.prompt, 500))}</span></div>
+                <div style="margin-top:3px;color:#475569;"><strong>Check:</strong> ${esc(ref.check || "—")}</div>
+              </div>
+              <div class="diff-row" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));">
+                ${sel.map(b => {
+                  const c = (b.status?.quality?.cases || []).find(x => x.id === ref.id);
+                  if (!c) return `<div class="diff-cell"><div class="diff-cell-head"><strong>${esc(b.spec.modelRef)}</strong><span class="badge badge-na">N/A</span></div><div class="muted">Not run</div></div>`;
+                  return `<div class="diff-cell">
+                    <div class="diff-cell-head">
+                      <div>
+                        <div class="diff-model">${esc(b.spec.modelRef)}</div>
+                        <div class="diff-sub mono">${esc(b.status?.hardware?.server||"")} · ${c.latencyMs}ms · ${c.outputTokens} tok</div>
+                      </div>
+                      <span class="badge ${c.passed ? 'badge-pass' : 'badge-fail'}">${c.passed ? 'PASS' : 'FAIL'}</span>
+                    </div>
+                    <pre class="diff-pre mono">${esc(clipTxt(c.error || c.response || "(empty)"))}</pre>
+                  </div>`;
+                }).join("")}
+              </div>
+            </div>`).join("")}
+        </div>` : "";
+
+      const reportHtml = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8" />
+<title>KubeOcto Benchmark Comparison Report — ${dateStamp}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; color: #0f172a; background: #ffffff; font-size: 11px; line-height: 1.4; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  .header { background: #0b1220; color: #f8fafc; padding: 14px 18px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 3px solid #14b8a6; }
+  .header h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+  .header .sub { color: #94a3b8; font-size: 11px; margin-top: 2px; }
+  .header-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 56%; }
+  .hchip { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); color: #e2e8f0; padding: 3px 8px; border-radius: 999px; font-size: 10px; white-space: nowrap; }
+  .hchip.base { border-color: #14b8a6; color: #5eead4; }
+  .verdict { margin-top: 10px; padding: 9px 12px; background: #f0fdfa; border: 1px solid #99f6e4; border-left: 4px solid #0d9488; border-radius: 7px; font-size: 11px; color: #134e4a; }
+  .section { margin-top: 14px; }
+  .page-break { page-break-before: always; break-before: page; }
+  .sec-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+  h2 { margin: 0; font-size: 13.5px; font-weight: 700; color: #0f172a; }
+  .sec-sub { color: #64748b; font-size: 10.5px; margin-top: 1px; }
+  .legend { display: flex; align-items: center; gap: 12px; font-size: 10px; color: #475569; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .pareto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .chart-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; background: #ffffff; break-inside: avoid; }
+  .chart-title { font-size: 11px; font-weight: 700; color: #1e293b; margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 10.5px; border: 1px solid #e2e8f0; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: #f8fafc; color: #334155; text-align: left; padding: 7px 9px; border-bottom: 1.5px solid #cbd5e1; font-weight: 700; font-size: 10.5px; }
+  td { padding: 6px 9px; border-bottom: 1px solid #e2e8f0; vertical-align: top; color: #0f172a; }
+  .muted { color: #64748b; }
+  .winner-cell { background: #ecfdf5 !important; }
+  .delta-pos { color: #059669; font-weight: 600; font-size: 9.5px; }
+  .delta-neg { color: #dc2626; font-weight: 600; font-size: 9.5px; }
+  .delta-eq { color: #64748b; font-size: 9.5px; }
+  .summary-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 2px 8px; font-size: 10px; color: #334155; }
+  .prompt-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; margin-bottom: 9px; break-inside: avoid; background: #ffffff; }
+  .prompt-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; margin-bottom: 5px; }
+  .prompt-num { background: #0f172a; color: #fff; font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+  .cat-tag { background: #f1f5f9; color: #475569; font-size: 9.5px; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; font-weight: 600; }
+  .prompt-meta { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; font-size: 10px; margin-bottom: 7px; }
+  .diff-row { display: grid; gap: 7px; }
+  .diff-cell { border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; background: #ffffff; min-width: 0; }
+  .diff-cell-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; margin-bottom: 5px; }
+  .diff-model { font-weight: 700; font-size: 10.5px; color: #0f172a; word-break: break-word; }
+  .diff-sub { font-size: 9px; color: #64748b; }
+  .badge { font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+  .badge-pass { background: #dcfce7; color: #166534; }
+  .badge-fail { background: #fee2e2; color: #991b1b; }
+  .badge-na { background: #f1f5f9; color: #64748b; }
+  .diff-pre { margin: 0; padding: 5px 6px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 9px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; color: #1e293b; }
+</style></head><body>
+  <div class="header">
+    <div>
+      <h1>KubeOcto · Benchmark Comparison Report</h1>
+      <div class="sub">Generated ${esc(timeLabel)} · Comparing ${sel.length} runs · Baseline: ${esc(base.spec.modelRef)} (${esc(base.status?.hardware?.server||"")})</div>
+    </div>
+    <div class="header-chips">
+      ${sel.map(b => `<span class="hchip ${benchKey(b)===benchKey(base)?'base':''}">${esc(b.spec.modelRef)} · ${esc(b.status?.hardware?.server||"")}${benchKey(b)===benchKey(base)?' (BASE)':''}</span>`).join("")}
+    </div>
+  </div>
+  <div class="verdict">${verdictHtml}</div>
+  <div class="section">
+    <div class="sec-head">
+      <div>
+        <h2>1. Quality vs. Performance Trade-off (Pareto Frontier — All 4 Views)</h2>
+        <div class="sec-sub">Top-right is ideal (top-left for TTFT). Bubble size reflects memory footprint (GiB); dashed green line marks the Pareto frontier.</div>
+      </div>
+      <div class="legend">
+        <span><span class="dot" style="background:#0d9488;"></span>Apple Silicon (oMLX)</span>
+        <span><span class="dot" style="background:#ea580c;"></span>Kubernetes GPU</span>
+        <span><span class="dot" style="background:#059669;"></span>Pareto Frontier</span>
+      </div>
+    </div>
+    <div class="pareto-grid">${paretoGridHtml}</div>
+  </div>
+  <div class="section page-break">
+    <div class="sec-head">
+      <div>
+        <h2>2. Side-by-Side Comparison Matrix</h2>
+        <div class="sec-sub">Deltas calculated against baseline (${esc(base.spec.modelRef)} · ${esc(base.status?.hardware?.server||"")}). Green cells highlight the winner per row.</div>
+      </div>
+    </div>
+    ${matrixHtml.replaceAll("var(--surface-alt)", "#f1f5f9").replaceAll("var(--teal)", "#0f766e")}
+  </div>
+  ${promptDiffHtml}
+</body></html>`;
+
+      const prevTitle = document.title;
+      document.title = `kubeocto-benchmark-compare-${dateStamp}`;
+      const iframe = document.createElement("iframe");
+      iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+      document.body.appendChild(iframe);
+      const cleanup = () => {
+        document.title = prevTitle;
+        setTimeout(() => { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); }, 1000);
+      };
+      iframe.onload = () => {
+        try {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.onafterprint = cleanup;
+          iframe.contentWindow.print();
+        } catch (e) {
+          toast("PDF export failed: " + e.message);
+          cleanup();
+        }
+      };
+      const doc = iframe.contentWindow.document;
+      doc.open();
+      doc.write(reportHtml);
+      doc.close();
     }
 
     function openBenchDrawer(ns, name) {
