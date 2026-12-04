@@ -39,6 +39,7 @@ const (
 	annSpecHash           = "kubeocto.io/spec-hash"
 	annLastGoodTemplate   = "kubeocto.io/last-good-template"
 	annLastGoodSpecHash   = "kubeocto.io/last-good-spec-hash"
+	annRolledBackHash     = "kubeocto.io/rolled-back-spec-hash"
 	annSmokePassedHash    = "kubeocto.io/smoke-passed-hash"
 	annRolloutStartedAt   = "kubeocto.io/rollout-started-at"
 	defaultRolloutTimeout = 25 * time.Minute
@@ -246,6 +247,26 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			dep.Annotations[annLastGoodSpecHash] = specHash
 			dep.Annotations[annSpecHash] = specHash
 			mutated = true
+		} else if dep.Annotations[annRolledBackHash] == specHash {
+			// This exact specHash was already rolled back on the Deployment; do not re-apply it
+			// even if model.Status.RolledBackSpecHash hasn't propagated to the informer cache yet.
+			anyRolledBack = true
+			allReady = false
+			firstSmokeStatus = "Failed"
+			if firstErrMsg == "" {
+				firstErrMsg = fmt.Sprintf("rolled back %s to last known good template", depName)
+			}
+			statuses = append(statuses, v1alpha1.ServerModelStatus{
+				Server:         srv.Name,
+				DeploymentName: depName,
+				Address:        nodeIP,
+				Phase:          "RolledBack",
+				Ready:          false,
+				Loaded:         false,
+				SmokeStatus:    "Failed",
+				Message:        firstErrMsg,
+			})
+			continue
 		} else if dep.Annotations[annSpecHash] != specHash {
 			// User updated spec.kubernetes.template or spec.cacheRef -> roll out new template.
 			logger.Info("updating Deployment template for Model", "model", model.Name, "deployment", depName, "newHash", specHash)
@@ -253,6 +274,7 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			dep.Annotations[annSpecHash] = specHash
 			dep.Annotations[annRolloutStartedAt] = time.Now().UTC().Format(time.RFC3339)
 			delete(dep.Annotations, annSmokePassedHash)
+			delete(dep.Annotations, annRolledBackHash)
 			mutated = true
 		}
 
@@ -318,7 +340,7 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			if startedStr := dep.Annotations[annRolloutStartedAt]; startedStr != "" {
 				if startedAt, pErr := time.Parse(time.RFC3339, startedStr); pErr == nil && time.Since(startedAt) > rolloutTimeout {
 					if r.shouldRollback(model, &dep) {
-						if rbErr := r.rollbackDeployment(ctx, &dep); rbErr == nil {
+						if rbErr := r.rollbackDeployment(ctx, &dep, specHash); rbErr == nil {
 							anyRolledBack = true
 							allReady = false
 							firstSmokeStatus = "Failed"
@@ -373,7 +395,7 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 						allReady = false
 						if r.shouldRollback(model, &dep) {
 							logger.Error(sErr, "smoke test failed; rolling back Deployment", "deployment", depName)
-							if rbErr := r.rollbackDeployment(ctx, &dep); rbErr == nil {
+							if rbErr := r.rollbackDeployment(ctx, &dep, specHash); rbErr == nil {
 								anyRolledBack = true
 								firstSmokeStatus = "Failed"
 								firstErrMsg = fmt.Sprintf("smoke test failed (%v); rolled back %s", sErr, depName)
@@ -544,7 +566,7 @@ func (r *ModelReconciler) shouldRollback(model *v1alpha1.Model, dep *appsv1.Depl
 	return true
 }
 
-func (r *ModelReconciler) rollbackDeployment(ctx context.Context, dep *appsv1.Deployment) error {
+func (r *ModelReconciler) rollbackDeployment(ctx context.Context, dep *appsv1.Deployment, brokenSpecHash string) error {
 	var prev corev1.PodTemplateSpec
 	if err := json.Unmarshal([]byte(dep.Annotations[annLastGoodTemplate]), &prev); err != nil {
 		return err
@@ -552,6 +574,9 @@ func (r *ModelReconciler) rollbackDeployment(ctx context.Context, dep *appsv1.De
 	dep.Spec.Template = prev
 	if lastHash := dep.Annotations[annLastGoodSpecHash]; lastHash != "" {
 		dep.Annotations[annSpecHash] = lastHash
+	}
+	if brokenSpecHash != "" {
+		dep.Annotations[annRolledBackHash] = brokenSpecHash
 	}
 	delete(dep.Annotations, annRolloutStartedAt)
 	return r.Update(ctx, dep)
