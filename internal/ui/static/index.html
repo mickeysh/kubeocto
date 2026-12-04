@@ -675,7 +675,18 @@
           <div id="cmModelChips" style="display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto;"></div>
         </div>
         <div class="field"><label>HF Model Repos (comma-separated)</label><input id="cmModels" class="input mono" placeholder="Qwen/Qwen4-35B-A3B-FP8, nvidia/Nemotron-3-Embed-1B-NVFP4" /></div>
-        <div class="field"><label>HF / lm-eval Datasets (comma-separated)</label><input id="cmDatasets" class="input mono" placeholder="openai/gsm8k, google/IFEval" /></div>
+        <div class="field">
+          <label>lm-eval Benchmark Datasets to Pre-Warm</label>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="openai/gsm8k" checked /> gsm8k</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="google/IFEval" checked /> ifeval</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="lukaemon/bbh" /> bbh_cot_zeroshot</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="hails/mmlu_no_train" /> mmlu_flan_cot_zeroshot</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="EleutherAI/hendrycks_math" /> minerva_math</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;" title="Gated HF dataset (requires HF token)"><input type="checkbox" class="cm-ds-cb" value="Idavidrein/gpqa" /> gpqa_diamond_cot (HF token)</label>
+          </div>
+          <input id="cmDatasets" class="input mono" style="margin-top:6px;" placeholder="Extra HF datasets (optional, comma-separated)" />
+        </div>
         <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
           <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmWheels" type="checkbox" checked /> Cache <span class="mono">lm-eval</span> pip wheelhouse</label>
           <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton/vLLM kernel dirs</label>
@@ -2186,7 +2197,8 @@
       $("cmTargetNs").textContent = `target namespace: ${targetNs}`;
       $("cmName").value = ""; $("cmMode").value = "create"; $("cmSize").value = "200Gi"; $("cmExistingPVC").value = "";
       $("cmDeleteOnRemove").checked = false; $("cmHFMode").value = "none"; $("cmHFRaw").value = ""; $("cmHFNewSec").value = "";
-      $("cmModels").value = ""; $("cmDatasets").value = "openai/gsm8k, google/IFEval";
+      $("cmModels").value = ""; $("cmDatasets").value = "";
+      document.querySelectorAll(".cm-ds-cb").forEach(cb => { cb.checked = (cb.value === "openai/gsm8k" || cb.value === "google/IFEval"); });
       syncCacheModalUI();
       $("cacheDrawerBackdrop").classList.add("open");
       $("cacheDrawerForm").classList.add("open");
@@ -2251,7 +2263,10 @@
         hfTokenRaw: hm === "create" ? $("cmHFRaw").value.trim() : "",
         hfTokenNewSecretName: hm === "create" ? $("cmHFNewSec").value.trim() : "",
         models: $("cmModels").value.split(",").map(s => s.trim()).filter(Boolean),
-        datasets: $("cmDatasets").value.split(",").map(s => s.trim()).filter(Boolean),
+        datasets: [
+          ...Array.from(document.querySelectorAll(".cm-ds-cb:checked")).map(cb => cb.value),
+          ...$("cmDatasets").value.split(",").map(s => s.trim()).filter(Boolean),
+        ],
         cacheLmEvalWheels: $("cmWheels").checked,
         includeKernels: $("cmKernels").checked,
         prewarmNow: $("cmWarmNow").checked,
