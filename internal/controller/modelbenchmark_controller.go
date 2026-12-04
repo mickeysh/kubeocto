@@ -1,0 +1,606 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/benchmark"
+)
+
+// ModelBenchmarkReconciler executes and persists ModelBenchmark runs.
+type ModelBenchmarkReconciler struct {
+	client.Client
+	Scheme     *runtime.Scheme
+	KubeClient kubernetes.Interface
+
+	activeRuns sync.Map // key: ns/name -> context.CancelFunc
+}
+
+func (r *ModelBenchmarkReconciler) cancelActiveRun(key string) {
+	if v, ok := r.activeRuns.LoadAndDelete(key); ok {
+		if cancel, ok := v.(context.CancelFunc); ok && cancel != nil {
+			cancel()
+		}
+	}
+}
+
+func (r *ModelBenchmarkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	key := req.NamespacedName.String()
+
+	var bench v1alpha1.ModelBenchmark
+	if err := r.Get(ctx, req.NamespacedName, &bench); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.cancelActiveRun(key)
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
+	if !bench.DeletionTimestamp.IsZero() {
+		r.cancelActiveRun(key)
+		return ctrl.Result{}, nil
+	}
+
+	if bench.Status.Phase == "Succeeded" || bench.Status.Phase == "Failed" {
+		return ctrl.Result{}, nil
+	}
+
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	if _, already := r.activeRuns.LoadOrStore(key, baseCancel); already {
+		baseCancel()
+		return ctrl.Result{}, nil
+	}
+
+	// Mark Running synchronously before launching the background goroutine.
+	now := metav1.Now()
+	bench.Status.Phase = "Running"
+	bench.Status.Progress = 2
+	bench.Status.CurrentStep = "Resolving target model and hardware"
+	bench.Status.StartedAt = &now
+	bench.Status.Message = ""
+	if err := r.Status().Update(ctx, &bench); err != nil {
+		r.cancelActiveRun(key)
+		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
+	}
+
+	logger.Info("starting ModelBenchmark", "benchmark", key, "model", bench.Spec.ModelRef, "suite", bench.Spec.Suite)
+	go r.executeBenchmark(req.NamespacedName, baseCtx, baseCancel)
+	return ctrl.Result{}, nil
+}
+
+func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, baseCtx context.Context, baseCancel context.CancelFunc) {
+	key := nn.String()
+	defer func() {
+		baseCancel()
+		r.activeRuns.Delete(key)
+	}()
+
+	ctx := context.Background()
+	var bench v1alpha1.ModelBenchmark
+	if err := r.Get(baseCtx, nn, &bench); err != nil {
+		return
+	}
+
+	timeout := 15 * time.Minute
+	if strings.EqualFold(strings.TrimSpace(bench.Spec.Suite), "lm-eval") {
+		timeout = 2 * time.Hour
+	}
+	if bench.Spec.Timeout != "" {
+		if d, err := time.ParseDuration(bench.Spec.Timeout); err == nil && d > 0 {
+			timeout = d
+		}
+	}
+	runCtx, cancel := context.WithTimeout(baseCtx, timeout)
+	defer cancel()
+
+	fail := func(msg string) {
+		var latest v1alpha1.ModelBenchmark
+		if err := r.Get(ctx, nn, &latest); err != nil {
+			return
+		}
+		done := metav1.Now()
+		latest.Status.Phase = "Failed"
+		latest.Status.CompletedAt = &done
+		latest.Status.Message = msg
+		if latest.Status.StartedAt != nil {
+			latest.Status.Duration = time.Since(latest.Status.StartedAt.Time).Round(time.Second).String()
+		}
+		_ = r.Status().Update(ctx, &latest)
+	}
+
+	updateProgress := func(pct int, step string, hw *v1alpha1.BenchmarkHardwareSnapshot, perf *v1alpha1.BenchmarkPerfResult, qual *v1alpha1.BenchmarkQualityResult) {
+		var latest v1alpha1.ModelBenchmark
+		if err := r.Get(ctx, nn, &latest); err != nil {
+			if apierrors.IsNotFound(err) {
+				baseCancel()
+			}
+			return
+		}
+		latest.Status.Phase = "Running"
+		latest.Status.Progress = pct
+		latest.Status.CurrentStep = step
+		if hw != nil {
+			latest.Status.Hardware = hw
+		}
+		if perf != nil {
+			latest.Status.Performance = perf
+		}
+		if qual != nil {
+			latest.Status.Quality = qual
+		}
+		_ = r.Status().Update(ctx, &latest)
+	}
+
+	// 1. Resolve Model & ModelServer
+	var mdl v1alpha1.Model
+	if err := r.Get(runCtx, types.NamespacedName{Namespace: nn.Namespace, Name: bench.Spec.ModelRef}, &mdl); err != nil {
+		fail(fmt.Sprintf("model %q not found: %v", bench.Spec.ModelRef, err))
+		return
+	}
+
+	srvName := bench.Spec.ServerRef
+	if srvName == "" {
+		refs := mdl.Spec.ResolvedServerRefs()
+		if len(refs) > 0 {
+			srvName = refs[0]
+		}
+	}
+	var srv v1alpha1.ModelServer
+	if srvName != "" {
+		_ = r.Get(runCtx, types.NamespacedName{Namespace: nn.Namespace, Name: srvName}, &srv)
+	}
+
+	// 2. Resolve endpoint URL
+	baseURL := ""
+	if srv.Spec.Type == v1alpha1.ServerTypeOmlx && srv.Spec.Omlx != nil {
+		baseURL = srv.Spec.Omlx.Endpoint
+	} else {
+		for _, st := range mdl.Status.Servers {
+			if (srvName == "" || st.Server == srvName) && st.Address != "" {
+				if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
+					baseURL = st.Address
+				} else if mdl.Spec.Port > 0 {
+					baseURL = fmt.Sprintf("http://%s:%d", st.Address, mdl.Spec.Port)
+				}
+				break
+			}
+		}
+		if baseURL == "" && mdl.Status.ServiceEndpoint != "" {
+			baseURL = mdl.Status.ServiceEndpoint
+		}
+	}
+	if baseURL == "" {
+		fail("unable to resolve HTTP endpoint for model (ensure model is Ready)")
+		return
+	}
+
+	// 3. Auto-reuse auth token (spec.authSecretRef -> Model.smokeTest -> ModelServer.omlx)
+	var authToken string
+	authSource := "None (open endpoint)"
+	var authRef *v1alpha1.SecretKeyRef
+	switch {
+	case bench.Spec.AuthSecretRef != nil:
+		authRef = bench.Spec.AuthSecretRef
+		authSource = fmt.Sprintf("ModelBenchmark (%s)", authRef.Name)
+	case mdl.Spec.SmokeTest != nil && mdl.Spec.SmokeTest.AuthSecretRef != nil:
+		authRef = mdl.Spec.SmokeTest.AuthSecretRef
+		authSource = fmt.Sprintf("Model/smokeTest (%s)", authRef.Name)
+	case srv.Spec.Omlx != nil && srv.Spec.Omlx.AuthSecretRef != nil:
+		authRef = srv.Spec.Omlx.AuthSecretRef
+		authSource = fmt.Sprintf("ModelServer/%s (%s)", srv.Name, authRef.Name)
+	}
+	if authRef != nil {
+		var sec corev1.Secret
+		if err := r.Get(runCtx, types.NamespacedName{Namespace: nn.Namespace, Name: authRef.Name}, &sec); err == nil {
+			authToken = strings.TrimSpace(string(sec.Data[authRef.Key]))
+		}
+	}
+
+	// 4. Hardware snapshot
+	memGiB := parseMemoryGiB(mdl.Status.Size)
+	hwLabel := r.detectHardwareLabel(runCtx, &srv, &mdl)
+	hw := &v1alpha1.BenchmarkHardwareSnapshot{
+		Server:        srvName,
+		ServerType:    string(srv.Spec.Type),
+		Engine:        mdl.Spec.Engine,
+		ModelID:       mdl.Spec.ModelID,
+		HardwareLabel: hwLabel,
+		MemoryGiB:     memGiB,
+		Endpoint:      baseURL,
+		AuthSource:    authSource,
+	}
+	updateProgress(5, "Starting benchmark suite", hw, nil, nil)
+
+	suite := strings.ToLower(strings.TrimSpace(bench.Spec.Suite))
+	if suite == "" {
+		suite = "standard"
+	}
+
+	isLMEval := suite == "lm-eval"
+	runPerf := suite == "standard" || suite == "deep" || suite == "perf" || suite == "quick"
+	if isLMEval && (bench.Spec.LMEval == nil || bench.Spec.LMEval.IncludePerf == nil || *bench.Spec.LMEval.IncludePerf) {
+		runPerf = true
+	}
+	runQual := suite == "standard" || suite == "deep" || suite == "quality" || suite == "quick"
+
+	target := benchmark.TargetConfig{
+		BaseURL:   baseURL,
+		ModelID:   mdl.Spec.ModelID,
+		AuthToken: authToken,
+		MemoryGiB: memGiB,
+	}
+
+	var perfRes *v1alpha1.BenchmarkPerfResult
+	var qualRes *v1alpha1.BenchmarkQualityResult
+
+	// 5. Execute Performance Sweep
+	if runPerf {
+		perfSpec := bench.Spec.Performance
+		if suite == "quick" && perfSpec == nil {
+			perfSpec = &v1alpha1.BenchmarkPerfSpec{
+				Concurrency:      []int{1, 4},
+				PromptTokens:     256,
+				OutputTokens:     128,
+				RequestsPerLevel: 2,
+				WarmupRequests:   1,
+			}
+		}
+		maxPct := 45
+		if !runQual && !isLMEval {
+			maxPct = 95
+		}
+		var err error
+		perfRes, err = benchmark.RunPerf(runCtx, target, perfSpec, func(step string, frac float64) {
+			pct := 5 + int(frac*float64(maxPct-5))
+			updateProgress(pct, step, hw, nil, nil)
+		})
+		if err != nil {
+			fail(fmt.Sprintf("performance benchmark failed: %v", err))
+			return
+		}
+		updateProgress(maxPct, "Performance sweep complete", hw, perfRes, nil)
+	}
+
+	// 6a. Execute Built-in Deterministic Quality Evaluation
+	if runQual {
+		var qualSpec v1alpha1.BenchmarkQualitySpec
+		if bench.Spec.Quality != nil {
+			qualSpec = *bench.Spec.Quality.DeepCopy()
+		}
+		if qualSpec.Depth == "" {
+			switch suite {
+			case "quick":
+				qualSpec.Depth = "quick"
+			case "deep":
+				qualSpec.Depth = "deep"
+			default:
+				qualSpec.Depth = "standard"
+			}
+		}
+		basePct := 5
+		if runPerf {
+			basePct = 45
+		}
+		var err error
+		qualRes, err = benchmark.RunQuality(runCtx, target, &qualSpec, func(step string, frac float64) {
+			pct := basePct + int(frac*float64(95-basePct))
+			updateProgress(pct, step, hw, perfRes, nil)
+		})
+		if err != nil {
+			fail(fmt.Sprintf("quality evaluation failed: %v", err))
+			return
+		}
+	}
+
+	// 6b. Execute Official EleutherAI lm-evaluation-harness Kubernetes Job
+	if isLMEval {
+		basePct := 5
+		if runPerf {
+			basePct = 45
+		}
+		var err error
+		qualRes, err = r.runLMEvalJob(runCtx, &bench, target, func(step string, frac float64) {
+			pct := basePct + int(frac*float64(95-basePct))
+			updateProgress(pct, step, hw, perfRes, nil)
+		})
+		if err != nil {
+			fail(fmt.Sprintf("lm-eval job failed: %v", err))
+			return
+		}
+	}
+
+	// 7. Persist Succeeded status
+	var latest v1alpha1.ModelBenchmark
+	if err := r.Get(ctx, nn, &latest); err != nil {
+		return
+	}
+	done := metav1.Now()
+	latest.Status.Phase = "Succeeded"
+	latest.Status.Progress = 100
+	latest.Status.CurrentStep = "Completed"
+	latest.Status.Hardware = hw
+	latest.Status.Performance = perfRes
+	latest.Status.Quality = qualRes
+	latest.Status.CompletedAt = &done
+	if latest.Status.StartedAt != nil {
+		latest.Status.Duration = time.Since(latest.Status.StartedAt.Time).Round(time.Second).String()
+	}
+	latest.Status.Message = "benchmark completed successfully"
+	_ = r.Status().Update(ctx, &latest)
+}
+
+func (r *ModelBenchmarkReconciler) detectHardwareLabel(ctx context.Context, srv *v1alpha1.ModelServer, mdl *v1alpha1.Model) string {
+	if srv.Spec.Type == v1alpha1.ServerTypeOmlx {
+		if srv.Status.Memory != "" {
+			return fmt.Sprintf("Apple Silicon · %s", srv.Status.Memory)
+		}
+		return "Apple Silicon (oMLX)"
+	}
+	if srv.Spec.Kubernetes != nil && srv.Spec.Kubernetes.NodeName != "" {
+		var node corev1.Node
+		if err := r.Get(ctx, types.NamespacedName{Name: srv.Spec.Kubernetes.NodeName}, &node); err == nil {
+			arch := node.Status.NodeInfo.Architecture
+			memGiB := 0.0
+			if q, ok := node.Status.Capacity[corev1.ResourceMemory]; ok {
+				memGiB = math.Round(float64(q.Value()) / (1024 * 1024 * 1024))
+			}
+			if memGiB > 0 {
+				return fmt.Sprintf("Kubernetes GPU (%s · %.0f GiB)", arch, memGiB)
+			}
+			return fmt.Sprintf("Kubernetes GPU (%s)", arch)
+		}
+	}
+	if mdl.Spec.Engine != "" {
+		return fmt.Sprintf("Kubernetes (%s)", mdl.Spec.Engine)
+	}
+	return "Kubernetes GPU"
+}
+
+var memNumRe = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*(GiB|GB|MiB|MB)`)
+
+func parseMemoryGiB(sizeStr string) float64 {
+	m := memNumRe.FindStringSubmatch(sizeStr)
+	if len(m) < 3 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0
+	}
+	if strings.HasPrefix(m[2], "M") {
+		return math.Round((v/1024.0)*100) / 100
+	}
+	return math.Round(v*10) / 10
+}
+
+func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1alpha1.ModelBenchmark, target benchmark.TargetConfig, onProgress benchmark.ProgressFunc) (*v1alpha1.BenchmarkQualityResult, error) {
+	if r.KubeClient == nil {
+		return nil, fmt.Errorf("kubernetes clientset unavailable for reading lm-eval Job logs")
+	}
+
+	cfg := v1alpha1.BenchmarkLMEvalSpec{}
+	if bench.Spec.LMEval != nil {
+		cfg = *bench.Spec.LMEval
+	}
+	tasks := cfg.Tasks
+	if len(tasks) == 0 {
+		tasks = []string{"gsm8k", "ifeval"}
+	}
+	// Map common short names to lm-eval's exact generative task IDs for local-chat-completions.
+	aliasMap := map[string]string{
+		"gpqa_diamond": "gpqa_diamond_cot_zeroshot",
+		"bbh":          "bbh_cot_zeroshot",
+		"mmlu_pro":     "mmlu_flan_cot_zeroshot",
+	}
+	normalized := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		if mapped, ok := aliasMap[t]; ok {
+			t = mapped
+		}
+		normalized = append(normalized, t)
+	}
+	tasks = normalized
+	limit := cfg.Limit
+	if limit == 0 && bench.Spec.LMEval == nil {
+		limit = 50
+	}
+	img := cfg.Image
+	if img == "" {
+		img = "python:3.11-slim"
+	}
+
+	jobName := "lmeval-" + strings.ReplaceAll(bench.Name, ".", "-")
+	if len(jobName) > 63 {
+		jobName = strings.TrimRight(jobName[:63], "-")
+	}
+
+	chatURL := strings.TrimRight(target.BaseURL, "/") + "/v1/chat/completions"
+	modelArgs := fmt.Sprintf("model=%s,base_url=%s,num_concurrent=8,max_retries=3,tokenized_requests=False", target.ModelID, chatURL)
+	limitFlag := ""
+	if limit > 0 {
+		limitFlag = fmt.Sprintf("--limit %d", limit)
+	}
+	fewshotFlag := ""
+	if cfg.NumFewshot != nil {
+		fewshotFlag = fmt.Sprintf("--num_fewshot %d", *cfg.NumFewshot)
+	}
+
+	script := fmt.Sprintf(`set -euo pipefail
+if ! command -v lm_eval >/dev/null 2>&1; then
+  pip install --no-cache-dir -q "lm-eval[api,ifeval,math]"
+fi
+mkdir -p /tmp/out
+lm_eval --model local-chat-completions \
+  --tasks "%s" \
+  --model_args "%s" \
+  --gen_kwargs "max_gen_toks=2048" \
+  --apply_chat_template %s %s \
+  --output_path /tmp/out
+RES_FILE=$(find /tmp/out -name "results_*.json" | head -n 1)
+if [ -z "$RES_FILE" ]; then
+  echo "No lm-eval results json produced" >&2
+  exit 1
+fi
+echo "%s"
+cat "$RES_FILE"
+echo ""
+echo "%s"
+`, strings.Join(tasks, ","), modelArgs, limitFlag, fewshotFlag, benchmark.LMEvalJSONStart, benchmark.LMEvalJSONEnd)
+
+	apiKey := target.AuthToken
+	if apiKey == "" {
+		apiKey = "EMPTY"
+	}
+	envVars := []corev1.EnvVar{
+		{Name: "OPENAI_API_KEY", Value: apiKey},
+		{Name: "HF_HOME", Value: "/cache/huggingface"},
+	}
+	if cfg.HFTokenSecretRef != nil {
+		envVars = append(envVars, corev1.EnvVar{
+			Name: "HF_TOKEN",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: cfg.HFTokenSecretRef.Name},
+					Key:                  cfg.HFTokenSecretRef.Key,
+				},
+			},
+		})
+	}
+
+	var volumes []corev1.Volume
+	var mounts []corev1.VolumeMount
+	if cfg.CachePVC != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name:         "hf-cache",
+			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: cfg.CachePVC}},
+		})
+		mounts = append(mounts, corev1.VolumeMount{Name: "hf-cache", MountPath: "/cache/huggingface"})
+	}
+
+	backoff := int32(0)
+	ttl := int32(3600)
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      jobName,
+			Namespace: bench.Namespace,
+			Labels:    map[string]string{"kubeocto.io/benchmark": bench.Name},
+		},
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            &backoff,
+			TTLSecondsAfterFinished: &ttl,
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: map[string]string{"kubeocto.io/benchmark": bench.Name, "job-name": jobName},
+				},
+				Spec: corev1.PodSpec{
+					RestartPolicy: corev1.RestartPolicyNever,
+					Volumes:       volumes,
+					Containers: []corev1.Container{{
+						Name:         "lm-eval",
+						Image:        img,
+						Command:      []string{"bash", "-c", script},
+						Env:          envVars,
+						VolumeMounts: mounts,
+					}},
+				},
+			},
+		},
+	}
+	_ = controllerutil.SetControllerReference(bench, job, r.Scheme)
+
+	if onProgress != nil {
+		onProgress(fmt.Sprintf("Creating lm-eval Job (%s)", strings.Join(tasks, ", ")), 0.1)
+	}
+	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
+		return nil, fmt.Errorf("create lm-eval Job: %w", err)
+	}
+
+	// Poll Job until Succeeded or Failed
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	stepCount := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+			stepCount++
+			var cur batchv1.Job
+			if err := r.Get(ctx, types.NamespacedName{Namespace: bench.Namespace, Name: jobName}, &cur); err != nil {
+				continue
+			}
+			if cur.Status.Succeeded > 0 {
+				if onProgress != nil {
+					onProgress("Parsing official lm-eval results", 0.95)
+				}
+				logs, err := r.readJobPodLogs(ctx, bench.Namespace, jobName)
+				if err != nil {
+					return nil, err
+				}
+				return benchmark.ParseLMEvalOutput(logs)
+			}
+			if cur.Status.Failed > 0 {
+				logs, _ := r.readJobPodLogs(ctx, bench.Namespace, jobName)
+				if len(logs) > 600 {
+					logs = logs[len(logs)-600:]
+				}
+				return nil, fmt.Errorf("lm-eval Job failed: %s", strings.TrimSpace(logs))
+			}
+			if onProgress != nil {
+				frac := math.Min(0.85, 0.15+float64(stepCount)*0.03)
+				onProgress(fmt.Sprintf("Running lm-eval Job (%s)…", strings.Join(tasks, ", ")), frac)
+			}
+		}
+	}
+}
+
+func (r *ModelBenchmarkReconciler) readJobPodLogs(ctx context.Context, ns, jobName string) (string, error) {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabels{"job-name": jobName}); err != nil {
+		return "", err
+	}
+	if len(pods.Items) == 0 {
+		return "", fmt.Errorf("no pods found for lm-eval Job %s", jobName)
+	}
+	stream, err := r.KubeClient.CoreV1().Pods(ns).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).Stream(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer stream.Close()
+	b, err := io.ReadAll(io.LimitReader(stream, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func (r *ModelBenchmarkReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&v1alpha1.ModelBenchmark{}).
+		Complete(r)
+}

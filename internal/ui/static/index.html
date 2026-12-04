@@ -94,6 +94,15 @@
     .activity-item:hover { background: var(--surface-alt); }
     .activity-item:last-child { border-bottom: none; }
     .log-box { background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow-y: auto; margin: 0; }
+    .compare-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--teal-soft); border: 1px solid var(--teal); flex-wrap: wrap; }
+    .delta-pos { color: var(--success); font-weight: 600; font-size: 11px; }
+    .delta-neg { color: var(--err); font-weight: 600; font-size: 11px; }
+    .delta-eq { color: var(--muted); font-size: 11px; }
+    .winner-cell { background: rgba(52,195,143,0.09); }
+    .verdict { padding: 12px 14px; border-radius: 10px; background: var(--surface-alt); border-left: 4px solid var(--teal); font-size: 13px; line-height: 1.5; }
+    .diff-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
+    .cat-mini { display: flex; gap: 3px; align-items: flex-end; height: 18px; }
+    .cat-bar { width: 5px; border-radius: 2px; }
     .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); z-index: 40; display: none; }
     .backdrop.open { display: block; }
     .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 100%; max-width: 560px; z-index: 50; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 32px rgba(0,0,0,0.18); transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
@@ -152,6 +161,7 @@
       <nav class="tabs">
         <button class="tab active" data-tab="models">Models <span class="count-pill mono" id="cntModels">0</span></button>
         <button class="tab" data-tab="servers">Servers <span class="count-pill mono" id="cntServers">0</span></button>
+        <button class="tab" data-tab="benchmarks">Benchmarks <span class="count-pill mono" id="cntBench">0</span></button>
         <button class="tab" data-tab="activity">Activity &amp; Rollbacks <span class="count-pill mono" id="cntActivity">0</span></button>
       </nav>
       <div class="muted" style="font-size:12px;">Auto-refresh: <span class="mono">10s</span></div>
@@ -188,6 +198,92 @@
 
     <section id="panel-servers" class="hidden">
       <div class="servers-grid" id="serversGrid"></div>
+    </section>
+
+    <section id="panel-benchmarks" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div class="seg" id="benchSubSeg">
+          <button class="on" onclick="setBenchSub('results')">Saved Results</button>
+          <button onclick="setBenchSub('compare')">Compare (<span id="benchSelCnt">0</span>)</button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <select id="benchHwFilter" class="input" onchange="renderBenchmarks()">
+            <option value="all">All Hardware</option>
+            <option value="omlx">Apple Silicon (oMLX)</option>
+            <option value="kubernetes">Kubernetes GPU</option>
+          </select>
+          <input id="benchSearch" class="input" type="text" placeholder="Filter model, server, tag..." style="width:200px;" oninput="renderBenchmarks()" />
+          <button class="btn btn-orange" onclick="openBenchModal()">+ Run Benchmark</button>
+        </div>
+      </div>
+
+      <div id="benchCompareBar" class="compare-banner hidden">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">
+          <strong id="benchCompareTxt">0 runs selected</strong>
+          <span id="benchCompareChips" style="display:inline-flex; gap:6px; flex-wrap:wrap;"></span>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-ghost btn-sm" onclick="clearBenchSel()">Clear</button>
+          <button id="delSelectedBenchBtn" class="btn btn-danger btn-sm" onclick="deleteSelectedBenchmarks()">Delete Selected</button>
+          <button id="goCompareBtn" class="btn btn-teal btn-sm" onclick="setBenchSub('compare')">Compare Selected →</button>
+        </div>
+      </div>
+
+      <div id="benchResultsPane" class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:32px;"><input type="checkbox" id="benchSelectAll" onchange="toggleBenchSelectAll(this.checked)" title="Select all visible" /></th>
+                <th>Model &amp; Tag</th><th>Hardware / Server</th><th>Quality</th><th>Decode (c=1)</th><th>Peak (t/s)</th><th>TTFT p50/p95</th><th>Efficiency</th><th>Status</th><th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="benchBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="benchComparePane" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+        <div style="display:flex; align-items:stretch; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+          <div id="benchVerdict" class="verdict" style="flex:1; min-width:260px;"></div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button id="benchExportPdfBtn" class="btn btn-teal" onclick="exportBenchComparePDF()" title="Export all 4 Pareto charts, comparison matrix, and full prompt output diff to PDF">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+              Export PDF
+            </button>
+          </div>
+        </div>
+        <div class="card" style="padding:16px;">
+          <div class="toolbar" style="margin-bottom:10px;">
+            <div>
+              <strong style="font-size:14px;">Quality vs. Performance Trade-off (Pareto Frontier)</strong>
+              <div class="muted" style="font-size:12px;">Top-right is ideal. Bubble size reflects memory footprint (GiB).</div>
+            </div>
+            <select id="benchXAxis" class="input" onchange="renderBenchCompare()">
+              <option value="toks1">Decode Speed c=1 (tok/s)</option>
+              <option value="toksPeak">Peak Throughput (tok/s)</option>
+              <option value="eff">Efficiency (tok/s per GiB)</option>
+              <option value="ttft">TTFT p50 (ms — left is faster)</option>
+            </select>
+          </div>
+          <div id="benchScatterHost"></div>
+        </div>
+        <div class="card">
+          <div style="padding:12px 16px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div><strong style="font-size:14px;">Side-by-Side Comparison Matrix</strong><div class="muted" style="font-size:12px;">Deltas calculated against baseline. Green highlights the winner per row.</div></div>
+            <div style="display:flex; align-items:center; gap:8px;"><span class="muted" style="font-size:12px;">Baseline:</span><select id="benchBaselineSel" class="input mono" onchange="state.benchBase=this.value;renderBenchCompare()"></select></div>
+          </div>
+          <div class="table-wrap" id="benchMatrixHost"></div>
+        </div>
+        <div class="card" style="padding:16px; display:flex; flex-direction:column; gap:10px;">
+          <div class="toolbar">
+            <div><strong style="font-size:14px;">Quality Prompt Output Diff</strong><div class="muted" style="font-size:12px;">Inspect deterministic pass/fail grading and raw model outputs side-by-side.</div></div>
+            <select id="benchPromptSel" class="input" style="min-width:260px;" onchange="renderBenchPromptDiff()"></select>
+          </div>
+          <div id="benchPromptMeta" style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;"></div>
+          <div id="benchPromptDiffGrid" class="diff-grid"></div>
+        </div>
+      </div>
     </section>
 
     <section id="panel-activity" class="hidden">
@@ -404,14 +500,86 @@
     </div>
   </div>
 
+  <!-- RUN BENCHMARK MODAL -->
+  <div id="benchModalWrap" class="modal-wrap">
+    <div class="card modal">
+      <div class="modal-head">
+        <div><strong>Run Model Benchmark</strong><div class="muted" style="font-size:12px;">Creates a persistent <span class="mono">ModelBenchmark</span> CR and runs perf + quality suites in-cluster.</div></div>
+        <button onclick="closeBenchModal()" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid-2">
+          <div class="field"><label>Target Model</label><select id="bmModel" class="input mono" onchange="syncBenchModalModel()"></select></div>
+          <div class="field"><label>Target Server</label><select id="bmServer" class="input mono"></select></div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>Suite Preset</label>
+            <select id="bmSuite" class="input" onchange="syncBenchSuiteUI()">
+              <option value="standard">Standard (~28 quality cases + Perf)</option>
+              <option value="deep">Deep (~50 quality cases · 7 categories + Perf)</option>
+              <option value="lm-eval">Official lm-eval (K8s Job · HuggingFace datasets)</option>
+              <option value="quick">Quick Sanity (~11 cases + Perf · ~30s)</option>
+              <option value="perf">Performance Sweep Only</option>
+              <option value="quality">Quality Eval Only</option>
+            </select>
+          </div>
+          <div class="field"><label>Run Tag / Notes (optional)</label><input id="bmTag" class="input mono" placeholder="e.g. mlx-4bit, vllm-fp8" /></div>
+        </div>
+        <div id="bmAuthNote" style="padding:9px 12px; border-radius:8px; background:var(--success-soft); color:var(--success); font-size:12px;"></div>
+        <div id="bmLmEvalBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
+          <strong style="font-size:12px; color:var(--teal);">Official EleutherAI lm-evaluation-harness (Kubernetes Job)</strong>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="gsm8k" checked /> gsm8k</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="ifeval" checked /> ifeval</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="bbh_cot_zeroshot" /> bbh_cot_zeroshot</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="mmlu_flan_cot_zeroshot" /> mmlu_flan_cot_zeroshot</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="minerva_math" /> minerva_math</label>
+            <label style="display:flex;align-items:center;gap:5px;" title="Gated HF dataset (requires HF token)"><input type="checkbox" class="bm-lmtask" value="gpqa_diamond_cot_zeroshot" /> gpqa_diamond_cot (HF token)</label>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>Samples / Task (0=full)</label><input id="bmLmLimit" class="input mono" type="number" value="50" /></div>
+            <div class="field"><label>HF Cache PVC (optional)</label><input id="bmLmPvc" class="input mono" placeholder="hf-cache-pvc" /></div>
+            <div class="field"><label>Runner Image</label><input id="bmLmImg" class="input mono" value="python:3.11-slim" /></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="bmLmPerf" type="checkbox" checked /> Also run streaming performance sweep (TTFT / tok/s)</label>
+        </div>
+        <details class="acc" id="bmBuiltinBox">
+          <summary><span>▸ Performance &amp; Quality Options</span><span class="mono muted">defaults ready</span></summary>
+          <div class="grid-3" style="margin-top:10px;">
+            <div class="field"><label>Concurrency</label><input id="bmConc" class="input mono" value="1,4,8" /></div>
+            <div class="field"><label>Prompt / Out Tokens</label><div style="display:flex;gap:4px;"><input id="bmPTok" class="input mono" type="number" value="512" /><input id="bmOTok" class="input mono" type="number" value="256" /></div></div>
+            <div class="field"><label>Reqs / Warmup</label><div style="display:flex;gap:4px;"><input id="bmReqs" class="input mono" type="number" value="4" /><input id="bmWarm" class="input mono" type="number" value="1" /></div></div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:12px; margin-top:10px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="reasoning" checked /> Reasoning</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="coding" checked /> Coding &amp; Tracing</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="json" checked /> JSON &amp; Tools</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="instruction" checked /> Instruction</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="rag" checked /> RAG Faithfulness</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="knowledge" checked /> Knowledge (MCQ)</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="needle" checked /> Needle (4k/16k)</label>
+          </div>
+        </details>
+      </div>
+      <div class="modal-foot">
+        <span class="muted mono" style="font-size:11px;" id="bmTargetNs"></span>
+        <div style="display:flex; gap:8px;">
+          <button onclick="closeBenchModal()" class="btn btn-ghost">Cancel</button>
+          <button onclick="submitBenchmark()" class="btn btn-orange">Start Benchmark</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"><span class="dot" style="background:var(--orange);"></span><span id="toastMsg"></span></div>
 
   <script>
     const state = {
-      ns: "all", namespaces: [], servers: [], models: [], activity: [], nodes: [], secrets: [],
+      ns: "all", namespaces: [], servers: [], models: [], activity: [], benchmarks: [], nodes: [], secrets: [],
       tab: "models", engine: "all", server: "all", search: "",
       drawerKind: null, selected: null, dtab: "placement",
       srvMode: "omlx", deployMode: "omlx", deployView: "form",
+      benchSub: "results", benchSel: new Set(), benchBase: "",
     };
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -488,8 +656,8 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q)]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || [];
+        const [srvs, mdls, act, bms] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q), api("/api/v1/benchmarks" + q)]);
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || [];
         render(refreshDrawer);
       } catch (e) { toast("Sync error: " + e.message); }
     }
@@ -511,13 +679,14 @@
 
       $("cntModels").textContent = state.models.length;
       $("cntServers").textContent = state.servers.length;
+      $("cntBench").textContent = state.benchmarks.length;
       $("cntActivity").textContent = state.activity.length;
 
       const cur = $("serverFilter").value || "all";
       $("serverFilter").innerHTML = `<option value="all">All Servers</option>` + state.servers.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)} (${esc(s.spec.type)})</option>`).join("");
       $("serverFilter").value = cur;
 
-      renderModels(); renderServers(); renderActivity();
+      renderModels(); renderServers(); renderBenchmarks(); renderActivity();
       if (refreshDrawer && state.drawerKind) renderDrawer();
     }
 
@@ -628,6 +797,10 @@
         $("drawerCloneBtn").textContent = "Open Server";
         $("drawerCloneBtn").classList.remove("hidden");
         $("drawerCloneBtn").onclick = () => openServerDrawer(entry.namespace, entry.name);
+      } else if (entry.kind === "ModelBenchmark") {
+        $("drawerCloneBtn").textContent = "Open Benchmark";
+        $("drawerCloneBtn").classList.remove("hidden");
+        $("drawerCloneBtn").onclick = () => openBenchDrawer(entry.namespace, entry.name);
       } else {
         $("drawerCloneBtn").classList.add("hidden");
       }
@@ -745,6 +918,10 @@
         await renderActivityDrawer(body, tabsBar);
         return;
       }
+      if (state.drawerKind === "benchmark") {
+        renderBenchmarkDrawer(body, tabsBar);
+        return;
+      }
 
       if (state.drawerKind === "server") {
         const s = state.servers.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
@@ -834,7 +1011,10 @@
             <div style="min-width:0;"><div class="muted" style="font-size:11px;">ClusterIP Service</div><div class="mono truncate" style="font-weight:600; color:var(--teal);">${esc(st.serviceEndpoint)}</div></div>
             <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(st.serviceEndpoint)}');toast('Copied Service URL')">Copy</button>
           </div>` : ""}
-          ${m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
+          <div style="display:flex; gap:8px;">
+            ${m.spec?.smokeTest ? `<button class="btn btn-teal" style="flex:1;" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
+            <button class="btn btn-orange" style="flex:1;" onclick="closeDrawer();openBenchModal('${ns}','${name}')">Run Benchmark</button>
+          </div>
           <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted"><strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}</div>
           <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
             <button class="btn btn-danger btn-sm" onclick="deleteModel('${ns}','${name}')">Delete Model CR</button>
@@ -1296,10 +1476,516 @@
       } catch (e) { toast("Deploy failed: " + e.message); }
     }
 
+    // ---------------- BENCHMARKS & COMPARISON ----------------
+    function benchKey(b) { return `${b.metadata.namespace}/${b.metadata.name}`; }
+    function qColor(q) { if (q == null) return "var(--muted)"; return q >= 88 ? "var(--success)" : q >= 78 ? "var(--teal)" : "var(--warn)"; }
+
+    function setBenchSub(sub) {
+      state.benchSub = sub;
+      $("benchSubSeg").querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", (i === 0 && sub === "results") || (i === 1 && sub === "compare")));
+      $("benchResultsPane").classList.toggle("hidden", sub !== "results");
+      $("benchComparePane").classList.toggle("hidden", sub !== "compare");
+      if (sub === "compare") renderBenchCompare();
+    }
+    function toggleBenchSel(key, checked) {
+      if (checked) state.benchSel.add(key); else state.benchSel.delete(key);
+      if (!state.benchSel.has(state.benchBase)) state.benchBase = [...state.benchSel][0] || "";
+      renderBenchmarks();
+    }
+    function toggleBenchSelectAll(checked) {
+      const list = filteredBenchmarks();
+      list.forEach(b => {
+        const k = benchKey(b);
+        if (checked) state.benchSel.add(k); else state.benchSel.delete(k);
+      });
+      if (!state.benchSel.has(state.benchBase)) state.benchBase = [...state.benchSel][0] || "";
+      renderBenchmarks();
+    }
+    function clearBenchSel() { state.benchSel.clear(); state.benchBase = ""; renderBenchmarks(); }
+    async function deleteSelectedBenchmarks() {
+      const keys = [...state.benchSel];
+      if (!keys.length) return;
+      if (!confirm(`Delete ${keys.length} selected ModelBenchmark run${keys.length > 1 ? "s" : ""}?`)) return;
+      try {
+        await Promise.all(keys.map(k => {
+          const [ns, name] = k.split("/");
+          return api(`/api/v1/benchmarks/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "DELETE" });
+        }));
+        state.benchSel.clear(); state.benchBase = "";
+        toast(`Deleted ${keys.length} benchmark${keys.length > 1 ? "s" : ""}`);
+        await loadAll();
+      } catch (e) { toast("Bulk delete failed: " + e.message); }
+    }
+    function filteredBenchmarks() {
+      const hwF = $("benchHwFilter")?.value || "all";
+      const q = ($("benchSearch")?.value || "").trim().toLowerCase();
+      return state.benchmarks.filter(b => {
+        const hw = b.status?.hardware || {};
+        if (hwF !== "all" && hw.serverType !== hwF) return false;
+        if (q) {
+          const hay = `${b.spec?.modelRef||""} ${b.spec?.tag||""} ${hw.server||""} ${hw.hardwareLabel||""} ${b.metadata.name}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderBenchmarks() {
+      const list = filteredBenchmarks();
+      const selAll = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)));
+      const selComp = selAll.filter(b => b.status?.phase === "Succeeded");
+      $("benchSelCnt").textContent = selComp.length;
+
+      const chkAll = $("benchSelectAll");
+      if (chkAll) {
+        const visSelected = list.filter(b => state.benchSel.has(benchKey(b))).length;
+        chkAll.checked = list.length > 0 && visSelected === list.length;
+        chkAll.indeterminate = visSelected > 0 && visSelected < list.length;
+      }
+
+      if (selAll.length) {
+        $("benchCompareBar").classList.remove("hidden");
+        $("benchCompareTxt").textContent = `${selAll.length} selected (${selComp.length} comparable)`;
+        $("benchCompareChips").innerHTML = selAll.slice(0, 6).map(b => `<span class="tag" style="background:var(--surface);border:1px solid var(--border);">${esc(b.spec.modelRef)} <span class="muted">(${esc(b.status?.hardware?.server||"")})</span></span>`).join("") + (selAll.length > 6 ? `<span class="muted">+${selAll.length - 6} more</span>` : "");
+        $("delSelectedBenchBtn").textContent = `Delete Selected (${selAll.length})`;
+        $("goCompareBtn").disabled = selComp.length < 2;
+      } else {
+        $("benchCompareBar").classList.add("hidden");
+      }
+
+      $("benchBody").innerHTML = !list.length
+        ? `<tr><td colspan="10" style="text-align:center; padding:28px;" class="muted">No benchmarks saved yet. Click <strong>+ Run Benchmark</strong> to evaluate a model's quality and performance.</td></tr>`
+        : list.map(b => {
+          const k = benchKey(b), st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {};
+          const done = st.phase === "Succeeded", isSel = state.benchSel.has(k);
+          const hwBg = hw.serverType === "omlx" ? "var(--teal-soft)" : "var(--orange-soft)";
+          const hwFg = hw.serverType === "omlx" ? "var(--teal)" : "var(--orange)";
+          const cats = ql.categories ? Object.values(ql.categories) : [];
+          const qHtml = ql.totalCount ? `<div style="display:flex;align-items:center;gap:8px;"><span class="mono" style="font-weight:700;color:${qColor(ql.overallScore)};">${ql.overallScore.toFixed(1)}%</span><div class="cat-mini">${cats.map(c => `<div class="cat-bar" style="height:${Math.max(4,Math.round(c.score*0.18))}px;background:${qColor(c.score)};"></div>`).join("")}</div></div>` : `<span class="muted">—</span>`;
+          const statusHtml = st.phase === "Running"
+            ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
+            : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
+          return `<tr onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')" style="${isSel?'background:var(--teal-soft);':''}">
+            <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
+            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || b.spec?.suite || "standard")}</div></td>
+            <td><span class="tag mono" style="background:${hwBg};color:${hwFg};">${esc(hw.server || b.spec?.serverRef || "—")} · ${esc(hw.engine || "")}</span><div class="muted" style="font-size:11px;margin-top:2px;">${esc(hw.hardwareLabel || "")}</div></td>
+            <td>${qHtml}</td>
+            <td class="mono" style="font-weight:600;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) + " t/s" : "—"}</td>
+            <td class="mono">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) + " t/s" : "—"}</td>
+            <td class="mono">${p.ttftP50Ms ? `${p.ttftP50Ms.toFixed(0)} / ${(p.ttftP95Ms||0).toFixed(0)} ms` : "—"}</td>
+            <td class="mono">${hw.memoryGiB ? hw.memoryGiB.toFixed(1) + " GiB" : "—"}${p.efficiencyTokPerSecPerGiB ? `<div class="muted" style="font-size:11px;">${p.efficiencyTokPerSecPerGiB.toFixed(2)} t/s/GiB</div>` : ""}</td>
+            <td>${statusHtml}</td>
+            <td style="text-align:right;" onclick="event.stopPropagation()"><button class="btn btn-danger btn-sm" onclick="deleteBenchmark('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">Del</button></td>
+          </tr>`;
+        }).join("");
+      if (state.benchSub === "compare") renderBenchCompare();
+    }
+
+    const PARETO_AXES = [
+      { key: "toks1", title: "Decode Speed c=1 (tok/s)", unit: "tok/s", lowerBetter: false, get: b => b.status?.performance?.singleStreamTokPerSec || 0, fmt: v => v.toFixed(1) },
+      { key: "toksPeak", title: "Peak Throughput (tok/s)", unit: "tok/s", lowerBetter: false, get: b => b.status?.performance?.peakTokPerSec || 0, fmt: v => v.toFixed(0) },
+      { key: "eff", title: "Efficiency (tok/s per GiB)", unit: "t/s/GiB", lowerBetter: false, get: b => b.status?.performance?.efficiencyTokPerSecPerGiB || 0, fmt: v => v.toFixed(2) },
+      { key: "ttft", title: "TTFT p50 (ms — left is faster)", unit: "ms", lowerBetter: true, get: b => b.status?.performance?.ttftP50Ms || 0, fmt: v => v.toFixed(0) },
+    ];
+
+    function buildParetoSVG(done, xKey, opts = {}) {
+      const axis = PARETO_AXES.find(a => a.key === xKey) || PARETO_AXES[0];
+      if (!done.length) return `<div style="padding:18px;text-align:center;color:${opts.forPrint ? '#64748b' : 'var(--muted)'};font-size:12px;">No selected runs have both quality &amp; performance metrics.</div>`;
+      const W = opts.width || 800, H = opts.height || 260;
+      const P = { l: 48, r: 26, t: 18, b: 36 };
+      const cBorder = opts.forPrint ? "#e2e8f0" : "var(--border)";
+      const cMuted = opts.forPrint ? "#64748b" : "var(--muted)";
+      const cText = opts.forPrint ? "#0f172a" : "var(--text)";
+      const cSuccess = opts.forPrint ? "#059669" : "var(--success)";
+      const cTeal = opts.forPrint ? "#0d9488" : "var(--teal)";
+      const cOrange = opts.forPrint ? "#ea580c" : "var(--orange)";
+      const xs = done.map(axis.get), ys = done.map(b => b.status.quality.overallScore);
+      const minX = Math.min(...xs) * 0.85, maxX = Math.max(...xs) * 1.15 || 1;
+      const minY = Math.max(0, Math.min(...ys) - 8), maxY = Math.min(100, Math.max(...ys) + 5);
+      const sx = v => P.l + ((v - minX) / ((maxX - minX) || 1)) * (W - P.l - P.r);
+      const sy = v => H - P.b - ((v - minY) / ((maxY - minY) || 1)) * (H - P.t - P.b);
+      const pareto = done.filter(a => !done.some(b => b !== a && b.status.quality.overallScore >= a.status.quality.overallScore && (axis.lowerBetter ? axis.get(b) <= axis.get(a) : axis.get(b) >= axis.get(a)) && (b.status.quality.overallScore > a.status.quality.overallScore || axis.get(b) !== axis.get(a)))).sort((a,b) => sx(axis.get(a)) - sx(axis.get(b)));
+      const pPath = pareto.map((b, i) => `${i===0?'M':'L'}${sx(axis.get(b)).toFixed(1)},${sy(b.status.quality.overallScore).toFixed(1)}`).join(" ");
+      const yGrid = [0, 0.5, 1].map(f => {
+        const y = minY + f * (maxY - minY);
+        return `<line x1="${P.l}" y1="${sy(y).toFixed(1)}" x2="${W-P.r}" y2="${sy(y).toFixed(1)}" stroke="${cBorder}" stroke-dasharray="3,4"/><text x="${P.l-6}" y="${(sy(y)+4).toFixed(1)}" text-anchor="end" fill="${cMuted}" font-size="10" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">${y.toFixed(0)}%</text>`;
+      }).join("");
+      const xTicks = [0, 0.5, 1].map(f => {
+        const x = minX + f * (maxX - minX);
+        return `<text x="${sx(x).toFixed(1)}" y="${H-16}" text-anchor="middle" fill="${cMuted}" font-size="10" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">${axis.fmt(x)}</text>`;
+      }).join("");
+      const xLabel = `<text x="${((P.l + W - P.r) / 2).toFixed(1)}" y="${H-3}" text-anchor="middle" fill="${cMuted}" font-size="10">${esc(axis.title)}</text>`;
+      const pts = done.map(b => {
+        const cx = sx(axis.get(b)), cy = sy(b.status.quality.overallScore), isS = state.benchSel.has(benchKey(b));
+        const rad = Math.max(6, Math.min(14, Math.sqrt(b.status?.hardware?.memoryGiB || 10) * 1.9));
+        const col = b.status?.hardware?.serverType === "omlx" ? cTeal : cOrange;
+        const flipLeft = cx > W - P.r - 135;
+        const tx = flipLeft ? (cx - rad - 5) : (cx + rad + 5);
+        const anchor = flipLeft ? "end" : "start";
+        const clickAttr = opts.forPrint ? "" : ` style="cursor:pointer;" onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')"`;
+        return `<g${clickAttr}><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad.toFixed(1)}" fill="${col}" fill-opacity="${isS?0.9:0.45}" stroke="${isS?cText:col}" stroke-width="${isS?1.8:1}"/><text x="${tx.toFixed(1)}" y="${(cy+3.5).toFixed(1)}" text-anchor="${anchor}" fill="${cText}" font-size="${opts.forPrint?10:11}" font-weight="${isS?700:500}">${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</text></g>`;
+      }).join("");
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;${opts.forPrint?'':'max-height:280px;'}display:block;">${yGrid}${xTicks}${xLabel}${pareto.length > 1 ? `<path d="${pPath}" fill="none" stroke="${cSuccess}" stroke-width="2" stroke-dasharray="5,5" opacity="0.85"/>` : ""}${pts}</svg>`;
+    }
+
+    function renderBenchCompare() {
+      const sel = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      const pdfBtn = $("benchExportPdfBtn");
+      if (pdfBtn) pdfBtn.disabled = sel.length < 2;
+      if (sel.length < 2) {
+        $("benchVerdict").innerHTML = `Select at least <strong>2 completed benchmark runs</strong> in <strong>Saved Results</strong> to compare them side-by-side.`;
+        $("benchScatterHost").innerHTML = ""; $("benchMatrixHost").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = "";
+        return;
+      }
+      if (!sel.some(b => benchKey(b) === state.benchBase)) state.benchBase = benchKey(sel[0]);
+      const base = sel.find(b => benchKey(b) === state.benchBase);
+
+      const bestQ = sel.reduce((a, b) => ((b.status?.quality?.overallScore||0) > (a.status?.quality?.overallScore||0) ? b : a));
+      const bestC1 = sel.reduce((a, b) => ((b.status?.performance?.singleStreamTokPerSec||0) > (a.status?.performance?.singleStreamTokPerSec||0) ? b : a));
+      const bestPk = sel.reduce((a, b) => ((b.status?.performance?.peakTokPerSec||0) > (a.status?.performance?.peakTokPerSec||0) ? b : a));
+      $("benchVerdict").innerHTML = `<strong>Hardware &amp; Model Takeaway:</strong> <strong>${esc(bestQ.spec.modelRef)}</strong> (${esc(bestQ.status?.hardware?.server||"")}) leads quality (<strong>${(bestQ.status?.quality?.overallScore||0).toFixed(1)}%</strong>). For single-user latency, <strong>${esc(bestC1.spec.modelRef)}</strong> (${esc(bestC1.status?.hardware?.server||"")}) is fastest at <strong>${(bestC1.status?.performance?.singleStreamTokPerSec||0).toFixed(1)} tok/s</strong>. For batch concurrency, <strong>${esc(bestPk.spec.modelRef)}</strong> (${esc(bestPk.status?.hardware?.server||"")}) peaks at <strong>${(bestPk.status?.performance?.peakTokPerSec||0).toFixed(0)} tok/s</strong>.`;
+
+      // Scatter plot (selected runs only)
+      const xKey = $("benchXAxis").value;
+      const done = sel.filter(b => b.status?.quality?.totalCount > 0 && b.status?.performance?.singleStreamTokPerSec > 0);
+      $("benchScatterHost").innerHTML = buildParetoSVG(done, xKey, { width: 800, height: 260, forPrint: false });
+
+      // Delta matrix
+      $("benchBaselineSel").innerHTML = sel.map(b => `<option value="${esc(benchKey(b))}" ${benchKey(b)===state.benchBase?'selected':''}>${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</option>`).join("");
+      const allCatNames = [...new Set(sel.flatMap(b => Object.keys(b.status?.quality?.categories || {})))].sort();
+      const rows = [
+        { l: "Hardware", t: "text", fn: b => `${b.status?.hardware?.server||"—"} · ${b.status?.hardware?.hardwareLabel||""}` },
+        { l: "Auth Source", t: "text", fn: b => b.status?.hardware?.authSource || "—" },
+        { sec: "Performance" },
+        { l: "Decode (c=1)", fn: b => b.status?.performance?.singleStreamTokPerSec||0, u: " t/s", hi: true, d: 1 },
+        { l: "Peak Throughput", fn: b => b.status?.performance?.peakTokPerSec||0, u: " t/s", hi: true, d: 0 },
+        { l: "TTFT p50", fn: b => b.status?.performance?.ttftP50Ms||0, u: " ms", hi: false, d: 0 },
+        { l: "Memory", fn: b => b.status?.hardware?.memoryGiB||0, u: " GiB", hi: false, d: 1 },
+        { l: "Efficiency", fn: b => b.status?.performance?.efficiencyTokPerSecPerGiB||0, u: " t/s/GiB", hi: true, d: 2 },
+        { sec: "Quality (%)" },
+        { l: "Overall Quality", fn: b => b.status?.quality?.overallScore||0, u: "%", hi: true, d: 1 },
+        ...allCatNames.map(c => ({ l: c.toUpperCase(), fn: b => b.status?.quality?.categories?.[c]?.score ?? 0, u: "%", hi: true, d: 1 })),
+      ];
+      $("benchMatrixHost").innerHTML = `<table><thead><tr><th>Metric</th>${sel.map(b => `<th><div>${esc(b.spec.modelRef)}</div><div class="muted mono" style="font-weight:400;text-transform:none;">${esc(b.status?.hardware?.server||"")}${benchKey(b)===state.benchBase?' · BASELINE':''}</div></th>`).join("")}</tr></thead><tbody>${rows.map(r => {
+        if (r.sec) return `<tr><td colspan="${sel.length+1}" style="background:var(--surface-alt);font-size:11px;font-weight:700;color:var(--teal);text-transform:uppercase;padding:6px 12px;">${r.sec}</td></tr>`;
+        if (r.t === "text") return `<tr><td class="muted" style="font-size:12px;">${r.l}</td>${sel.map(b => `<td style="font-size:12px;">${esc(r.fn(b))}</td>`).join("")}</tr>`;
+        const vals = sel.map(r.fn), best = r.hi ? Math.max(...vals) : Math.min(...vals.filter(v => v > 0));
+        const bv = r.fn(base);
+        return `<tr><td style="font-size:12px;font-weight:500;">${r.l}</td>${sel.map(b => {
+          const v = r.fn(b), isBest = v > 0 && v === best;
+          let dHtml = `<span class="delta-eq">baseline</span>`;
+          if (benchKey(b) !== state.benchBase && bv > 0 && v > 0) {
+            const pct = ((v - bv) / bv) * 100;
+            const cls = (r.hi ? pct > 0.5 : pct < -0.5) ? "delta-pos" : (r.hi ? pct < -0.5 : pct > 0.5) ? "delta-neg" : "delta-eq";
+            dHtml = `<span class="${cls}">${pct > 0 ? "+" : ""}${pct.toFixed(1)}%</span>`;
+          }
+          return `<td class="mono ${isBest?'winner-cell':''}"><div style="font-weight:${isBest?700:500};">${v ? v.toFixed(r.d) + r.u : "—"}</div><div>${dHtml}</div></td>`;
+        }).join("")}</tr>`;
+      }).join("")}</tbody></table>`;
+
+      // Prompt diff selector
+      const allCases = [];
+      const seen = new Set();
+      sel.forEach(b => (b.status?.quality?.cases || []).forEach(c => { if (!seen.has(c.id)) { seen.add(c.id); allCases.push(c); } }));
+      $("benchPromptSel").innerHTML = allCases.map(c => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join("") || `<option value="">No quality cases</option>`;
+      renderBenchPromptDiff();
+    }
+
+    function renderBenchPromptDiff() {
+      const sel = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      const cid = $("benchPromptSel").value;
+      if (!cid || !sel.length) { $("benchPromptMeta").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = ""; return; }
+      const refCase = sel.map(b => (b.status?.quality?.cases || []).find(c => c.id === cid)).find(Boolean);
+      $("benchPromptMeta").innerHTML = refCase ? `<div><strong>Prompt:</strong> <span class="mono">${esc(refCase.prompt)}</span></div><div class="muted" style="margin-top:4px;"><strong>Check:</strong> ${esc(refCase.check)}</div>` : "";
+      $("benchPromptDiffGrid").innerHTML = sel.map(b => {
+        const c = (b.status?.quality?.cases || []).find(x => x.id === cid);
+        if (!c) return `<div class="card" style="padding:12px;" class="muted">${esc(b.spec.modelRef)}: not run</div>`;
+        return `<div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div><strong style="font-size:13px;">${esc(b.spec.modelRef)}</strong><div class="muted mono" style="font-size:11px;">${esc(b.status?.hardware?.server||"")} · ${c.latencyMs}ms · ${c.outputTokens} tok</div></div>
+            <span class="badge" style="background:${c.passed?'var(--success-soft)':'var(--err-soft)'};color:${c.passed?'var(--success)':'var(--err)'};">${c.passed?'PASS':'FAIL'}</span>
+          </div>
+          <pre class="log-box mono" style="max-height:200px;">${esc(c.error || c.response || "(empty)")}</pre>
+        </div>`;
+      }).join("");
+    }
+
+    function exportBenchComparePDF() {
+      const sel = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      if (sel.length < 2) { toast("Select at least 2 completed benchmark runs to export"); return; }
+      const base = sel.find(b => benchKey(b) === state.benchBase) || sel[0];
+      const done = sel.filter(b => b.status?.quality?.totalCount > 0 && b.status?.performance?.singleStreamTokPerSec > 0);
+      const now = new Date();
+      const dateStamp = now.toISOString().slice(0, 10);
+      const timeLabel = now.toLocaleString();
+      const verdictHtml = $("benchVerdict").innerHTML;
+      const matrixHtml = $("benchMatrixHost").innerHTML;
+
+      // Build all 4 Pareto Frontier charts in a 2x2 grid
+      const paretoGridHtml = PARETO_AXES.map(ax => `
+        <div class="chart-card">
+          <div class="chart-title">${esc(ax.title)}</div>
+          ${buildParetoSVG(done, ax.key, { width: 520, height: 215, forPrint: true })}
+        </div>`).join("");
+
+      // Collect all quality prompt cases across selected runs
+      const allCases = [];
+      const seen = new Set();
+      sel.forEach(b => (b.status?.quality?.cases || []).forEach(c => { if (!seen.has(c.id)) { seen.add(c.id); allCases.push(c); } }));
+      const clipTxt = (s, max = 1200) => {
+        const str = String(s || "(empty)");
+        return str.length > max ? str.slice(0, max) + "\n… [truncated]" : str;
+      };
+      const cols = Math.min(sel.length, 4);
+      const promptDiffHtml = allCases.length ? `
+        <div class="section page-break">
+          <div class="sec-head">
+            <div>
+              <h2>3. Quality Prompt Output Diff (${allCases.length} cases)</h2>
+              <div class="sec-sub">Deterministic pass/fail grading and raw model outputs side-by-side across all selected runs.</div>
+            </div>
+            <div class="summary-pills">
+              ${sel.map(b => {
+                const q = b.status?.quality || {};
+                return `<span class="pill"><strong>${esc(b.spec.modelRef)}</strong>: ${q.passedCount||0}/${q.totalCount||0} (${(q.overallScore||0).toFixed(1)}%)</span>`;
+              }).join("")}
+            </div>
+          </div>
+          ${allCases.map((ref, idx) => `
+            <div class="prompt-card">
+              <div class="prompt-head">
+                <span class="prompt-num">#${idx + 1}</span>
+                <strong>${esc(ref.title)}</strong>
+                ${ref.category ? `<span class="cat-tag">${esc(ref.category)}</span>` : ""}
+              </div>
+              <div class="prompt-meta">
+                <div><strong>Prompt:</strong> <span class="mono">${esc(clipTxt(ref.prompt, 500))}</span></div>
+                <div style="margin-top:3px;color:#475569;"><strong>Check:</strong> ${esc(ref.check || "—")}</div>
+              </div>
+              <div class="diff-row" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));">
+                ${sel.map(b => {
+                  const c = (b.status?.quality?.cases || []).find(x => x.id === ref.id);
+                  if (!c) return `<div class="diff-cell"><div class="diff-cell-head"><strong>${esc(b.spec.modelRef)}</strong><span class="badge badge-na">N/A</span></div><div class="muted">Not run</div></div>`;
+                  return `<div class="diff-cell">
+                    <div class="diff-cell-head">
+                      <div>
+                        <div class="diff-model">${esc(b.spec.modelRef)}</div>
+                        <div class="diff-sub mono">${esc(b.status?.hardware?.server||"")} · ${c.latencyMs}ms · ${c.outputTokens} tok</div>
+                      </div>
+                      <span class="badge ${c.passed ? 'badge-pass' : 'badge-fail'}">${c.passed ? 'PASS' : 'FAIL'}</span>
+                    </div>
+                    <pre class="diff-pre mono">${esc(clipTxt(c.error || c.response || "(empty)"))}</pre>
+                  </div>`;
+                }).join("")}
+              </div>
+            </div>`).join("")}
+        </div>` : "";
+
+      const reportHtml = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8" />
+<title>KubeOcto Benchmark Comparison Report — ${dateStamp}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; color: #0f172a; background: #ffffff; font-size: 11px; line-height: 1.4; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  .header { background: #0b1220; color: #f8fafc; padding: 14px 18px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 3px solid #14b8a6; }
+  .header h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+  .header .sub { color: #94a3b8; font-size: 11px; margin-top: 2px; }
+  .header-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 56%; }
+  .hchip { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); color: #e2e8f0; padding: 3px 8px; border-radius: 999px; font-size: 10px; white-space: nowrap; }
+  .hchip.base { border-color: #14b8a6; color: #5eead4; }
+  .verdict { margin-top: 10px; padding: 9px 12px; background: #f0fdfa; border: 1px solid #99f6e4; border-left: 4px solid #0d9488; border-radius: 7px; font-size: 11px; color: #134e4a; }
+  .section { margin-top: 14px; }
+  .page-break { page-break-before: always; break-before: page; }
+  .sec-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+  h2 { margin: 0; font-size: 13.5px; font-weight: 700; color: #0f172a; }
+  .sec-sub { color: #64748b; font-size: 10.5px; margin-top: 1px; }
+  .legend { display: flex; align-items: center; gap: 12px; font-size: 10px; color: #475569; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .pareto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .chart-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; background: #ffffff; break-inside: avoid; }
+  .chart-title { font-size: 11px; font-weight: 700; color: #1e293b; margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 10.5px; border: 1px solid #e2e8f0; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: #f8fafc; color: #334155; text-align: left; padding: 7px 9px; border-bottom: 1.5px solid #cbd5e1; font-weight: 700; font-size: 10.5px; }
+  td { padding: 6px 9px; border-bottom: 1px solid #e2e8f0; vertical-align: top; color: #0f172a; }
+  .muted { color: #64748b; }
+  .winner-cell { background: #ecfdf5 !important; }
+  .delta-pos { color: #059669; font-weight: 600; font-size: 9.5px; }
+  .delta-neg { color: #dc2626; font-weight: 600; font-size: 9.5px; }
+  .delta-eq { color: #64748b; font-size: 9.5px; }
+  .summary-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 2px 8px; font-size: 10px; color: #334155; }
+  .prompt-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; margin-bottom: 9px; break-inside: avoid; background: #ffffff; }
+  .prompt-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; margin-bottom: 5px; }
+  .prompt-num { background: #0f172a; color: #fff; font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+  .cat-tag { background: #f1f5f9; color: #475569; font-size: 9.5px; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; font-weight: 600; }
+  .prompt-meta { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; font-size: 10px; margin-bottom: 7px; }
+  .diff-row { display: grid; gap: 7px; }
+  .diff-cell { border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; background: #ffffff; min-width: 0; }
+  .diff-cell-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; margin-bottom: 5px; }
+  .diff-model { font-weight: 700; font-size: 10.5px; color: #0f172a; word-break: break-word; }
+  .diff-sub { font-size: 9px; color: #64748b; }
+  .badge { font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+  .badge-pass { background: #dcfce7; color: #166534; }
+  .badge-fail { background: #fee2e2; color: #991b1b; }
+  .badge-na { background: #f1f5f9; color: #64748b; }
+  .diff-pre { margin: 0; padding: 5px 6px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 9px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; color: #1e293b; }
+</style></head><body>
+  <div class="header">
+    <div>
+      <h1>KubeOcto · Benchmark Comparison Report</h1>
+      <div class="sub">Generated ${esc(timeLabel)} · Comparing ${sel.length} runs · Baseline: ${esc(base.spec.modelRef)} (${esc(base.status?.hardware?.server||"")})</div>
+    </div>
+    <div class="header-chips">
+      ${sel.map(b => `<span class="hchip ${benchKey(b)===benchKey(base)?'base':''}">${esc(b.spec.modelRef)} · ${esc(b.status?.hardware?.server||"")}${benchKey(b)===benchKey(base)?' (BASE)':''}</span>`).join("")}
+    </div>
+  </div>
+  <div class="verdict">${verdictHtml}</div>
+  <div class="section">
+    <div class="sec-head">
+      <div>
+        <h2>1. Quality vs. Performance Trade-off (Pareto Frontier — All 4 Views)</h2>
+        <div class="sec-sub">Top-right is ideal (top-left for TTFT). Bubble size reflects memory footprint (GiB); dashed green line marks the Pareto frontier.</div>
+      </div>
+      <div class="legend">
+        <span><span class="dot" style="background:#0d9488;"></span>Apple Silicon (oMLX)</span>
+        <span><span class="dot" style="background:#ea580c;"></span>Kubernetes GPU</span>
+        <span><span class="dot" style="background:#059669;"></span>Pareto Frontier</span>
+      </div>
+    </div>
+    <div class="pareto-grid">${paretoGridHtml}</div>
+  </div>
+  <div class="section page-break">
+    <div class="sec-head">
+      <div>
+        <h2>2. Side-by-Side Comparison Matrix</h2>
+        <div class="sec-sub">Deltas calculated against baseline (${esc(base.spec.modelRef)} · ${esc(base.status?.hardware?.server||"")}). Green cells highlight the winner per row.</div>
+      </div>
+    </div>
+    ${matrixHtml.replaceAll("var(--surface-alt)", "#f1f5f9").replaceAll("var(--teal)", "#0f766e")}
+  </div>
+  ${promptDiffHtml}
+</body></html>`;
+
+      const prevTitle = document.title;
+      document.title = `kubeocto-benchmark-compare-${dateStamp}`;
+      const iframe = document.createElement("iframe");
+      iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+      document.body.appendChild(iframe);
+      const cleanup = () => {
+        document.title = prevTitle;
+        setTimeout(() => { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); }, 1000);
+      };
+      iframe.onload = () => {
+        try {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.onafterprint = cleanup;
+          iframe.contentWindow.print();
+        } catch (e) {
+          toast("PDF export failed: " + e.message);
+          cleanup();
+        }
+      };
+      const doc = iframe.contentWindow.document;
+      doc.open();
+      doc.write(reportHtml);
+      doc.close();
+    }
+
+    function openBenchDrawer(ns, name) {
+      state.drawerKind = "benchmark"; state.selected = { ns, name };
+      $("drawerCloneBtn").classList.add("hidden");
+      $("backdrop").classList.add("open"); $("drawer").classList.add("open");
+      renderDrawer();
+    }
+    function renderBenchmarkDrawer(body, tabsBar) {
+      const b = state.benchmarks.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
+      if (!b) return;
+      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {};
+      $("drawerTitle").textContent = `${b.spec.modelRef} — ${hw.server || ""}`;
+      $("drawerSub").textContent = `ModelBenchmark/${b.metadata.name} · ${hw.hardwareLabel || ""}`;
+      tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Results &amp; Breakdown</button></nav>`;
+      const maxT = Math.max(...(p.levels || []).map(l => l.totalTokPerSec || 0), 1);
+      body.innerHTML = `
+        <div class="grid-3">
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Quality</div><div class="mono" style="font-size:18px;font-weight:700;color:${qColor(ql.overallScore)};">${ql.totalCount ? ql.overallScore.toFixed(1) + "%" : "—"}</div></div>
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Decode (c=1)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) : "—"}</div></div>
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak (t/s)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) : "—"}</div></div>
+        </div>
+        ${st.message && st.phase === "Failed" ? `<div class="card" style="padding:10px;background:var(--err-soft);color:var(--err);font-size:12px;">${esc(st.message)}</div>` : ""}
+        ${(p.levels || []).length ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Concurrency Scaling</strong>${p.levels.map(l => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;"><span class="muted mono">c=${l.concurrency} (${l.completed} ok, ${l.errors} err)</span><span class="mono" style="font-weight:600;">${l.totalTokPerSec.toFixed(1)} t/s · TTFT ${l.ttftP50Ms.toFixed(0)}ms</span></div><div class="bar-track" style="width:100%;height:7px;"><div class="bar-fill" style="width:${Math.round((l.totalTokPerSec/maxT)*100)}%;background:var(--teal);"></div></div></div>`).join("")}</div>` : ""}
+        ${ql.categories ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Quality Categories (${ql.passedCount}/${ql.totalCount})</strong>${Object.entries(ql.categories).map(([k, v]) => `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;"><span>${esc(k)} (${v.passed}/${v.total})</span><div style="display:flex;align-items:center;gap:8px;"><div class="bar-track" style="width:110px;"><div class="bar-fill" style="width:${v.score}%;background:${qColor(v.score)};"></div></div><span class="mono" style="width:38px;text-align:right;font-weight:600;">${v.score.toFixed(0)}%</span></div></div>`).join("")}</div>` : ""}
+        <div class="muted mono" style="font-size:11px;">Endpoint: ${esc(hw.endpoint || "—")}<br/>Auth: ${esc(hw.authSource || "—")}<br/>Duration: ${esc(st.duration || "—")}</div>`;
+    }
+
+    function syncBenchSuiteUI() {
+      const isLm = $("bmSuite").value === "lm-eval";
+      $("bmLmEvalBox").classList.toggle("hidden", !isLm);
+    }
+    function openBenchModal(prefillNs = "", prefillModel = "") {
+      const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
+      $("bmTargetNs").textContent = `target namespace: ${targetNs}`;
+      const mdls = state.models.filter(m => targetNs === "all" || m.metadata.namespace === targetNs);
+      $("bmModel").innerHTML = mdls.map(m => `<option value="${esc(m.metadata.namespace)}/${esc(m.metadata.name)}">${esc(m.metadata.name)} (${esc(m.spec?.engine||"")})</option>`).join("") || `<option value="">No models</option>`;
+      if (prefillNs && prefillModel) $("bmModel").value = `${prefillNs}/${prefillModel}`;
+      syncBenchModalModel(); syncBenchSuiteUI();
+      $("benchModalWrap").classList.add("open");
+    }
+    function closeBenchModal() { $("benchModalWrap").classList.remove("open"); }
+    function syncBenchModalModel() {
+      const val = $("bmModel").value;
+      const m = state.models.find(x => `${x.metadata.namespace}/${x.metadata.name}` === val);
+      const srvs = m ? modelServers(m) : [];
+      $("bmServer").innerHTML = srvs.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("") || `<option value="">auto</option>`;
+      let authTxt = "Auth: open endpoint (no Secret required).";
+      if (m?.spec?.smokeTest?.authSecretRef?.name) authTxt = `Auth auto-reused from Model/smokeTest (${m.spec.smokeTest.authSecretRef.name}).`;
+      else if (m?.spec?.engine === "omlx") authTxt = `Auth auto-reused from ModelServer (${srvs[0] || "omlx"}).`;
+      $("bmAuthNote").textContent = authTxt;
+    }
+    async function submitBenchmark() {
+      const val = $("bmModel").value;
+      if (!val) return toast("Select a model first");
+      const [ns, modelRef] = val.split("/");
+      const suite = $("bmSuite").value;
+      const conc = $("bmConc").value.split(",").map(x => Number(x.trim())).filter(n => n > 0);
+      const cats = Array.from(document.querySelectorAll(".bm-cat:checked")).map(c => c.value);
+      const lmTasks = Array.from(document.querySelectorAll(".bm-lmtask:checked")).map(c => c.value);
+      try {
+        await api("/api/v1/benchmarks", {
+          method: "POST",
+          body: JSON.stringify({
+            namespace: ns, modelRef, serverRef: $("bmServer").value, suite, tag: $("bmTag").value.trim(),
+            concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
+            requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
+            depth: suite === "deep" ? "deep" : suite === "quick" ? "quick" : "standard",
+            categories: cats,
+            lmEvalTasks: lmTasks,
+            lmEvalLimit: Number($("bmLmLimit").value) || 0,
+            lmEvalCachePVC: $("bmLmPvc").value.trim(),
+            lmEvalImage: $("bmLmImg").value.trim(),
+            includePerf: $("bmLmPerf").checked,
+          }),
+        });
+        closeBenchModal(); switchTab("benchmarks"); setBenchSub("results"); await loadAll();
+        toast(`Started ${suite} benchmark for ${modelRef}`);
+      } catch (e) { toast("Benchmark failed: " + e.message); }
+    }
+    async function deleteBenchmark(ns, name) {
+      if (!confirm(`Delete ModelBenchmark ${ns}/${name}?`)) return;
+      try {
+        await api(`/api/v1/benchmarks/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "DELETE" });
+        state.benchSel.delete(`${ns}/${name}`);
+        toast(`Deleted ModelBenchmark/${name}`); await loadAll();
+      } catch (e) { toast("Delete failed: " + e.message); }
+    }
+
     function switchTab(tab) {
       state.tab = tab;
       document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
+      ["models", "servers", "benchmarks", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
     }
     function filterServer(name) { state.server = name; $("serverFilter").value = name; switchTab("models"); renderModels(); }
 

@@ -128,6 +128,23 @@ func TestUIServerEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/v1/activity/logs failed: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// 8. Benchmarks CRUD
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/benchmarks", bytes.NewBufferString(`{"namespace":"models","name":"bench-qwen","modelRef":"qwen3-8b","serverRef":"mac-1","suite":"quick","tag":"mlx-4bit"}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/benchmarks failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/benchmarks?namespace=models", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"bench-qwen"`) {
+		t.Fatalf("GET /api/v1/benchmarks failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/benchmarks/models/bench-qwen", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/benchmarks failed: %d", rec.Code)
+	}
+
 	// 7. Delete model & server
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/models/models/yaml-test", nil))

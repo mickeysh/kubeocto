@@ -101,6 +101,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/v1/activity/logs", s.handleActivityLogs)
 
+	mux.HandleFunc("GET /api/v1/benchmarks", s.handleListBenchmarks)
+	mux.HandleFunc("POST /api/v1/benchmarks", s.handleCreateBenchmark)
+	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)
+
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
@@ -112,7 +116,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	v := s.Version
 	if v == "" {
-		v = "v0.2.4"
+		v = "v0.3.0"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": v})
 }
@@ -1133,6 +1137,65 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var bms v1alpha1.ModelBenchmarkList
+	if err := s.Client.List(r.Context(), &bms, opts...); err == nil {
+		for _, b := range bms.Items {
+			phase := b.Status.Phase
+			if phase == "" {
+				phase = "Pending"
+			}
+			kind := "teal"
+			if phase == "Succeeded" {
+				kind = "success"
+			} else if phase == "Failed" {
+				kind = "orange"
+			}
+			ts := b.CreationTimestamp.Time
+			if b.Status.CompletedAt != nil && !b.Status.CompletedAt.IsZero() {
+				ts = b.Status.CompletedAt.Time
+			} else if b.Status.StartedAt != nil && !b.Status.StartedAt.IsZero() {
+				ts = b.Status.StartedAt.Time
+			}
+			srvLbl := b.Spec.ServerRef
+			if b.Status.Hardware != nil && b.Status.Hardware.Server != "" {
+				srvLbl = b.Status.Hardware.Server
+			}
+			if srvLbl == "" {
+				srvLbl = b.Spec.Suite
+			}
+			detail := b.Status.Message
+			if phase == "Running" && b.Status.CurrentStep != "" {
+				detail = fmt.Sprintf("%d%% — %s", b.Status.Progress, b.Status.CurrentStep)
+			} else if phase == "Succeeded" {
+				var parts []string
+				if b.Status.Quality != nil && b.Status.Quality.TotalCount > 0 {
+					parts = append(parts, fmt.Sprintf("Quality %.1f%%", b.Status.Quality.OverallScore))
+				}
+				if b.Status.Performance != nil && b.Status.Performance.SingleStreamTokPerSec > 0 {
+					parts = append(parts, fmt.Sprintf("%.1f tok/s (peak %.0f)", b.Status.Performance.SingleStreamTokPerSec, b.Status.Performance.PeakTokPerSec))
+				}
+				if b.Status.Duration != "" {
+					parts = append(parts, b.Status.Duration)
+				}
+				if len(parts) > 0 {
+					detail = strings.Join(parts, " · ")
+				}
+			}
+			items = append(items, activityEntry{
+				Time:      ts.UTC().Format(time.RFC3339),
+				Type:      kind,
+				Kind:      "ModelBenchmark",
+				Namespace: b.Namespace,
+				Name:      b.Name,
+				Reason:    "Benchmark" + phase,
+				Phase:     phase,
+				Title:     fmt.Sprintf("Benchmark %s · %s (%s)", phase, b.Spec.ModelRef, srvLbl),
+				Detail:    detail,
+				sortTime:  ts,
+			})
+		}
+	}
+
 	sort.Slice(items, func(i, j int) bool { return items[i].sortTime.After(items[j].sortTime) })
 	if len(items) > 40 {
 		items = items[:40]
@@ -1223,12 +1286,103 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 		resp["engine"] = string(srv.Spec.Type)
 		resp["conditions"] = srv.Status.Conditions
 		resp["address"] = srv.Status.Address
+	case "ModelBenchmark":
+		var b v1alpha1.ModelBenchmark
+		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &b); err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		resp["phase"] = b.Status.Phase
+		resp["engine"] = b.Spec.Suite
+		jobName := "lmeval-" + strings.ReplaceAll(b.Name, ".", "-")
+		if len(jobName) > 63 {
+			jobName = strings.TrimRight(jobName[:63], "-")
+		}
+		involvedNames[jobName] = true
+		deployNames = append(deployNames, jobName)
+
+		// Fetch any pods belonging to this benchmark Job (e.g. lm-eval Job pod).
+		var bPods corev1.PodList
+		var bPodLogs []activityPodLog
+		if err := s.Client.List(ctx, &bPods, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/benchmark": b.Name}); err == nil {
+			for _, p := range bPods.Items {
+				involvedNames[p.Name] = true
+				var restarts int32
+				for _, cs := range p.Status.ContainerStatuses {
+					restarts += cs.RestartCount
+				}
+				pl := activityPodLog{
+					Pod:        p.Name,
+					Deployment: jobName,
+					Node:       p.Spec.NodeName,
+					Phase:      string(p.Status.Phase),
+					Restarts:   restarts,
+					Previous:   previous && restarts > 0,
+				}
+				if s.KubeClient != nil {
+					opts := &corev1.PodLogOptions{TailLines: &tailLines, Previous: pl.Previous}
+					if len(p.Spec.Containers) > 0 {
+						opts.Container = p.Spec.Containers[0].Name
+					}
+					stream, err := s.KubeClient.CoreV1().Pods(ns).GetLogs(p.Name, opts).Stream(ctx)
+					if err != nil {
+						pl.Error = err.Error()
+					} else {
+						raw, _ := io.ReadAll(io.LimitReader(stream, 128*1024))
+						_ = stream.Close()
+						pl.Logs = string(raw)
+					}
+				}
+				bPodLogs = append(bPodLogs, pl)
+			}
+		}
+		// For built-in Go benchmarks without a K8s Job pod, synthesize a clear execution log.
+		if len(bPodLogs) == 0 {
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "ModelBenchmark: %s/%s (suite=%s, phase=%s, progress=%d%%)\n", b.Namespace, b.Name, b.Spec.Suite, b.Status.Phase, b.Status.Progress)
+			if b.Status.Hardware != nil {
+				fmt.Fprintf(&sb, "Target: %s on %s (%s)\nEndpoint: %s | Auth: %s\n", b.Status.Hardware.ModelID, b.Status.Hardware.Server, b.Status.Hardware.HardwareLabel, b.Status.Hardware.Endpoint, b.Status.Hardware.AuthSource)
+			}
+			if b.Status.CurrentStep != "" {
+				fmt.Fprintf(&sb, "Current step: %s\n", b.Status.CurrentStep)
+			}
+			if b.Status.Message != "" {
+				fmt.Fprintf(&sb, "Message: %s\n", b.Status.Message)
+			}
+			if b.Status.Performance != nil {
+				sb.WriteString("\n--- Performance Sweep ---\n")
+				for _, l := range b.Status.Performance.Levels {
+					fmt.Fprintf(&sb, "c=%d: total=%.1f tok/s | single=%.1f tok/s | TTFT p50=%.0fms p95=%.0fms | ok=%d err=%d\n",
+						l.Concurrency, l.TotalTokPerS, l.SingleTokPerS, l.TTFTP50Ms, l.TTFTP95Ms, l.Completed, l.Errors)
+				}
+			}
+			if b.Status.Quality != nil && len(b.Status.Quality.Cases) > 0 {
+				fmt.Fprintf(&sb, "\n--- Quality Cases (%.1f%%: %d/%d) ---\n", b.Status.Quality.OverallScore, b.Status.Quality.PassedCount, b.Status.Quality.TotalCount)
+				for _, c := range b.Status.Quality.Cases {
+					mark := "PASS"
+					if !c.Passed {
+						mark = "FAIL"
+					}
+					fmt.Fprintf(&sb, "[%s] (%s) %s (%dms)\n", mark, c.Category, c.Title, c.LatencyMs)
+					if c.Error != "" {
+						fmt.Fprintf(&sb, "       error: %s\n", c.Error)
+					}
+				}
+			}
+			bPodLogs = append(bPodLogs, activityPodLog{
+				Pod:   "in-controller-runner",
+				Phase: b.Status.Phase,
+				Logs:  sb.String(),
+			})
+		}
+		resp["pods"] = bPodLogs
 	default:
 		writeErr(w, http.StatusBadRequest, "unsupported kind")
 		return
 	}
 
-	// Collect backing pods for Kubernetes deployments
+	// Collect backing pods for Kubernetes deployments (skip if already populated by ModelBenchmark)
+	if existingPods, ok := resp["pods"].([]activityPodLog); !ok || len(existingPods) == 0 {
 	var podLogs []activityPodLog
 	seenPod := map[string]bool{}
 	for _, depName := range deployNames {
@@ -1290,6 +1444,7 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(podLogs, func(i, j int) bool { return podLogs[i].Pod < podLogs[j].Pod })
 	resp["pods"] = podLogs
+	}
 
 	// Collect Kubernetes Events for the resource, its deployments, ReplicaSets, and pods
 	var evList corev1.EventList
@@ -1334,6 +1489,138 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// ============================================================================
+// Model Benchmarks CRUD
+// ============================================================================
+
+func (s *Server) handleListBenchmarks(w http.ResponseWriter, r *http.Request) {
+	ns := r.URL.Query().Get("namespace")
+	var list v1alpha1.ModelBenchmarkList
+	var opts []client.ListOption
+	if ns != "" && ns != "all" {
+		opts = append(opts, client.InNamespace(ns))
+	}
+	if err := s.Client.List(r.Context(), &list, opts...); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	sort.Slice(list.Items, func(i, j int) bool {
+		return list.Items[i].CreationTimestamp.After(list.Items[j].CreationTimestamp.Time)
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"items": list.Items})
+}
+
+type createBenchmarkRequest struct {
+	Namespace      string   `json:"namespace"`
+	Name           string   `json:"name,omitempty"`
+	ModelRef       string   `json:"modelRef"`
+	ServerRef      string   `json:"serverRef,omitempty"`
+	Suite          string   `json:"suite,omitempty"`
+	Tag            string   `json:"tag,omitempty"`
+	Concurrency    []int    `json:"concurrency,omitempty"`
+	PromptTokens   int      `json:"promptTokens,omitempty"`
+	OutputTokens   int      `json:"outputTokens,omitempty"`
+	ReqsPerLevel   int      `json:"requestsPerLevel,omitempty"`
+	WarmupRequests int      `json:"warmupRequests,omitempty"`
+	Depth          string   `json:"depth,omitempty"`
+	Categories     []string `json:"categories,omitempty"`
+	ContextLengths []int    `json:"contextLengths,omitempty"`
+	LMEvalTasks    []string `json:"lmEvalTasks,omitempty"`
+	LMEvalLimit    int      `json:"lmEvalLimit,omitempty"`
+	LMEvalImage    string   `json:"lmEvalImage,omitempty"`
+	LMEvalCachePVC string   `json:"lmEvalCachePVC,omitempty"`
+	IncludePerf    *bool    `json:"includePerf,omitempty"`
+}
+
+func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
+	var req createBenchmarkRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Namespace == "" || req.ModelRef == "" {
+		writeErr(w, http.StatusBadRequest, "namespace and modelRef are required")
+		return
+	}
+	suite := req.Suite
+	if suite == "" {
+		suite = "standard"
+	}
+	name := req.Name
+	if name == "" {
+		base := strings.ToLower(strings.ReplaceAll(req.ModelRef, ".", "-"))
+		if req.ServerRef != "" {
+			base += "-" + strings.ToLower(strings.ReplaceAll(req.ServerRef, ".", "-"))
+		}
+		if len(base) > 42 {
+			base = base[:42]
+		}
+		base = strings.TrimRight(base, "-")
+		name = fmt.Sprintf("%s-%s", base, time.Now().UTC().Format("0102-150405"))
+	}
+
+	b := &v1alpha1.ModelBenchmark{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: req.Namespace,
+		},
+		Spec: v1alpha1.ModelBenchmarkSpec{
+			ModelRef:  req.ModelRef,
+			ServerRef: req.ServerRef,
+			Suite:     suite,
+			Tag:       req.Tag,
+		},
+	}
+	if len(req.Concurrency) > 0 || req.PromptTokens > 0 || req.OutputTokens > 0 || req.ReqsPerLevel > 0 {
+		b.Spec.Performance = &v1alpha1.BenchmarkPerfSpec{
+			Concurrency:      req.Concurrency,
+			PromptTokens:     req.PromptTokens,
+			OutputTokens:     req.OutputTokens,
+			RequestsPerLevel: req.ReqsPerLevel,
+			WarmupRequests:   req.WarmupRequests,
+		}
+	}
+	if req.Depth != "" || len(req.Categories) > 0 || len(req.ContextLengths) > 0 {
+		b.Spec.Quality = &v1alpha1.BenchmarkQualitySpec{
+			Depth:          req.Depth,
+			Categories:     req.Categories,
+			ContextLengths: req.ContextLengths,
+		}
+	}
+	if suite == "lm-eval" {
+		b.Spec.LMEval = &v1alpha1.BenchmarkLMEvalSpec{
+			Tasks:       req.LMEvalTasks,
+			Limit:       req.LMEvalLimit,
+			Image:       req.LMEvalImage,
+			CachePVC:    req.LMEvalCachePVC,
+			IncludePerf: req.IncludePerf,
+		}
+		if b.Spec.Timeout == "" {
+			b.Spec.Timeout = "2h"
+		}
+	}
+
+	if err := s.Client.Create(r.Context(), b); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, b)
+}
+
+func (s *Server) handleDeleteBenchmark(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var b v1alpha1.ModelBenchmark
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &b); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err := s.Client.Delete(r.Context(), &b); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 }
 
 func decodeJSON(r io.Reader, out any) error {

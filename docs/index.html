@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KubeOcto v0.3.0 — Documentation</title>
+  <link rel="icon" href="assets/favicon.ico" />
+  <style>
+    :root {
+      --bg: #F5F7FA; --surface: #FFFFFF; --surface-alt: #EEF2F7; --border: #DCE3EE;
+      --text: #181F36; --muted: #5A6785; --teal: #2A929D; --teal-dark: #20757E; --teal-soft: #E6F4F6;
+      --orange: #DF6220; --orange-dark: #BF5016; --orange-soft: #FDF0E8; --navy: #181F36;
+      --success: #168A62; --success-soft: #E6F6F0; --warn: #B86E14; --warn-soft: #FEF4E6;
+      --err: #C83737; --err-soft: #FCEAEA; --code-bg: #181F36; --code-fg: #E6EEF8;
+      --shadow: 0 1px 2px rgba(24,31,54,0.06);
+    }
+    body.dark {
+      --bg: #121728; --surface: #181F36; --surface-alt: #202946; --border: #2C375B;
+      --text: #EDF2FA; --muted: #93A1C6; --teal: #34ABB8; --teal-dark: #2A929D; --teal-soft: rgba(42,146,157,0.18);
+      --orange: #EC7333; --orange-dark: #DF6220; --orange-soft: rgba(223,98,32,0.18); --navy: #0E1322;
+      --success: #34C38F; --success-soft: rgba(52,195,143,0.16); --warn: #F0A942; --warn-soft: rgba(240,169,66,0.16);
+      --err: #F16A6A; --err-soft: rgba(241,106,106,0.16); --code-bg: #0E1322; --code-fg: #E6EEF8;
+      --shadow: 0 1px 3px rgba(0,0,0,0.3);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; font-size: 14.5px; line-height: 1.65; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; transition: background 0.15s, color 0.15s; }
+    .mono, code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    a { color: var(--teal); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .ico { width: 15px; height: 15px; display: inline-block; vertical-align: -2px; flex-shrink: 0; }
+
+    /* Top bar */
+    header { position: sticky; top: 0; z-index: 40; height: 62px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand img { height: 32px; width: auto; display: block; }
+    .pill-ver { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--teal-soft); color: var(--teal); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--teal); }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
+    .search-box { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 12.5px; color: var(--text); width: 220px; }
+    .search-box:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+    .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; font-size: 12px; font-weight: 600; padding: 6px 12px; cursor: pointer; border: 1px solid var(--border); background: transparent; color: var(--text); transition: all 0.12s; }
+    .btn:hover { background: var(--surface-alt); text-decoration: none; }
+    .btn-teal { background: var(--teal); color: #fff; border-color: transparent; }
+    .btn-teal:hover { background: var(--teal-dark); }
+
+    /* Layout */
+    .layout { display: grid; grid-template-columns: 268px minmax(0, 1fr); max-width: 1400px; margin: 0 auto; min-height: calc(100vh - 62px); }
+    @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } .sidebar { display: none; } .search-box { width: 150px; } }
+    .sidebar { position: sticky; top: 62px; height: calc(100vh - 62px); overflow-y: auto; padding: 20px 16px 40px; border-right: 1px solid var(--border); background: var(--surface); }
+    .nav-group { margin-bottom: 18px; }
+    .nav-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 0 10px 6px; }
+    .nav-link { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--muted); font-weight: 500; transition: all 0.1s; }
+    .nav-link:hover { background: var(--surface-alt); color: var(--text); text-decoration: none; }
+    .nav-link.active { background: var(--teal-soft); color: var(--teal); font-weight: 600; }
+
+    /* Main content */
+    main { padding: 32px 44px 80px; max-width: 980px; width: 100%; }
+    @media (max-width: 720px) { main { padding: 20px 18px 64px; } }
+    section { scroll-margin-top: 84px; margin-bottom: 48px; }
+    h1 { font-size: 32px; line-height: 1.2; margin: 0 0 10px; letter-spacing: -0.02em; }
+    h2 { font-size: 22px; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+    h3 { font-size: 16px; margin: 22px 0 8px; color: var(--text); }
+    p { margin: 0 0 12px; color: var(--text); }
+    .muted { color: var(--muted); }
+    .hero { border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); margin-bottom: 24px; box-shadow: var(--shadow); }
+    .hero img { width: 100%; display: block; max-height: 240px; object-fit: cover; }
+    .hero-body { padding: 22px 24px; }
+    .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .badge-teal { background: var(--teal-soft); color: var(--teal); }
+    .badge-orange { background: var(--orange-soft); color: var(--orange); }
+    .badge-green { background: var(--success-soft); color: var(--success); }
+
+    /* Cards & grids */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
+    @media (max-width: 760px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); }
+    .card-accent { border-left: 4px solid var(--teal); }
+    .card-orange { border-left: 4px solid var(--orange); }
+    .callout { padding: 13px 16px; border-radius: 10px; background: var(--teal-soft); border: 1px solid var(--teal); font-size: 13.5px; margin: 14px 0; }
+    .callout-warn { background: var(--orange-soft); border-color: var(--orange); }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin: 14px 0; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+    thead tr { background: var(--surface-alt); border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; padding: 10px 12px; white-space: nowrap; }
+    td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tbody tr:last-child td { border-bottom: none; }
+    code { background: var(--surface-alt); padding: 1.5px 5px; border-radius: 5px; font-size: 12.5px; color: var(--teal); }
+
+    /* Code blocks + copy button */
+    .code-wrap { position: relative; margin: 12px 0 16px; }
+    pre { margin: 0; background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; font-size: 12.5px; line-height: 1.55; overflow-x: auto; }
+    pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+    .copy-btn { position: absolute; top: 8px; right: 8px; background: rgba(255,255,255,0.08); color: #E6EEF8; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .copy-btn:hover { background: var(--teal); border-color: var(--teal); }
+
+    /* Tabs (kubectl vs Web UI) */
+    .mode-tabs { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; margin: 14px 0; }
+    .mode-bar { display: flex; background: var(--surface-alt); border-bottom: 1px solid var(--border); padding: 0 12px; gap: 6px; }
+    .mode-btn { border: none; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; padding: 9px 12px; border-bottom: 2px solid transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .mode-btn:hover { color: var(--text); }
+    .mode-btn.active { color: var(--teal); border-bottom-color: var(--teal); }
+    .mode-pane { padding: 16px; display: none; }
+    .mode-pane.active { display: block; }
+    ol.steps { padding-left: 20px; margin: 6px 0; }
+    ol.steps li { margin-bottom: 6px; }
+    ul { padding-left: 20px; margin: 6px 0 12px; }
+    li { margin-bottom: 4px; }
+    .hidden { display: none !important; }
+    footer { border-top: 1px solid var(--border); padding-top: 20px; color: var(--muted); font-size: 12.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  </style>
+</head>
+<body class="dark">
+  <header>
+    <div class="brand">
+      <img src="assets/logo-horizontal.png" alt="KubeOcto" />
+      <span class="pill-ver"><span class="dot"></span> v0.3.0 Docs</span>
+    </div>
+    <div class="top-actions">
+      <input id="docSearch" class="search-box" type="search" placeholder="Filter sections..." oninput="filterNav(this.value)" />
+      <button id="themeBtn" class="btn" title="Toggle Light / Dark"></button>
+      <a class="btn btn-teal" href="https://github.com/mickeysh/kubeocto" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="nav-group">
+        <div class="nav-title">Getting Started</div>
+        <a class="nav-link active" href="#intro">Introduction &amp; Architecture</a>
+        <a class="nav-link" href="#requirements">Requirements</a>
+        <a class="nav-link" href="#deployment">Deployment &amp; Setup</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Core Operations</div>
+        <a class="nav-link" href="#servers">ModelServers (oMLX &amp; GPU)</a>
+        <a class="nav-link" href="#models">Models &amp; Placement</a>
+        <a class="nav-link" href="#services">Managed ClusterIP Services</a>
+        <a class="nav-link" href="#smoketests">Smoke Tests &amp; Rollback</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">v0.3.0 Observability &amp; Eval</div>
+        <a class="nav-link" href="#benchmarks">Benchmarking &amp; Compare</a>
+        <a class="nav-link" href="#activity">Activity &amp; Log Sidebar</a>
+        <a class="nav-link" href="#api">REST API &amp; RBAC Reference</a>
+      </div>
+    </aside>
+
+    <main>
+      <!-- 1. INTRO -->
+      <section id="intro">
+        <div class="hero">
+          <img src="assets/banner.jpg" alt="KubeOcto Banner" />
+          <div class="hero-body">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+              <span class="badge badge-teal">Release v0.3.0</span>
+              <span class="badge badge-orange">Go Operator + Zero-CDN Web UI</span>
+              <span class="badge badge-green">Apache-2.0</span>
+            </div>
+            <h1>KubeOcto Documentation</h1>
+            <p class="muted" style="font-size:15px; margin-bottom:0;">
+              A lightweight, open-source Kubernetes operator for unifying heterogeneous AI inference fleets — <strong>Apple Silicon oMLX</strong> hosts and <strong>Kubernetes GPU nodes</strong> (vLLM, NVIDIA NIM, custom containers) — with declarative CRDs, managed Services, smoke-test auto-rollback, live pod logs, and built-in + <code>lm-eval</code> benchmarking.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="card card-accent">
+            <strong>Unified Fleet Control</strong>
+            <p class="muted" style="font-size:13px; margin:6px 0 0;">Manage Macs (zero agent, zero SSH) and GPU nodes from one <code>kubectl</code> interface and an embedded dark-mode Web UI.</p>
+          </div>
+          <div class="card card-orange">
+            <strong>Safe Rollouts &amp; Services</strong>
+            <p class="muted" style="font-size:13px; margin:6px 0 0;">Zero-downtime adoption, declarative HTTP smoke tests across 7 protocols, automatic rollback, and managed <code>ClusterIP</code> Services.</p>
+          </div>
+          <div class="card card-accent">
+            <strong>Benchmark &amp; Compare</strong>
+            <p class="muted" style="font-size:13px; margin:6px 0 0;">Run streaming TTFT/throughput sweeps + 50-case built-in quality suites or official EleutherAI <code>lm-eval</code> Jobs and compare on a Pareto frontier.</p>
+          </div>
+        </div>
+
+        <h3>Architecture</h3>
+        <div class="card" style="padding:18px; overflow-x:auto;">
+          <svg viewBox="0 0 840 250" style="width:100%; height:auto; display:block;">
+            <rect x="8" y="10" width="824" height="230" rx="12" fill="var(--surface-alt)" stroke="var(--border)" />
+            <text x="24" y="34" fill="var(--muted)" font-size="11" font-weight="700" class="mono">KUBERNETES CLUSTER</text>
+
+            <rect x="28" y="58" width="165" height="62" rx="9" fill="var(--surface)" stroke="var(--teal)" stroke-width="1.5"/>
+            <text x="110" y="84" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">Embedded Web UI</text>
+            <text x="110" y="103" text-anchor="middle" fill="var(--teal)" font-size="11" class="mono">:8090 /api/v1/*</text>
+
+            <rect x="28" y="142" width="165" height="62" rx="9" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+            <text x="110" y="168" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">kubectl / GitOps</text>
+            <text x="110" y="187" text-anchor="middle" fill="var(--muted)" font-size="11" class="mono">msrv · mdl · mbench</text>
+
+            <rect x="255" y="64" width="235" height="136" rx="10" fill="var(--surface)" stroke="var(--orange)" stroke-width="1.8"/>
+            <text x="372" y="90" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">kubeocto-controller (Go)</text>
+            <text x="372" y="114" text-anchor="middle" fill="var(--muted)" font-size="11" class="mono">• oMLX HTTP Driver + Smoke</text>
+            <text x="372" y="134" text-anchor="middle" fill="var(--muted)" font-size="11" class="mono">• K8s Deployments &amp; Services</text>
+            <text x="372" y="154" text-anchor="middle" fill="var(--muted)" font-size="11" class="mono">• Perf &amp; Quality Bench Engine</text>
+            <text x="372" y="174" text-anchor="middle" fill="var(--muted)" font-size="11" class="mono">• lm-eval batch/v1 Job Runner</text>
+
+            <rect x="565" y="42" width="245" height="52" rx="9" fill="var(--surface)" stroke="var(--teal)" stroke-width="1.5"/>
+            <text x="687" y="65" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">Apple Silicon (oMLX)</text>
+            <text x="687" y="82" text-anchor="middle" fill="var(--teal)" font-size="10.5" class="mono">HTTP /admin/api + /v1/*</text>
+
+            <rect x="565" y="108" width="245" height="52" rx="9" fill="var(--surface)" stroke="var(--orange)" stroke-width="1.5"/>
+            <text x="687" y="131" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">GPU Nodes (vLLM / NIM)</text>
+            <text x="687" y="148" text-anchor="middle" fill="var(--orange)" font-size="10.5" class="mono">Deployments · ClusterIP · KV%</text>
+
+            <rect x="565" y="174" width="245" height="52" rx="9" fill="var(--surface)" stroke="var(--success)" stroke-width="1.5"/>
+            <text x="687" y="197" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">lm-eval Harness Jobs</text>
+            <text x="687" y="214" text-anchor="middle" fill="var(--success)" font-size="10.5" class="mono">gsm8k · ifeval · bbh · mmlu</text>
+
+            <path d="M193 89 L255 112 M193 173 L255 152 M490 105 L565 68 M490 132 L565 134 M490 165 L565 200" stroke="var(--teal)" stroke-width="1.8" fill="none"/>
+          </svg>
+        </div>
+      </section>
+
+      <!-- 2. REQUIREMENTS -->
+      <section id="requirements">
+        <h2>Requirements &amp; Prerequisites</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Component</th><th>Requirement</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Kubernetes Cluster</strong></td><td><code>v1.26+</code> (tested up to <code>v1.33</code>)</td><td>Standard RBAC enabled; single-node or multi-node cluster.</td></tr>
+              <tr><td><strong>Helm / Kustomize</strong></td><td>Helm <code>v3.12+</code> (or <code>kubectl kustomize</code>)</td><td>OCI chart published at <code>oci://ghcr.io/mickeysh/charts/kubeocto</code>.</td></tr>
+              <tr><td><strong>GPU Nodes (optional)</strong></td><td>NVIDIA Device Plugin / RuntimeClass (e.g. <code>nvidia</code>)</td><td>Supports vLLM, NVIDIA NIM, or any containerized inference server.</td></tr>
+              <tr><td><strong>Apple Silicon Hosts (optional)</strong></td><td>Mac running <strong>oMLX</strong> reachable over HTTP</td><td>Zero agent or kubeconfig required on Macs. Expose via Service + EndpointSlice.</td></tr>
+              <tr><td><strong>Benchmarks (Built-in)</strong></td><td>Zero external dependencies (air-gap safe)</td><td>Runs inside the controller binary against OpenAI-compatible <code>/v1/chat/completions</code>.</td></tr>
+              <tr><td><strong>Benchmarks (<code>lm-eval</code>)</strong></td><td>Internet access to PyPI &amp; HuggingFace (or custom image)</td><td>Optional PVC mounted at <code>/cache/huggingface</code> caches datasets across runs.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. DEPLOYMENT -->
+      <section id="deployment">
+        <h2>Deployment &amp; Installation</h2>
+        <h3>Install with Helm (OCI Registry — Recommended)</h3>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
+  --version 0.3.0 \
+  --namespace kubeocto-system \
+  --create-namespace</code></pre></div>
+
+        <h3>Upgrading CRDs Between Versions</h3>
+        <p>Helm does not automatically update CRDs in <code>crds/</code> on <code>helm upgrade</code>. Always apply CRDs first when upgrading:</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>kubectl apply -f charts/kubeocto/crds/
+helm upgrade --install kubeocto ./charts/kubeocto -n kubeocto-system</code></pre></div>
+
+        <h3>Key Helm Values</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Parameter</th><th>Default</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>image.repository</code></td><td><code>ghcr.io/mickeysh/kubeocto</code></td><td>Controller &amp; embedded UI container image</td></tr>
+              <tr><td><code>image.tag</code></td><td><code>v0.3.0</code></td><td>Image tag or <code>tag@sha256:...</code> digest</td></tr>
+              <tr><td><code>ui.enabled</code></td><td><code>true</code></td><td>Serves embedded Web UI &amp; REST API on <code>:8090</code></td></tr>
+              <tr><td><code>ui.serviceType</code></td><td><code>ClusterIP</code></td><td>Service type for <code>svc/kubeocto-ui</code></td></tr>
+              <tr><td><code>metrics.enabled</code></td><td><code>true</code></td><td>Prometheus metrics on <code>:8080</code></td></tr>
+              <tr><td><code>rbac.create</code></td><td><code>true</code></td><td>Creates least-privilege ClusterRole &amp; Binding</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Accessing &amp; Exposing the Web UI</h3>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Quick local access
+kubectl -n kubeocto-system port-forward svc/kubeocto-ui 8090:8090
+# Open http://localhost:8090
+
+# Or expose via Gateway API HTTPRoute / Ingress pointing to:
+# Service: kubeocto-ui (namespace: kubeocto-system, port: 8090)</code></pre></div>
+
+        <h3>Connecting a Remote Apple Silicon (oMLX) Host</h3>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># 1. Create a Secret for the oMLX API key
+kubectl -n models create secret generic omlx-auth --from-literal=api_key=YOUR_OMLX_KEY
+
+# 2. Point an in-cluster Service + EndpointSlice to your Mac IP:8005
+kubectl apply -f config/samples/service-endpointslice.yaml</code></pre></div>
+      </section>
+
+      <!-- 4. SERVERS -->
+      <section id="servers">
+        <h2>Managing Servers (<code>ModelServer</code> / <code>msrv</code>)</h2>
+        <p>A <code>ModelServer</code> registers either a remote Apple Silicon oMLX host or a Kubernetes GPU node in a namespace.</p>
+
+        <div class="mode-tabs">
+          <div class="mode-bar">
+            <button class="mode-btn active" onclick="switchMode(this,'srv-k')">kubectl / YAML</button>
+            <button class="mode-btn" onclick="switchMode(this,'srv-u')">Web UI</button>
+          </div>
+          <div class="mode-pane active" data-pane="srv-k">
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>apiVersion: kubeocto.io/v1alpha1
+kind: ModelServer
+metadata:
+  name: mac-studio
+  namespace: models
+spec:
+  type: omlx
+  syncInterval: 30s
+  omlx:
+    endpoint: http://omlx.models.svc.cluster.local:8005
+    authSecretRef: { name: omlx-auth, key: api_key }
+    discoverModels: true
+---
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelServer
+metadata:
+  name: gpu-1
+  namespace: models
+spec:
+  type: kubernetes
+  syncInterval: 30s
+  kubernetes:
+    nodeName: gpu-node-1
+    runtimeClassName: nvidia
+    defaultHostNetwork: true</code></pre></div>
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>kubectl -n models get modelservers -o wide</code></pre></div>
+          </div>
+          <div class="mode-pane" data-pane="srv-u">
+            <ol class="steps">
+              <li>Click <strong>+ Add Server</strong> in the top-right header.</li>
+              <li>Choose <strong>Apple Silicon (oMLX)</strong> (enter endpoint URL, pick Auth Secret by name/key, enable <em>Discover unmanaged models</em>) or <strong>Kubernetes GPU Node</strong> (pick from live cluster Nodes, set <code>runtimeClassName</code>).</li>
+              <li>Click <strong>Test Connection</strong> to validate reachability &amp; auth before saving, then click <strong>Create ModelServer</strong>.</li>
+              <li>Click any server card in the <strong>Servers</strong> tab to edit <code>syncInterval</code>, delete the server, or click <strong>+ Adopt</strong> on any unmanaged oMLX model to bring it under KubeOcto management.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. MODELS -->
+      <section id="models">
+        <h2>Managing Models (<code>Model</code> / <code>mdl</code>)</h2>
+        <p>Declare models once and control their lifecycle (<code>loaded</code>, <code>on-demand</code>, <code>unloaded</code>), multi-node placement (<code>serverRefs</code>), and runtime settings.</p>
+
+        <div class="mode-tabs">
+          <div class="mode-bar">
+            <button class="mode-btn active" onclick="switchMode(this,'mdl-k')">kubectl / YAML</button>
+            <button class="mode-btn" onclick="switchMode(this,'mdl-u')">Web UI</button>
+          </div>
+          <div class="mode-pane active" data-pane="mdl-k">
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Apple Silicon oMLX Model (auto-downloads from HuggingFace if missing)
+apiVersion: kubeocto.io/v1alpha1
+kind: Model
+metadata:
+  name: mac-qwen3-8b
+  namespace: models
+spec:
+  engine: omlx
+  serverRef: mac-studio
+  modelId: Qwen3-8B-4bit
+  state: loaded # loaded | on-demand | unloaded
+  smokeTest:
+    type: chat
+  omlx:
+    hfRepo: mlx-community/Qwen3-8B-4bit
+    pinned: true
+    deleteFromDiskOnDelete: false
+    settings:
+      max_context_window: 32768</code></pre></div>
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Day-2 operations with kubectl
+kubectl -n models get models -o wide
+kubectl -n models patch model qwen3-8b --type=merge -p '{"spec":{"state":"unloaded"}}'
+kubectl -n models patch model qwen3-8b --type=merge -p '{"spec":{"serverRefs":["gpu-1","gpu-2"]}}'</code></pre></div>
+          </div>
+          <div class="mode-pane" data-pane="mdl-u">
+            <ol class="steps">
+              <li>Click <strong>+ Deploy Model</strong> and choose <strong>Apple Silicon (oMLX)</strong> or <strong>Kubernetes GPU (vLLM)</strong>.</li>
+              <li>Use the <strong>Form ↔ Raw YAML</strong> toggle at the top of the modal — switching to Raw YAML renders the exact manifest for your active engine &amp; parameters, and editing YAML syncs right back into the Form.</li>
+              <li>Click any model row to open the slide-over inspector:
+                <ul>
+                  <li><strong>Placement &amp; State:</strong> Switch <code>Loaded</code> / <code>On-Demand</code> / <code>Unloaded</code>, check/uncheck target servers with a live diff preview (removing a server automatically deletes its orphaned Deployment), copy the ClusterIP Service URL, or trigger a Smoke Test / Benchmark.</li>
+                  <li><strong>Edit Parameters:</strong> Tune oMLX settings, vLLM CLI flags, Smoke Test type, or ClusterIP Service without touching YAML.</li>
+                  <li><strong>Edit YAML:</strong> Direct YAML editor with <code>last-applied-configuration</code> and server-managed fields stripped cleanly.</li>
+                  <li><strong>Clone:</strong> Duplicate any model's full configuration into a new deployment.</li>
+                </ul>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. SERVICES -->
+      <section id="services">
+        <h2>Managed <code>ClusterIP</code> Services</h2>
+        <p>Enable <code>spec.service.enabled: true</code> on any Kubernetes model to expose a stable in-cluster DNS endpoint (<code>http://&lt;service&gt;.&lt;ns&gt;.svc.cluster.local:&lt;port&gt;</code>) that load-balances across all servers in <code>spec.serverRefs</code>.</p>
+
+        <div class="callout">
+          <strong>Zero-Downtime Adoption:</strong> Enabling a Service on pre-existing single-server or multi-server Deployments reuses existing selectors or patches <code>kubeocto.io/model</code> onto live pods in-place — creating active Endpoints with <strong>zero pod restarts</strong>. Dotted names like <code>qwen3-asr-0.6b</code> are automatically sanitized to DNS-1035 safe <code>qwen3-asr-0-6b</code>.
+        </div>
+
+        <div class="mode-tabs">
+          <div class="mode-bar">
+            <button class="mode-btn active" onclick="switchMode(this,'svc-k')">kubectl / YAML</button>
+            <button class="mode-btn" onclick="switchMode(this,'svc-u')">Web UI</button>
+          </div>
+          <div class="mode-pane active" data-pane="svc-k">
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>spec:
+  port: 8000
+  service:
+    enabled: true        # false removes only KubeOcto-managed Service
+    name: qwen3-8b       # optional; defaults to sanitized metadata.name
+    type: ClusterIP      # default ClusterIP
+    port: 8000           # optional; defaults to spec.port
+    targetPort: 8000     # optional; defaults to spec.port</code></pre></div>
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Inspect Service URL &amp; live Endpoints
+kubectl -n models get model qwen3-8b -o jsonpath='{.status.serviceEndpoint}{"\n"}'
+kubectl -n models get svc,endpoints qwen3-8b</code></pre></div>
+          </div>
+          <div class="mode-pane" data-pane="svc-u">
+            <ol class="steps">
+              <li>When deploying a new Kubernetes model, <strong>Expose model via ClusterIP Service</strong> is checked by default (with optional custom Service Name &amp; Port).</li>
+              <li>For existing models, open the Model Drawer → <strong>Edit Parameters</strong> → toggle <strong>ClusterIP Service</strong> and save.</li>
+              <li>When active, the Model Drawer's <strong>Placement &amp; State</strong> tab displays a teal <strong>ClusterIP Service</strong> banner with a one-click <strong>Copy</strong> button.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. SMOKE TESTS -->
+      <section id="smoketests">
+        <h2>Smoke Tests &amp; Automatic Rollback</h2>
+        <p>KubeOcto runs native Go HTTP smoke tests across <strong>7 inference protocols</strong> on both <strong>Kubernetes</strong> and <strong>oMLX</strong> models:</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th><code>spec.smokeTest.type</code></th><th>Target Model Type</th><th>Endpoint Verified</th></tr></thead>
+            <tbody>
+              <tr><td><code>chat</code></td><td>LLMs &amp; VLMs</td><td><code>POST /v1/chat/completions</code> (default math prompt expecting <code>391</code>)</td></tr>
+              <tr><td><code>embeddings</code></td><td>Embedding models</td><td><code>POST /v1/embeddings</code> (non-empty vector / optional dimension check)</td></tr>
+              <tr><td><code>rerank</code></td><td>Rerankers</td><td><code>POST /v1/rerank</code> (scored results)</td></tr>
+              <tr><td><code>ranking</code></td><td>NVIDIA NIM Ranking</td><td><code>POST /v1/ranking</code> (ranked passages)</td></tr>
+              <tr><td><code>audio_speech</code></td><td>TTS / Speech (e.g. Kokoro)</td><td><code>POST /v1/audio/speech</code> (audio payload bytes)</td></tr>
+              <tr><td><code>models</code></td><td>Any OpenAI server</td><td><code>GET /v1/models</code> (non-empty model list)</td></tr>
+              <tr><td><code>http</code></td><td>Custom containers (YOLO, etc.)</td><td><code>GET &lt;path&gt;</code> (default <code>/health</code> + optional substring check)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="grid-2">
+          <div class="card card-orange">
+            <strong>Kubernetes Auto-Rollback</strong>
+            <p class="muted" style="font-size:13px; margin:6px 0 0;">If a rollout times out or the smoke test fails, KubeOcto automatically restores <code>kubeocto.io/last-good-template</code> and sets <code>phase: RolledBack</code>.</p>
+          </div>
+          <div class="card card-accent">
+            <strong>oMLX Smoke Tests</strong>
+            <p class="muted" style="font-size:13px; margin:6px 0 0;">Auto-runs once per generation when <code>state: loaded</code> (skips <code>on-demand</code>/<code>unloaded</code> to keep idle models unloaded), auto-reusing <code>ModelServer</code> auth. Manual runs persist <code>status.smokeStatus</code>.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. BENCHMARKS -->
+      <section id="benchmarks">
+        <h2>Model Benchmarking &amp; Comparison <span class="badge badge-teal">New in v0.3.0</span></h2>
+        <p>Evaluate both <strong>performance</strong> (TTFT p50/p95, TPOT, <code>c=1/4/8</code> throughput, <code>tok/s per GiB</code>) and <strong>quality</strong> across Apple Silicon oMLX and Kubernetes GPU models, persist results as <code>ModelBenchmark</code> CRs (<code>mbench</code>), and compare them side-by-side.</p>
+
+        <div class="grid-2">
+          <div class="card card-accent">
+            <strong>Tier 1 — Built-in Go Suite (Zero External Deps)</strong>
+            <p class="muted" style="font-size:13px; margin:6px 0 0;">
+              Air-gap safe deterministic evaluation with graduated difficulty: <strong>Quick</strong> (~11 cases, ~30s), <strong>Standard</strong> (~28 cases), and <strong>Deep</strong> (~50 cases) across <strong>7 categories</strong>:
+              <em>Reasoning, Coding &amp; Code Tracing, JSON &amp; Tool Calling (+ abstention), Instruction Following, RAG Faithfulness (+ hallucination traps), Knowledge MCQ, and Multi-Depth / Multi-Needle Long Context</em>.
+            </p>
+          </div>
+          <div class="card card-orange">
+            <strong>Tier 2 — Official EleutherAI <code>lm-eval</code> (K8s Job)</strong>
+            <p class="muted" style="font-size:13px; margin:6px 0 0;">
+              Launches a <code>batch/v1 Job</code> running official HuggingFace benchmarks against your model's OpenAI endpoint: <code>gsm8k</code>, <code>ifeval</code>, <code>bbh_cot_zeroshot</code>, <code>mmlu_flan_cot_zeroshot</code>, <code>minerva_math</code>, and <code>gpqa_diamond_cot_zeroshot</code> (optional HF token &amp; dataset cache PVC).
+            </p>
+          </div>
+        </div>
+
+        <div class="mode-tabs">
+          <div class="mode-bar">
+            <button class="mode-btn active" onclick="switchMode(this,'bm-k')">kubectl / YAML</button>
+            <button class="mode-btn" onclick="switchMode(this,'bm-u')">Web UI</button>
+          </div>
+          <div class="mode-pane active" data-pane="bm-k">
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Built-in Deep Benchmark (50 deterministic quality cases + c=1/4/8 perf sweep)
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelBenchmark
+metadata:
+  name: qwen3-32b-deep
+  namespace: models
+spec:
+  modelRef: qwen3-32b
+  serverRef: mac-studio     # auto-reuses Model/smokeTest or ModelServer auth
+  suite: deep               # quick | standard | deep | perf | quality | lm-eval
+  tag: mlx-4bit-kv-fp16
+---
+# Official EleutherAI lm-eval Job (gsm8k + ifeval, 50 samples each)
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelBenchmark
+metadata:
+  name: gemma4-lmeval
+  namespace: models
+spec:
+  modelRef: gemma4-26b
+  suite: lm-eval
+  lmEval:
+    tasks: ["gsm8k", "ifeval", "bbh_cot_zeroshot"]
+    limit: 50
+    cachePVC: hf-cache-pvc  # optional PVC for /cache/huggingface
+    includePerf: true</code></pre></div>
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Watch saved benchmark results
+kubectl -n models get mbench</code></pre></div>
+          </div>
+          <div class="mode-pane" data-pane="bm-u">
+            <ol class="steps">
+              <li>Open the <strong>Benchmarks</strong> tab and click <strong>+ Run Benchmark</strong> (or click <strong>Run Benchmark</strong> inside any Model's drawer).</li>
+              <li>Select the target Model, Server, Suite Preset (<code>Standard</code>, <code>Deep</code>, <code>Official lm-eval</code>, <code>Quick</code>, <code>Perf</code>, or <code>Quality</code>), and optional tag. Auth is automatically reused from <code>Model/smokeTest</code> or <code>ModelServer</code>, and both built-in quality suites and <code>lm-eval</code> enforce a <code>2048</code>-token floor for reasoning models.</li>
+              <li>Watch live progress in <strong>Saved Results</strong>. Use the header <strong>Select All</strong> checkbox and <strong>Delete Selected</strong> button for bulk cleanup — deleting a running benchmark immediately cancels in-flight requests and terminates any owned <code>lm-eval</code> Job.</li>
+              <li>Check <strong>2 or more</strong> completed runs and click <strong>Compare Selected →</strong> to explore:
+                <ul>
+                  <li><strong>Quality vs. Performance Pareto Scatter Plot</strong> (scoped to the selected runs; switch X-axis between <code>c=1 tok/s</code>, <code>Peak tok/s</code>, <code>Efficiency tok/s/GiB</code>, and <code>TTFT p50</code>).</li>
+                  <li><strong>Baseline Delta Matrix</strong> with green winner cells, <code>%</code> deltas vs. any chosen baseline, and an automatic Hardware/Model Takeaway banner.</li>
+                  <li><strong>Prompt-by-Prompt Output Diff</strong> to inspect raw model outputs and deterministic <code>PASS</code>/<code>FAIL</code> grading side-by-side.</li>
+                  <li><strong>Export PDF</strong> — generate a publication-ready landscape PDF report (zero external CDNs) containing all 4 Pareto Frontier charts in a 2×2 vector SVG grid, the full comparison matrix, and every prompt output diff.</li>
+                </ul>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. ACTIVITY & LOGS -->
+      <section id="activity">
+        <h2>Activity, Rollbacks &amp; Live Log Sidebar</h2>
+        <p>The <strong>Activity &amp; Rollbacks</strong> tab unifies reconciliation events, smoke-test rollbacks, and <code>ModelBenchmark</code> jobs into one chronological feed.</p>
+        <div class="card">
+          <ul style="margin:0;">
+            <li><strong>Click any row</strong> (<code>Model</code>, <code>ModelServer</code>, or <code>ModelBenchmark</code>) to open the right-hand log inspector.</li>
+            <li><strong>Pod Container Logs:</strong> Streams live container logs with tail selector (<code>100</code> / <code>150</code> / <code>300</code> / <code>500</code>), multi-pod switcher, and <strong>Show Previous</strong> toggle when containers have restarted.</li>
+            <li><strong>Benchmark Job Logs:</strong> Streams live <code>lm-eval</code> Job pod output (or structured perf/quality case logs for built-in Go runs) plus Job/Pod events.</li>
+            <li><strong>Kubernetes Events &amp; Conditions:</strong> Shows color-coded <code>Warning</code> / <code>Normal</code> events for the resource, its Deployments/Jobs, ReplicaSets, and Pods, with a one-click jump button to open the underlying resource.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 10. API & RBAC -->
+      <section id="api">
+        <h2>REST API &amp; RBAC Reference</h2>
+        <p>All endpoints are served under <code>/api/v1/</code> on the embedded UI port (<code>:8090</code>).</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Method &amp; Endpoint</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>GET /api/v1/health</code></td><td>Health status and KubeOcto version</td></tr>
+              <tr><td><code>GET /api/v1/namespaces</code> · <code>/nodes</code> · <code>/secrets</code></td><td>Fleet metadata (Secrets expose names &amp; key names only — never values)</td></tr>
+              <tr><td><code>GET|POST /api/v1/servers</code> · <code>POST /api/v1/servers/test</code></td><td>List, create, and test oMLX / Kubernetes servers</td></tr>
+              <tr><td><code>PATCH|DELETE /api/v1/servers/{ns}/{name}</code></td><td>Update or delete a <code>ModelServer</code></td></tr>
+              <tr><td><code>GET|POST /api/v1/models</code> · <code>PATCH|DELETE /api/v1/models/{ns}/{name}</code></td><td>Full Model CRUD (state, placement, oMLX settings, vLLM args, smokeTest, service)</td></tr>
+              <tr><td><code>POST /api/v1/models/preview-yaml</code> · <code>/parse-yaml</code></td><td>Bidirectional Form ↔ Raw YAML conversion</td></tr>
+              <tr><td><code>POST /api/v1/models/yaml</code> · <code>GET|PUT /api/v1/models/{ns}/{name}/yaml</code></td><td>Clean YAML create, fetch (stripped metadata), and update</td></tr>
+              <tr><td><code>POST /api/v1/models/{ns}/{name}/smoke</code></td><td>Trigger live smoke test (Kubernetes or oMLX) and persist status</td></tr>
+              <tr><td><code>GET|POST /api/v1/benchmarks</code> · <code>DELETE /api/v1/benchmarks/{ns}/{name}</code></td><td>List, start, and delete <code>ModelBenchmark</code> runs</td></tr>
+              <tr><td><code>GET /api/v1/activity</code> · <code>GET /api/v1/activity/logs</code></td><td>Unified activity feed + pod container logs, Job logs, K8s events, and conditions</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Controller RBAC Summary</h3>
+        <p class="muted">Runs as non-root (<code>65532:65532</code>) on <code>gcr.io/distroless/static:nonroot</code> with <code>readOnlyRootFilesystem: true</code>:</p>
+        <ul>
+          <li><code>kubeocto.io</code>: <code>modelservers</code>, <code>models</code>, <code>modelbenchmarks</code> (+ <code>/status</code>, <code>/finalizers</code>)</li>
+          <li><code>apps</code>: <code>deployments</code>, <code>replicasets</code> · <code>batch</code>: <code>jobs</code> (for <code>lm-eval</code>)</li>
+          <li><code>""</code> (core): <code>services</code> (CRUD), <code>pods</code> (get/list/watch/patch), <code>pods/log</code> (get), <code>events</code> (get/list/watch/create/patch), <code>nodes</code> &amp; <code>secrets</code> (read-only)</li>
+          <li><code>coordination.k8s.io</code>: <code>leases</code> (optional leader election)</li>
+        </ul>
+      </section>
+
+      <footer>
+        <span>KubeOcto v0.3.0 — Apache-2.0 Open Source License</span>
+        <span><a href="https://github.com/mickeysh/kubeocto">github.com/mickeysh/kubeocto</a> · <a href="crds.md">CRD Reference (MD)</a> · <a href="web-ui.md">Web UI (MD)</a></span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    const SUN = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
+    const MOON = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+    function syncTheme() {
+      const dark = document.body.classList.contains("dark");
+      document.getElementById("themeBtn").innerHTML = dark ? SUN : MOON;
+    }
+    if (localStorage.getItem("kubeocto-docs-theme") === "light") document.body.classList.remove("dark");
+    syncTheme();
+    document.getElementById("themeBtn").onclick = () => {
+      const dark = document.body.classList.toggle("dark");
+      localStorage.setItem("kubeocto-docs-theme", dark ? "dark" : "light");
+      syncTheme();
+    };
+
+    function switchMode(btn, paneId) {
+      const box = btn.closest(".mode-tabs");
+      box.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b === btn));
+      box.querySelectorAll(".mode-pane").forEach(p => p.classList.toggle("active", p.dataset.pane === paneId));
+    }
+
+    function copyCode(btn) {
+      const code = btn.parentElement.querySelector("code").innerText;
+      navigator.clipboard?.writeText(code);
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+    }
+
+    function filterNav(q) {
+      const s = q.trim().toLowerCase();
+      document.querySelectorAll(".sidebar .nav-link").forEach(a => {
+        a.classList.toggle("hidden", s && !a.textContent.toLowerCase().includes(s));
+      });
+    }
+
+    // Highlight active sidebar section on scroll
+    const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));
+    const sections = links.map(a => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+    window.addEventListener("scroll", () => {
+      const y = window.scrollY + 120;
+      let cur = sections[0];
+      for (const s of sections) { if (s.offsetTop <= y) cur = s; }
+      links.forEach(a => a.classList.toggle("active", cur && a.getAttribute("href") === "#" + cur.id));
+    }, { passive: true });
+  </script>
+</body>
+</html>

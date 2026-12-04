@@ -115,3 +115,39 @@ Works on both **Kubernetes** and **oMLX** models:
 - **Live Telemetry:** `status.size` (oMLX weight size or Kubernetes `resources.requests.memory`), `status.kvCacheUsage` (live `vllm:kv_cache_usage_perc` scraped from vLLM `/metrics`), `status.smokeStatus`, and `status.serviceEndpoint`.
 - Default (`kubectl get models`): `ENGINE`, `MODELID`, `DESIRED`, `PHASE`, `READY`, `SMOKE`, `SIZE`, `KV%`, `AGE`
 - Wide (`kubectl get models -o wide`): adds `SERVERS` and `MESSAGE`
+
+---
+
+## `ModelBenchmark` (`modelbenchmarks.kubeocto.io`)
+
+Runs and persists repeatable performance and quality benchmarks against any `Model` managed by KubeOcto (`kubectl get mbench`).
+
+### Spec Fields
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `spec.modelRef` | string | Yes | Target `Model` CR name in the same namespace |
+| `spec.serverRef` | string | No | Pin to a specific `ModelServer` when the model spans multiple servers |
+| `spec.suite` | `standard` \| `deep` \| `lm-eval` \| `perf` \| `quality` \| `quick` | No | Preset suite (default: `standard`; `deep` runs ~50 cases across 7 categories; `lm-eval` launches an EleutherAI `lm-evaluation-harness` K8s Job) |
+| `spec.tag` | string | No | Optional user tag/note (e.g. `mlx-4bit`, `vllm-fp8`) for comparing configs |
+| `spec.performance.concurrency` | `[]int` | No | Concurrency levels to sweep (default: `[1, 4, 8]`) |
+| `spec.performance.promptTokens` | int | No | Approximate prompt length in tokens (default: `512`) |
+| `spec.performance.outputTokens` | int | No | `max_tokens` per request (default: `256`) |
+| `spec.performance.requestsPerLevel` | int | No | Requests per concurrency level (default: `4`) |
+| `spec.performance.warmupRequests` | int | No | Unmeasured warmup requests (default: `1`) |
+| `spec.quality.depth` | `quick` \| `standard` \| `deep` | No | Built-in quality depth (~11 / ~26 / ~50 cases); enforces a `>= 2048`-token output floor so reasoning/thinking models finish before emitting their final answer |
+| `spec.quality.categories` | `[]string` | No | Subset of `reasoning`, `coding`, `json`, `instruction`, `rag`, `knowledge`, `needle` (default: all 7) |
+| `spec.quality.contextLengths` | `[]int` | No | Context lengths for Needle-in-Haystack tests (default: `[4096, 16384]`) |
+| `spec.lmEval.tasks` | `[]string` | No | Official generative `lm-eval` tasks (`gsm8k`, `ifeval`, `bbh_cot_zeroshot`, `mmlu_flan_cot_zeroshot`, `minerva_math`, `gpqa_diamond_cot_zeroshot`); runs with `num_concurrent=8`, `max_retries=3`, and `--gen_kwargs "max_gen_toks=2048"` |
+| `spec.lmEval.limit` | int | No | Samples per task/subtask (default: `50`; `0` = full dataset) |
+| `spec.lmEval.image` | string | No | Runner image for `lm-eval` Job (default: `python:3.11-slim`) |
+| `spec.lmEval.cachePVC` | string | No | Optional PVC mounted at `/cache/huggingface` to cache HuggingFace datasets |
+| `spec.lmEval.includePerf` | `*bool` | No | Also run KubeOcto's streaming perf sweep alongside `lm-eval` (default: `true`) |
+| `spec.authSecretRef` | `{name, key}` | No | Optional Bearer token override; auto-reuses `Model.spec.smokeTest.authSecretRef` or `ModelServer.spec.omlx.authSecretRef` when omitted |
+| `spec.timeout` | duration string | No | Total benchmark timeout (default: `15m` for built-in suites, `2h` for `lm-eval`). Deleting a running `ModelBenchmark` immediately cancels in-flight requests and garbage-collects any owned `lm-eval` Job. |
+
+### Status & Printer Columns
+
+`ModelBenchmark.status` persists `hardware` snapshot (server, engine, hardware label, memory GiB, endpoint, auth source), `performance` (`singleStreamTokPerSec`, `peakTokPerSec`, `ttftP50Ms`, `ttftP95Ms`, `tpotP50Ms`, `efficiencyTokPerSecPerGiB`, per-concurrency `levels`), and `quality` (`overallScore`, per-category scores, and per-case prompt/response outputs).
+
+`kubectl get modelbenchmarks` (`mbench`) displays `MODEL`, `SERVER`, `SUITE`, `PHASE`, `QUALITY`, `DECODE(T/S)`, `PEAK(T/S)`, `TTFT(MS)`, `AGE`.
