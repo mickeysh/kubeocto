@@ -510,7 +510,7 @@ echo "%s"
 		{Name: "OPENAI_API_KEY", Value: apiKey},
 		{Name: "HF_HOME", Value: "/cache/huggingface"},
 		{Name: "HF_DATASETS_CACHE", Value: "/cache/huggingface/datasets"},
-		{Name: "HF_HUB_ENABLE_HF_TRANSFER", Value: "1"},
+		{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"},
 		{Name: "PIP_CACHE_DIR", Value: "/cache/pip"},
 	}
 	if hfTokenRef != nil && hfTokenRef.Name != "" {

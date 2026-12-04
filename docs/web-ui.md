@@ -46,7 +46,7 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 ### 7. Managed Cache Volumes (`Cache Volumes` Tab)
 - **Allocate or Adopt PVCs:** Click **+ Allocate Cache Volume** to provision a new PVC (selecting `StorageClass` from `/api/v1/storageclasses`, Capacity, `RWX`/`RWO`, and optional delete-PVC reclaim policy — defaults to `Retain`) or adopt an existing PVC.
 - **Flexible HF Token Auth:** Choose an existing Kubernetes `Secret` (names/keys only) **or** paste an HF token once to have KubeOcto create a Secret securely without echoing the value.
-- **Auto-Detected Pre-Warming:** Pick existing `Model`s whose HuggingFace `org/repo` IDs are auto-detected from vLLM args / env / `sourceRepo`, add datasets, toggle offline `lm-eval` pip wheelhouse caching, and launch a fast `hf_transfer` Pre-Warm Job.
+- **Auto-Detected Pre-Warming:** Pick existing `Model`s whose HuggingFace `org/repo` IDs are auto-detected from vLLM args / env / `sourceRepo`, add datasets, toggle offline `lm-eval` pip wheelhouse caching, and launch a fast Xet (`HF_XET_HIGH_PERFORMANCE`) Pre-Warm Job.
 - **1-Click Connectors:** Select any `ModelCache` in the **Deploy Model** or **Run Benchmark** modals (with automatic `RWO` multi-node warnings).
 
 ---

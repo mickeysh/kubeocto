@@ -168,7 +168,7 @@ Allocates or adopts a PersistentVolumeClaim (`kubectl get mcache`) for caching H
 | `spec.storage.accessModes` | `[]string` | No | PVC access modes (default: `["ReadWriteMany"]`; use `ReadWriteOnce` for single-node NVMe) |
 | `spec.storage.existingPVC` | string | No | Adopt an existing PVC in the same namespace instead of creating one (adopted PVCs are never deleted) |
 | `spec.storage.reclaimPolicy` | `Retain` \| `Delete` | No | Whether a KubeOcto-created PVC is kept (`Retain`, **default**) or deleted (`Delete`) when this `ModelCache` CR is deleted |
-| `spec.hfTokenSecretRef` | `{name, key}` | No | Optional Secret containing `HF_TOKEN` for gated repos and faster `hf_transfer` pulls |
+| `spec.hfTokenSecretRef` | `{name, key}` | No | Optional Secret containing `HF_TOKEN` for gated repos and faster Xet (`HF_XET_HIGH_PERFORMANCE`) pulls |
 | `spec.contents.models` | `[]string` | No | HuggingFace `org/repo` model IDs to pre-warm into `/cache/huggingface/hub` |
 | `spec.contents.datasets` | `[]string` | No | HuggingFace / `lm-eval` dataset IDs to pre-warm into `/cache/huggingface/datasets` |
 | `spec.contents.cacheLmEvalWheels` | bool | No | Pre-download `lm-eval[api,ifeval,math]` wheels into `/cache/pip/wheels` for fast offline benchmark startup |

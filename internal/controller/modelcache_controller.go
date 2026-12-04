@@ -326,7 +326,7 @@ func (r *ModelCacheReconciler) launchPrewarmJob(ctx context.Context, mc *v1alpha
 		{Name: "HF_HOME", Value: "/cache/huggingface"},
 		{Name: "HF_HUB_CACHE", Value: "/cache/huggingface/hub"},
 		{Name: "HF_DATASETS_CACHE", Value: "/cache/huggingface/datasets"},
-		{Name: "HF_HUB_ENABLE_HF_TRANSFER", Value: "1"},
+		{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"},
 		{Name: "PIP_CACHE_DIR", Value: "/cache/pip"},
 	}
 	if mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
@@ -425,11 +425,11 @@ func BuildPrewarmScript(contents *v1alpha1.ModelCacheContentsSpec) string {
 		sb.WriteString("mkdir -p /cache/kernels/triton /cache/kernels/vllm /cache/kernels/flashinfer /cache/kernels/torchinductor /cache/kernels/cuda\n")
 	}
 	if len(models) > 0 || len(datasets) > 0 {
-		sb.WriteString("pip install --no-cache-dir -q huggingface_hub hf_transfer\n")
+		sb.WriteString("pip install --no-cache-dir --disable-pip-version-check -q huggingface_hub\n")
 	}
 	if cacheWheels {
 		sb.WriteString("echo '[kubeocto] Downloading lm-eval[api,ifeval,math] pip wheels into /cache/pip/wheels...'\n")
-		sb.WriteString("pip download -q -d /cache/pip/wheels \"lm-eval[api,ifeval,math]\"\n")
+		sb.WriteString("pip download --disable-pip-version-check -q -d /cache/pip/wheels \"lm-eval[api,ifeval,math]\"\n")
 	}
 	sb.WriteString("python3 - <<'PY'\n")
 	sb.WriteString("import json, os\n")
@@ -592,7 +592,7 @@ func InjectCacheIntoPodSpec(podSpec *corev1.PodSpec, ref *v1alpha1.CacheRefSpec,
 	setEnv(corev1.EnvVar{Name: "HF_HUB_CACHE", Value: path.Join(hfHome, "hub")})
 	setEnv(corev1.EnvVar{Name: "HUGGINGFACE_HUB_CACHE", Value: path.Join(hfHome, "hub")})
 	setEnv(corev1.EnvVar{Name: "HF_DATASETS_CACHE", Value: path.Join(hfHome, "datasets")})
-	setEnv(corev1.EnvVar{Name: "HF_HUB_ENABLE_HF_TRANSFER", Value: "1"})
+	setEnv(corev1.EnvVar{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"})
 
 	mountKernels := ref.MountKernels == nil || *ref.MountKernels
 	if mountKernels {

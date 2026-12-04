@@ -32,7 +32,7 @@ type CacheRefSpec struct {
 	MountKernels *bool `json:"mountKernels,omitempty"`
 
 	// InjectHFToken injects HF_TOKEN from ModelCache.spec.hfTokenSecretRef via secretKeyRef
-	// and sets HF_HUB_ENABLE_HF_TRANSFER=1 (default: true).
+	// and sets HF_XET_HIGH_PERFORMANCE=1 (default: true).
 	// +optional
 	InjectHFToken *bool `json:"injectHFToken,omitempty"`
 }
