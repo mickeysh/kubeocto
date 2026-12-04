@@ -33,26 +33,42 @@ type ModelBenchmarkReconciler struct {
 	Scheme     *runtime.Scheme
 	KubeClient kubernetes.Interface
 
-	activeRuns sync.Map // key: ns/name -> struct{}
+	activeRuns sync.Map // key: ns/name -> context.CancelFunc
+}
+
+func (r *ModelBenchmarkReconciler) cancelActiveRun(key string) {
+	if v, ok := r.activeRuns.LoadAndDelete(key); ok {
+		if cancel, ok := v.(context.CancelFunc); ok && cancel != nil {
+			cancel()
+		}
+	}
 }
 
 func (r *ModelBenchmarkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	key := req.NamespacedName.String()
 
 	var bench v1alpha1.ModelBenchmark
 	if err := r.Get(ctx, req.NamespacedName, &bench); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.cancelActiveRun(key)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
+	}
+
+	if !bench.DeletionTimestamp.IsZero() {
+		r.cancelActiveRun(key)
+		return ctrl.Result{}, nil
 	}
 
 	if bench.Status.Phase == "Succeeded" || bench.Status.Phase == "Failed" {
 		return ctrl.Result{}, nil
 	}
 
-	key := req.NamespacedName.String()
-	if _, already := r.activeRuns.LoadOrStore(key, struct{}{}); already {
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	if _, already := r.activeRuns.LoadOrStore(key, baseCancel); already {
+		baseCancel()
 		return ctrl.Result{}, nil
 	}
 
@@ -64,32 +80,38 @@ func (r *ModelBenchmarkReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	bench.Status.StartedAt = &now
 	bench.Status.Message = ""
 	if err := r.Status().Update(ctx, &bench); err != nil {
-		r.activeRuns.Delete(key)
+		r.cancelActiveRun(key)
 		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
 	}
 
 	logger.Info("starting ModelBenchmark", "benchmark", key, "model", bench.Spec.ModelRef, "suite", bench.Spec.Suite)
-	go r.executeBenchmark(req.NamespacedName)
+	go r.executeBenchmark(req.NamespacedName, baseCtx, baseCancel)
 	return ctrl.Result{}, nil
 }
 
-func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName) {
+func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, baseCtx context.Context, baseCancel context.CancelFunc) {
 	key := nn.String()
-	defer r.activeRuns.Delete(key)
+	defer func() {
+		baseCancel()
+		r.activeRuns.Delete(key)
+	}()
 
 	ctx := context.Background()
 	var bench v1alpha1.ModelBenchmark
-	if err := r.Get(ctx, nn, &bench); err != nil {
+	if err := r.Get(baseCtx, nn, &bench); err != nil {
 		return
 	}
 
 	timeout := 15 * time.Minute
+	if strings.EqualFold(strings.TrimSpace(bench.Spec.Suite), "lm-eval") {
+		timeout = 2 * time.Hour
+	}
 	if bench.Spec.Timeout != "" {
 		if d, err := time.ParseDuration(bench.Spec.Timeout); err == nil && d > 0 {
 			timeout = d
 		}
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	runCtx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 
 	fail := func(msg string) {
@@ -110,6 +132,9 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName) {
 	updateProgress := func(pct int, step string, hw *v1alpha1.BenchmarkHardwareSnapshot, perf *v1alpha1.BenchmarkPerfResult, qual *v1alpha1.BenchmarkQualityResult) {
 		var latest v1alpha1.ModelBenchmark
 		if err := r.Get(ctx, nn, &latest); err != nil {
+			if apierrors.IsNotFound(err) {
+				baseCancel()
+			}
 			return
 		}
 		latest.Status.Phase = "Running"
