@@ -1598,7 +1598,7 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			IncludePerf: req.IncludePerf,
 		}
 		if b.Spec.Timeout == "" {
-			b.Spec.Timeout = "45m"
+			b.Spec.Timeout = "2h"
 		}
 	}
 

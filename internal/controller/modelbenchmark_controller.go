@@ -415,7 +415,7 @@ func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1al
 	}
 
 	chatURL := strings.TrimRight(target.BaseURL, "/") + "/v1/chat/completions"
-	modelArgs := fmt.Sprintf("model=%s,base_url=%s,num_concurrent=4,max_retries=3,tokenized_requests=False", target.ModelID, chatURL)
+	modelArgs := fmt.Sprintf("model=%s,base_url=%s,num_concurrent=8,max_retries=3,tokenized_requests=False", target.ModelID, chatURL)
 	limitFlag := ""
 	if limit > 0 {
 		limitFlag = fmt.Sprintf("--limit %d", limit)
