@@ -775,6 +775,12 @@ func matchChoice(r, letter string) bool {
 }
 
 func runNonStreamingChat(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, maxTokens int) (string, int, error) {
+	// Give reasoning/thinking models (which put chain-of-thought in reasoning_content
+	// toward the same max_tokens budget) enough headroom to finish thinking and emit
+	// their final answer. Non-reasoning models still stop at EOS with zero overhead.
+	if maxTokens < 2048 {
+		maxTokens = 2048
+	}
 	payload := map[string]any{
 		"model":       target.ModelID,
 		"messages":    []map[string]string{{"role": "user", "content": prompt}},
@@ -809,8 +815,11 @@ func runNonStreamingChat(ctx context.Context, cli *http.Client, target TargetCon
 
 	var parsed struct {
 		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				Reasoning        string `json:"reasoning"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -823,7 +832,11 @@ func runNonStreamingChat(ctx context.Context, cli *http.Client, target TargetCon
 	if len(parsed.Choices) == 0 {
 		return "", 0, fmt.Errorf("no choices returned")
 	}
-	return parsed.Choices[0].Message.Content, parsed.Usage.CompletionTokens, nil
+	ch := parsed.Choices[0]
+	if strings.TrimSpace(ch.Message.Content) == "" && (strings.TrimSpace(ch.Message.ReasoningContent) != "" || strings.TrimSpace(ch.Message.Reasoning) != "") {
+		return "", parsed.Usage.CompletionTokens, fmt.Errorf("exhausted %d-token budget during reasoning (%s) before emitting final answer", maxTokens, ch.FinishReason)
+	}
+	return ch.Message.Content, parsed.Usage.CompletionTokens, nil
 }
 
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
