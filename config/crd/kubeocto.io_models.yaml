@@ -1,0 +1,155 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: models.kubeocto.io
+spec:
+  group: kubeocto.io
+  names:
+    kind: Model
+    listKind: ModelList
+    plural: models
+    singular: model
+    shortNames:
+      - mdl
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Engine
+          type: string
+          jsonPath: .spec.engine
+        - name: ModelID
+          type: string
+          jsonPath: .spec.modelId
+        - name: Desired
+          type: string
+          jsonPath: .spec.state
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Ready
+          type: boolean
+          jsonPath: .status.ready
+        - name: Smoke
+          type: string
+          jsonPath: .status.smokeStatus
+        - name: Size
+          type: string
+          jsonPath: .status.size
+        - name: KV%
+          type: string
+          priority: 1
+          jsonPath: .status.kvCacheUsage
+        - name: Servers
+          type: string
+          priority: 1
+          jsonPath: .status.serverList
+        - name: Message
+          type: string
+          priority: 1
+          jsonPath: .status.message
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - modelId
+              properties:
+                engine:
+                  type: string
+                modelId:
+                  type: string
+                serverRef:
+                  type: string
+                serverRefs:
+                  type: array
+                  items:
+                    type: string
+                state:
+                  type: string
+                  enum:
+                    - loaded
+                    - on-demand
+                    - unloaded
+                port:
+                  type: integer
+                smokeTest:
+                  type: object
+                  required:
+                    - type
+                  properties:
+                    type:
+                      type: string
+                      enum: [chat, embeddings, rerank, ranking, audio_speech, models, http]
+                    path: {type: string}
+                    prompt: {type: string}
+                    maxTokens: {type: integer}
+                    input: {type: string}
+                    query: {type: string}
+                    documents:
+                      type: array
+                      items: {type: string}
+                    expectContains: {type: string}
+                    expectEmbeddingDim: {type: integer}
+                    expectMinBytes: {type: integer}
+                    timeout: {type: string}
+                    authSecretRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name: {type: string}
+                        key: {type: string}
+                    rollbackOnFailure: {type: boolean}
+                omlx:
+                  type: object
+                  properties:
+                    hfRepo: {type: string}
+                    pinned: {type: boolean}
+                    settings:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    deleteFromDiskOnDelete: {type: boolean, default: false}
+                    unloadOnDelete: {type: boolean, default: false}
+                kubernetes:
+                  type: object
+                  required:
+                    - template
+                  properties:
+                    deploymentNames:
+                      type: object
+                      additionalProperties: {type: string}
+                    deploymentMetadata:
+                      type: object
+                      properties:
+                        labels:
+                          type: object
+                          additionalProperties: {type: string}
+                        annotations:
+                          type: object
+                          additionalProperties: {type: string}
+                    strategy:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    template:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    rolloutTimeout:
+                      type: string
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true

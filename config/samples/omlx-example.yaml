@@ -1,0 +1,69 @@
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelServer
+metadata:
+  name: mac-studio
+  namespace: models
+spec:
+  type: omlx
+  syncInterval: 30s
+  omlx:
+    endpoint: http://omlx.models.svc.cluster.local:8005
+    authSecretRef:
+      name: omlx-auth
+      key: api_key
+    discoverModels: true
+---
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelServer
+metadata:
+  name: gpu-1
+  namespace: models
+spec:
+  type: kubernetes
+  syncInterval: 30s
+  kubernetes:
+    nodeName: gpu-node-1
+    runtimeClassName: nvidia
+    defaultHostNetwork: true
+---
+apiVersion: kubeocto.io/v1alpha1
+kind: Model
+metadata:
+  name: qwen3-8b-4bit
+  namespace: models
+spec:
+  engine: omlx
+  serverRef: mac-studio
+  modelId: Qwen3-8B-4bit
+  state: loaded
+  omlx:
+    hfRepo: mlx-community/Qwen3-8B-4bit
+    pinned: true
+    deleteFromDiskOnDelete: false
+---
+apiVersion: kubeocto.io/v1alpha1
+kind: Model
+metadata:
+  name: qwen3-8b-vllm
+  namespace: models
+spec:
+  engine: vllm
+  serverRefs: [gpu-1]
+  modelId: Qwen/Qwen3-8B
+  state: loaded
+  port: 8000
+  smokeTest:
+    type: chat
+    prompt: "What is 17*23? Answer with the number only."
+    expectContains: "391"
+    rollbackOnFailure: true
+  kubernetes:
+    template:
+      spec:
+        containers:
+          - name: vllm
+            image: vllm/vllm-openai:latest
+            args: ["--model", "Qwen/Qwen3-8B", "--port", "8000"]
+            ports:
+              - name: http
+                containerPort: 8000

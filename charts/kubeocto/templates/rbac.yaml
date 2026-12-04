@@ -1,0 +1,45 @@
+{{- if .Values.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeocto.fullname" . }}-controller
+  labels:
+    {{- include "kubeocto.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["kubeocto.io"]
+    resources: ["modelservers", "models"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["kubeocto.io"]
+    resources: ["modelservers/status", "models/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["kubeocto.io"]
+    resources: ["modelservers/finalizers", "models/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kubeocto.fullname" . }}-controller
+  labels:
+    {{- include "kubeocto.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kubeocto.fullname" . }}-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kubeocto.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

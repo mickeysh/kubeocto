@@ -1,0 +1,15 @@
+# Binaries
+bin/
+*.exe
+*.test
+*.out
+
+# IDE & OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local kubeconfig / env
+.env
+kubeconfig

@@ -1,0 +1,238 @@
+package v1alpha1
+
+import (
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// ModelState controls how KubeOcto manages a model's runtime state.
+type ModelState string
+
+const (
+	// ModelStateLoaded ensures the model is actively running / loaded in memory.
+	ModelStateLoaded ModelState = "loaded"
+	// ModelStateOnDemand keeps the model on disk and lets oMLX load/evict on demand.
+	ModelStateOnDemand ModelState = "on-demand"
+	// ModelStateUnloaded stops/unloads the model (oMLX unload or K8s Deployment replicas=0).
+	ModelStateUnloaded ModelState = "unloaded"
+)
+
+// SmokeTestSpec defines an HTTP verification check executed after a rollout becomes ready.
+type SmokeTestSpec struct {
+	// Type selects a built-in inference probe: chat, embeddings, rerank, ranking, audio_speech, models, http.
+	Type string `json:"type"`
+
+	// Path overrides the default HTTP endpoint path (e.g., "/v1/chat/completions", "/healthz").
+	// +optional
+	Path string `json:"path,omitempty"`
+
+	// Prompt is used for chat smoke tests.
+	// +optional
+	Prompt string `json:"prompt,omitempty"`
+
+	// MaxTokens is used for chat smoke tests.
+	// +optional
+	MaxTokens int `json:"maxTokens,omitempty"`
+
+	// Input is used for embeddings or audio_speech smoke tests.
+	// +optional
+	Input string `json:"input,omitempty"`
+
+	// Query and Documents are used for rerank / ranking smoke tests.
+	// +optional
+	Query     string   `json:"query,omitempty"`
+	Documents []string `json:"documents,omitempty"`
+
+	// ExpectContains checks that the response text/content contains this substring.
+	// +optional
+	ExpectContains string `json:"expectContains,omitempty"`
+
+	// ExpectEmbeddingDim checks that an embedding response has this exact vector dimension (>0).
+	// +optional
+	ExpectEmbeddingDim int `json:"expectEmbeddingDim,omitempty"`
+
+	// ExpectMinBytes checks that a binary response (e.g., audio_speech) has at least this many bytes.
+	// +optional
+	ExpectMinBytes int `json:"expectMinBytes,omitempty"`
+
+	// Timeout for the HTTP smoke test (default: "60s").
+	// +optional
+	Timeout string `json:"timeout,omitempty"`
+
+	// AuthSecretRef references an optional Secret containing a Bearer token for the smoke test.
+	// +optional
+	AuthSecretRef *SecretKeyRef `json:"authSecretRef,omitempty"`
+
+	// RollbackOnFailure automatically rolls back a Kubernetes Deployment to its last-known-good
+	// PodTemplateSpec if rollout or smoke testing fails. Defaults to true when SmokeTest is set.
+	// +optional
+	RollbackOnFailure *bool `json:"rollbackOnFailure,omitempty"`
+}
+
+// OmlxModelConfig holds oMLX-specific model settings.
+type OmlxModelConfig struct {
+	// HFRepo is the optional HuggingFace repo ID to auto-download if missing on disk.
+	// +optional
+	HFRepo string `json:"hfRepo,omitempty"`
+
+	// Pinned requests that oMLX keep the model pinned in memory.
+	// +optional
+	Pinned *bool `json:"pinned,omitempty"`
+
+	// Settings are arbitrary oMLX /admin/api/models/{id}/settings fields to apply.
+	// +optional
+	Settings *apiextensionsv1.JSON `json:"settings,omitempty"`
+
+	// DeleteFromDiskOnDelete deletes weights from disk when this Model CR is deleted (default: false).
+	// +optional
+	DeleteFromDiskOnDelete bool `json:"deleteFromDiskOnDelete,omitempty"`
+
+	// UnloadOnDelete unloads the model from memory when this Model CR is deleted (default: false).
+	// +optional
+	UnloadOnDelete bool `json:"unloadOnDelete,omitempty"`
+}
+
+// ObjectMetaTemplate holds labels and annotations applied to managed Kubernetes Deployments.
+type ObjectMetaTemplate struct {
+	Labels      map[string]string `json:"labels,omitempty"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// KubernetesModelConfig configures how a Model is reconciled as a Kubernetes Deployment per serverRef.
+type KubernetesModelConfig struct {
+	// DeploymentNames optionally overrides the Deployment name for specific ModelServer names.
+	// Default name is "<model.Name>-<serverName>".
+	// +optional
+	DeploymentNames map[string]string `json:"deploymentNames,omitempty"`
+
+	// DeploymentMetadata holds labels and annotations stamped on the managed Deployment(s).
+	// Updating metadata does not restart pods.
+	// +optional
+	DeploymentMetadata *ObjectMetaTemplate `json:"deploymentMetadata,omitempty"`
+
+	// Strategy overrides the Deployment update strategy (default: Recreate).
+	// +optional
+	Strategy *appsv1.DeploymentStrategy `json:"strategy,omitempty"`
+
+	// Template is the standard Kubernetes PodTemplateSpec for the model workload.
+	// KubeOcto automatically injects kubernetes.io/hostname from each ModelServer and app=<deploymentName>.
+	Template corev1.PodTemplateSpec `json:"template"`
+
+	// RolloutTimeout limits how long to wait for a Deployment to become Ready before triggering rollback (default: "25m").
+	// +optional
+	RolloutTimeout string `json:"rolloutTimeout,omitempty"`
+}
+
+// ModelSpec defines the desired state of a model across one or more ModelServers.
+type ModelSpec struct {
+	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "nim", "container").
+	// +optional
+	Engine string `json:"engine,omitempty"`
+
+	// ModelID is the served model identifier (e.g., "Qwen3.8-Flash-Next", "gemma-4-26b-a4b-it-nvfp4").
+	ModelID string `json:"modelId"`
+
+	// ServerRef references a single ModelServer in the same namespace.
+	// +optional
+	ServerRef string `json:"serverRef,omitempty"`
+
+	// ServerRefs references one or more ModelServers in the same namespace.
+	// +optional
+	ServerRefs []string `json:"serverRefs,omitempty"`
+
+	// State controls whether the model is loaded/running ("loaded"), "on-demand" (oMLX), or stopped ("unloaded").
+	// +optional
+	State ModelState `json:"state,omitempty"`
+
+	// Port is the HTTP port the model serves on (used for smoke tests on Kubernetes workloads).
+	// +optional
+	Port int32 `json:"port,omitempty"`
+
+	// SmokeTest optionally verifies the model after rollout and can trigger automatic rollback on failure.
+	// +optional
+	SmokeTest *SmokeTestSpec `json:"smokeTest,omitempty"`
+
+	// Omlx holds oMLX-specific configuration.
+	// +optional
+	Omlx *OmlxModelConfig `json:"omlx,omitempty"`
+
+	// Kubernetes holds Kubernetes Deployment configuration for vLLM / NIM / containerized models.
+	// +optional
+	Kubernetes *KubernetesModelConfig `json:"kubernetes,omitempty"`
+}
+
+// ResolvedServerRefs returns the deduplicated list of target ModelServer names.
+func (s ModelSpec) ResolvedServerRefs() []string {
+	seen := make(map[string]struct{})
+	var out []string
+	if s.ServerRef != "" {
+		seen[s.ServerRef] = struct{}{}
+		out = append(out, s.ServerRef)
+	}
+	for _, ref := range s.ServerRefs {
+		if ref == "" {
+			continue
+		}
+		if _, ok := seen[ref]; !ok {
+			seen[ref] = struct{}{}
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// ServerModelStatus reports per-server status for a Model.
+type ServerModelStatus struct {
+	Server         string `json:"server"`
+	DeploymentName string `json:"deploymentName,omitempty"`
+	Address        string `json:"address,omitempty"`
+	Phase          string `json:"phase"`
+	Ready          bool   `json:"ready"`
+	Loaded         bool   `json:"loaded"`
+	SmokeStatus    string `json:"smokeStatus,omitempty"`
+	Message        string `json:"message,omitempty"`
+}
+
+// ModelStatus reports the observed state of a Model across its target servers.
+type ModelStatus struct {
+	Phase              string              `json:"phase,omitempty"`
+	Ready              bool                `json:"ready"`
+	Loaded             bool                `json:"loaded"`
+	Pinned             bool                `json:"pinned,omitempty"`
+	ModelType          string              `json:"modelType,omitempty"`
+	Size               string              `json:"size,omitempty"`
+	KVCacheUsage       string              `json:"kvCacheUsage,omitempty"`
+	SmokeStatus        string              `json:"smokeStatus,omitempty"`
+	DownloadTaskID     string              `json:"downloadTaskId,omitempty"`
+	DownloadProgress   int                 `json:"downloadProgress,omitempty"`
+	ObservedSpecHash   string              `json:"observedSpecHash,omitempty"`
+	LastGoodSpecHash   string              `json:"lastGoodSpecHash,omitempty"`
+	RolledBackSpecHash string              `json:"rolledBackSpecHash,omitempty"`
+	ServerList         string              `json:"serverList,omitempty"`
+	Servers            []ServerModelStatus `json:"servers,omitempty"`
+	Message            string              `json:"message,omitempty"`
+	LastSyncTime       *metav1.Time        `json:"lastSyncTime,omitempty"`
+	Conditions         []metav1.Condition  `json:"conditions,omitempty"`
+}
+
+// Model declares a model managed by KubeOcto on one or more ModelServers.
+type Model struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   ModelSpec   `json:"spec,omitempty"`
+	Status ModelStatus `json:"status,omitempty"`
+}
+
+// ModelList contains a list of Model.
+type ModelList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Model `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(&Model{}, &ModelList{})
+}
