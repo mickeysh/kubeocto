@@ -90,8 +90,10 @@
     .chip { font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chip.loaded { background: var(--teal-soft); color: var(--teal); border-color: transparent; }
     .ico { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; flex-shrink: 0; }
-    .activity-item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
-    .activity-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .activity-item { display: flex; gap: 12px; padding: 12px 10px; border-bottom: 1px solid var(--border); cursor: pointer; border-radius: 8px; transition: background 0.1s; align-items: flex-start; }
+    .activity-item:hover { background: var(--surface-alt); }
+    .activity-item:last-child { border-bottom: none; }
+    .log-box { background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow-y: auto; margin: 0; }
     .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); z-index: 40; display: none; }
     .backdrop.open { display: block; }
     .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 100%; max-width: 560px; z-index: 50; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 32px rgba(0,0,0,0.18); transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
@@ -542,12 +544,13 @@
     function renderActivity() {
       $("activityFeed").innerHTML = !state.activity.length
         ? `<div class="muted" style="text-align:center; padding:24px; font-size:12px;">No recent reconciliation events.</div>`
-        : state.activity.map(a => `<div class="activity-item"><span class="dot" style="background:${a.type==="success"?"var(--success)":a.type==="orange"?"var(--orange)":"var(--teal)"}; margin-top:6px; flex-shrink:0;"></span><div style="flex:1; min-width:0;"><div style="display:flex; justify-content:space-between; gap:8px;"><strong style="font-size:13px;">${esc(a.title)}</strong><span class="mono muted" style="font-size:11px;">${esc(a.time)}</span></div><div class="muted" style="font-size:12px; margin-top:2px;">${esc(a.detail)}</div></div></div>`).join("");
+        : state.activity.map((a, idx) => `<div class="activity-item" onclick="openActivityDrawer(${idx})"><span class="dot" style="background:${a.type==="success"?"var(--success)":a.type==="orange"?"var(--orange)":"var(--teal)"}; margin-top:6px; flex-shrink:0;"></span><div style="flex:1; min-width:0;"><div style="display:flex; justify-content:space-between; gap:8px; align-items:center;"><strong style="font-size:13px;">${esc(a.title)}</strong><span class="mono muted" style="font-size:11px; white-space:nowrap;">${esc(a.time)}</span></div><div class="muted" style="font-size:12px; margin-top:2px;">${esc(a.detail)}</div></div><svg class="ico muted" style="margin-top:4px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div>`).join("");
     }
 
     // ---------------- DRAWER ----------------
     function openModelDrawer(ns, name, tab = "placement") {
       state.drawerKind = "model"; state.selected = { ns, name }; state.dtab = tab;
+      $("drawerCloneBtn").textContent = "Clone";
       $("drawerCloneBtn").classList.remove("hidden");
       $("drawerCloneBtn").onclick = () => cloneModel(ns, name);
       $("backdrop").classList.add("open"); $("drawer").classList.add("open");
@@ -561,14 +564,137 @@
       renderDrawer();
     }
 
+    function openActivityDrawer(idx) {
+      const entry = state.activity[idx];
+      if (!entry) return;
+      state.drawerKind = "activity";
+      state.selected = { ...entry, tail: 150, previous: false, podIdx: 0 };
+      state.dtab = "logs";
+      if (entry.kind === "Model") {
+        $("drawerCloneBtn").textContent = "Open Model";
+        $("drawerCloneBtn").classList.remove("hidden");
+        $("drawerCloneBtn").onclick = () => openModelDrawer(entry.namespace, entry.name);
+      } else if (entry.kind === "ModelServer") {
+        $("drawerCloneBtn").textContent = "Open Server";
+        $("drawerCloneBtn").classList.remove("hidden");
+        $("drawerCloneBtn").onclick = () => openServerDrawer(entry.namespace, entry.name);
+      } else {
+        $("drawerCloneBtn").classList.add("hidden");
+      }
+      $("backdrop").classList.add("open"); $("drawer").classList.add("open");
+      renderDrawer();
+    }
+
     function closeDrawer() {
       state.drawerKind = null; state.selected = null;
       $("backdrop").classList.remove("open"); $("drawer").classList.remove("open");
     }
 
+    async function renderActivityDrawer(body, tabsBar) {
+      const a = state.selected;
+      $("drawerTitle").textContent = a.title;
+      $("drawerSub").textContent = `${a.kind || "Resource"} · ${a.namespace}/${a.name} · ${a.time}`;
+      tabsBar.innerHTML = `<nav class="tabs">
+        <button class="tab ${state.dtab==='logs'?'active':''}" style="font-size:13px;" onclick="state.dtab='logs';renderDrawer()">Logs &amp; Events</button>
+        <button class="tab ${state.dtab==='conditions'?'active':''}" style="font-size:13px;" onclick="state.dtab='conditions';renderDrawer()">Conditions</button>
+      </nav>`;
+      body.innerHTML = `<div class="muted" style="font-size:12px;">Loading logs and Kubernetes events…</div>`;
+      try {
+        const qs = new URLSearchParams({ kind: a.kind, namespace: a.namespace, name: a.name, tail: String(a.tail || 150), previous: a.previous ? "true" : "false" });
+        const data = await api(`/api/v1/activity/logs?${qs.toString()}`);
+        if (state.drawerKind !== "activity") return;
+        const pods = data.pods || [], events = data.events || [], conds = data.conditions || [];
+
+        if (state.dtab === "conditions") {
+          body.innerHTML = `
+            <div class="card" style="padding:12px; display:flex; justify-content:space-between; align-items:center;">
+              <div><div class="muted" style="font-size:11px;">Current Phase</div><div style="margin-top:4px;">${phaseBadge(data.phase || a.phase)}</div></div>
+              <div class="mono muted" style="font-size:12px;">${esc(data.engine || "")}</div>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              ${!conds.length ? `<div class="muted" style="font-size:12px;">No conditions recorded.</div>` : conds.map(c => `
+                <div class="card" style="padding:12px;">
+                  <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+                    <strong style="font-size:12px;">${esc(c.type)} · ${esc(c.reason || "")}</strong>
+                    <span class="tag" style="background:${c.status==="True"?"var(--success-soft)":"var(--orange-soft)"}; color:${c.status==="True"?"var(--success)":"var(--orange)"};">${esc(c.status)}</span>
+                  </div>
+                  <div class="muted" style="font-size:12px; margin-top:4px;">${esc(c.message || "")}</div>
+                  <div class="mono muted" style="font-size:11px; margin-top:4px;">${esc(c.lastTransitionTime || "")}</div>
+                </div>`).join("")}
+            </div>`;
+          return;
+        }
+
+        const podIdx = Math.min(a.podIdx || 0, Math.max(0, pods.length - 1));
+        const activePod = pods[podIdx];
+        const podSection = pods.length ? `
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <strong style="font-size:12px;">Pod Container Logs</strong>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select class="input mono" style="padding:3px 6px;" onchange="state.selected.tail=Number(this.value);renderDrawer()">
+                  ${[100,150,300,500].map(n => `<option value="${n}" ${(a.tail||150)===n?'selected':''}>tail ${n}</option>`).join("")}
+                </select>
+                ${activePod.restarts > 0 ? `<button class="btn ${a.previous?'btn-orange':'btn-ghost'} btn-sm" onclick="state.selected.previous=!state.selected.previous;renderDrawer()">${a.previous?'Previous (crashed)':'Show Previous'}</button>` : ""}
+                <button class="btn btn-ghost btn-sm" onclick="renderDrawer()">Refresh</button>
+              </div>
+            </div>
+            ${pods.length > 1 ? `<div class="pills">${pods.map((p, i) => `<button class="pill ${i===podIdx?'active':''}" onclick="state.selected.podIdx=${i};renderDrawer()">${esc(p.pod)}</button>`).join("")}</div>` : ""}
+            <div class="muted mono" style="font-size:11px;">pod: ${esc(activePod.pod)} · node: ${esc(activePod.node || "-")} · phase: ${esc(activePod.phase)} · restarts: ${activePod.restarts}</div>
+            ${activePod.error
+              ? `<div class="card" style="padding:10px; font-size:12px; color:var(--orange); background:var(--orange-soft);">${esc(activePod.error)}</div>`
+              : `<pre class="log-box mono">${esc(activePod.logs || "(no log output)")}</pre>`}
+          </div>` : `
+          <div class="card" style="padding:12px; font-size:12px; color:var(--muted);">
+            ${a.kind === "ModelServer" || data.engine === "omlx"
+              ? "External / oMLX resources do not have Kubernetes pods; see the Kubernetes Events and Conditions below."
+              : "No active pods found for this model's Deployments (model may be scaled to 0 / unloaded)."}
+          </div>`;
+
+        const eventsSection = `
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:12px;">Kubernetes Events (${events.length})</strong>
+              ${!pods.length ? `<button class="btn btn-ghost btn-sm" onclick="renderDrawer()">Refresh</button>` : ""}
+            </div>
+            ${!events.length
+              ? `<div class="muted" style="font-size:12px;">No recent Kubernetes events for ${esc(a.name)}.</div>`
+              : `<div class="card" style="padding:8px 12px; display:flex; flex-direction:column; gap:8px;">
+                  ${events.map(ev => `
+                    <div style="padding-bottom:8px; border-bottom:1px solid var(--border); font-size:12px;">
+                      <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+                        <span class="tag" style="background:${ev.type==="Warning"?"var(--orange-soft)":"var(--teal-soft)"}; color:${ev.type==="Warning"?"var(--orange)":"var(--teal)"};">${esc(ev.reason)}${ev.count > 1 ? ` ×${ev.count}` : ""}</span>
+                        <span class="mono muted" style="font-size:11px;">${esc(ev.time)}</span>
+                      </div>
+                      <div class="mono muted" style="font-size:11px; margin-top:3px;">${esc(ev.object)}</div>
+                      <div style="margin-top:3px;">${esc(ev.message)}</div>
+                    </div>`).join("")}
+                </div>`}
+          </div>`;
+
+        body.innerHTML = `
+          <div class="card" style="padding:12px; background:var(--surface-alt); font-size:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <strong>${esc(a.reason || "Activity")}</strong>
+              ${phaseBadge(data.phase || a.phase)}
+            </div>
+            <div class="muted" style="margin-top:4px;">${esc(a.detail)}</div>
+          </div>
+          ${podSection}
+          ${eventsSection}`;
+      } catch (e) {
+        body.innerHTML = `<div style="color:var(--err); font-size:12px;">Failed to load activity logs: ${esc(e.message)}</div>`;
+      }
+    }
+
     async function renderDrawer() {
       if (!state.selected) return;
       const body = $("drawerBody"), tabsBar = $("drawerTabsBar");
+
+      if (state.drawerKind === "activity") {
+        await renderActivityDrawer(body, tabsBar);
+        return;
+      }
 
       if (state.drawerKind === "server") {
         const s = state.servers.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	sigyaml "sigs.k8s.io/yaml"
@@ -34,9 +36,10 @@ var staticFS embed.FS
 
 // Server serves the embedded KubeOcto Web UI and JSON REST API.
 type Server struct {
-	Addr    string
-	Version string
-	Client  client.Client
+	Addr       string
+	Version    string
+	Client     client.Client
+	KubeClient kubernetes.Interface
 }
 
 // NeedLeaderElection returns false so the UI stays reachable on every replica.
@@ -94,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/models/{ns}/{name}", s.handleDeleteModel)
 	mux.HandleFunc("POST /api/v1/models/{ns}/{name}/smoke", s.handleSmokeModel)
 	mux.HandleFunc("GET /api/v1/activity", s.handleActivity)
+	mux.HandleFunc("GET /api/v1/activity/logs", s.handleActivityLogs)
 
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -896,7 +900,11 @@ func (s *Server) handleSmokeModel(w http.ResponseWriter, r *http.Request) {
 type activityEntry struct {
 	Time      string `json:"time"`
 	Type      string `json:"type"`
+	Kind      string `json:"kind"`
 	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Reason    string `json:"reason,omitempty"`
+	Phase     string `json:"phase,omitempty"`
 	Title     string `json:"title"`
 	Detail    string `json:"detail"`
 	sortTime  time.Time
@@ -923,7 +931,11 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 				items = append(items, activityEntry{
 					Time:      c.LastTransitionTime.UTC().Format(time.RFC3339),
 					Type:      kind,
+					Kind:      "Model",
 					Namespace: m.Namespace,
+					Name:      m.Name,
+					Reason:    c.Reason,
+					Phase:     m.Status.Phase,
 					Title:     fmt.Sprintf("%s · %s (%s)", c.Reason, m.Name, m.Status.ServerList),
 					Detail:    c.Message,
 					sortTime:  c.LastTransitionTime.Time,
@@ -943,7 +955,11 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 				items = append(items, activityEntry{
 					Time:      c.LastTransitionTime.UTC().Format(time.RFC3339),
 					Type:      kind,
+					Kind:      "ModelServer",
 					Namespace: srv.Namespace,
+					Name:      srv.Name,
+					Reason:    c.Reason,
+					Phase:     srv.Status.Phase,
 					Title:     fmt.Sprintf("Server %s · %s", c.Reason, srv.Name),
 					Detail:    c.Message,
 					sortTime:  c.LastTransitionTime.Time,
@@ -957,6 +973,202 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		items = items[:40]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+type activityEventItem struct {
+	Time     string `json:"time"`
+	Type     string `json:"type"`
+	Reason   string `json:"reason"`
+	Object   string `json:"object"`
+	Message  string `json:"message"`
+	Count    int32  `json:"count"`
+	sortTime time.Time
+}
+
+type activityPodLog struct {
+	Pod        string `json:"pod"`
+	Deployment string `json:"deployment,omitempty"`
+	Node       string `json:"node,omitempty"`
+	Phase      string `json:"phase"`
+	Restarts   int32  `json:"restarts"`
+	Previous   bool   `json:"previous"`
+	Logs       string `json:"logs"`
+	Error      string `json:"error,omitempty"`
+}
+
+func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	kind := r.URL.Query().Get("kind")
+	ns := r.URL.Query().Get("namespace")
+	name := r.URL.Query().Get("name")
+	if kind == "" || ns == "" || name == "" {
+		writeErr(w, http.StatusBadRequest, "kind, namespace, and name are required")
+		return
+	}
+
+	tailLines := int64(150)
+	if raw := r.URL.Query().Get("tail"); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 && n <= 1000 {
+			tailLines = n
+		}
+	}
+	previous := r.URL.Query().Get("previous") == "true"
+
+	resp := map[string]any{
+		"kind":       kind,
+		"namespace":  ns,
+		"name":       name,
+		"phase":      "",
+		"engine":     "",
+		"conditions": []metav1.Condition{},
+		"events":     []activityEventItem{},
+		"pods":       []activityPodLog{},
+	}
+
+	involvedNames := map[string]bool{name: true}
+	var deployNames []string
+
+	switch kind {
+	case "Model":
+		var m v1alpha1.Model
+		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &m); err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		resp["phase"] = m.Status.Phase
+		resp["engine"] = string(m.Spec.Engine)
+		resp["conditions"] = m.Status.Conditions
+		resp["servers"] = m.Status.Servers
+
+		seenDep := map[string]bool{}
+		for _, st := range m.Status.Servers {
+			if st.DeploymentName != "" && !seenDep[st.DeploymentName] {
+				seenDep[st.DeploymentName] = true
+				deployNames = append(deployNames, st.DeploymentName)
+				involvedNames[st.DeploymentName] = true
+			}
+		}
+	case "ModelServer":
+		var srv v1alpha1.ModelServer
+		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &srv); err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		resp["phase"] = srv.Status.Phase
+		resp["engine"] = string(srv.Spec.Type)
+		resp["conditions"] = srv.Status.Conditions
+		resp["address"] = srv.Status.Address
+	default:
+		writeErr(w, http.StatusBadRequest, "unsupported kind")
+		return
+	}
+
+	// Collect backing pods for Kubernetes deployments
+	var podLogs []activityPodLog
+	seenPod := map[string]bool{}
+	for _, depName := range deployNames {
+		var dep appsv1.Deployment
+		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: depName}, &dep); err != nil {
+			continue
+		}
+		if dep.Spec.Selector == nil {
+			continue
+		}
+		sel, err := metav1.LabelSelectorAsSelector(dep.Spec.Selector)
+		if err != nil {
+			continue
+		}
+		var pods corev1.PodList
+		if err := s.Client.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabelsSelector{Selector: sel}); err != nil {
+			continue
+		}
+		for _, p := range pods.Items {
+			if seenPod[p.Name] {
+				continue
+			}
+			seenPod[p.Name] = true
+			involvedNames[p.Name] = true
+
+			var restarts int32
+			for _, cs := range p.Status.ContainerStatuses {
+				restarts += cs.RestartCount
+			}
+			pl := activityPodLog{
+				Pod:        p.Name,
+				Deployment: depName,
+				Node:       p.Spec.NodeName,
+				Phase:      string(p.Status.Phase),
+				Restarts:   restarts,
+				Previous:   previous && restarts > 0,
+			}
+			if s.KubeClient != nil {
+				opts := &corev1.PodLogOptions{
+					TailLines: &tailLines,
+					Previous:  pl.Previous,
+				}
+				if len(p.Spec.Containers) > 0 {
+					opts.Container = p.Spec.Containers[0].Name
+				}
+				stream, err := s.KubeClient.CoreV1().Pods(ns).GetLogs(p.Name, opts).Stream(ctx)
+				if err != nil {
+					pl.Error = err.Error()
+				} else {
+					b, _ := io.ReadAll(io.LimitReader(stream, 128*1024))
+					_ = stream.Close()
+					pl.Logs = string(b)
+				}
+			} else {
+				pl.Error = "pod log streaming unavailable"
+			}
+			podLogs = append(podLogs, pl)
+		}
+	}
+	sort.Slice(podLogs, func(i, j int) bool { return podLogs[i].Pod < podLogs[j].Pod })
+	resp["pods"] = podLogs
+
+	// Collect Kubernetes Events for the resource, its deployments, ReplicaSets, and pods
+	var evList corev1.EventList
+	if err := s.Client.List(ctx, &evList, client.InNamespace(ns)); err == nil {
+		var events []activityEventItem
+		for _, ev := range evList.Items {
+			objName := ev.InvolvedObject.Name
+			matched := involvedNames[objName]
+			if !matched {
+				for _, dn := range deployNames {
+					if strings.HasPrefix(objName, dn+"-") {
+						matched = true
+						break
+					}
+				}
+			}
+			if !matched {
+				continue
+			}
+			ts := ev.LastTimestamp.Time
+			if ts.IsZero() && !ev.EventTime.IsZero() {
+				ts = ev.EventTime.Time
+			}
+			if ts.IsZero() {
+				ts = ev.CreationTimestamp.Time
+			}
+			events = append(events, activityEventItem{
+				Time:     ts.UTC().Format(time.RFC3339),
+				Type:     ev.Type,
+				Reason:   ev.Reason,
+				Object:   fmt.Sprintf("%s/%s", ev.InvolvedObject.Kind, ev.InvolvedObject.Name),
+				Message:  ev.Message,
+				Count:    ev.Count,
+				sortTime: ts,
+			})
+		}
+		sort.Slice(events, func(i, j int) bool { return events[i].sortTime.After(events[j].sortTime) })
+		if len(events) > 50 {
+			events = events[:50]
+		}
+		resp["events"] = events
+	}
+
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func decodeJSON(r io.Reader, out any) error {

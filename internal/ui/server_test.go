@@ -108,7 +108,14 @@ func TestUIServerEndpoints(t *testing.T) {
 		t.Fatalf("PUT yaml failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 6. Delete model & server
+	// 6. Activity & Activity logs
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/activity/logs?kind=Model&namespace=models&name=qwen3-8b", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"qwen3-8b"`) {
+		t.Fatalf("GET /api/v1/activity/logs failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 7. Delete model & server
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/models/models/yaml-test", nil))
 	if rec.Code != http.StatusOK {
