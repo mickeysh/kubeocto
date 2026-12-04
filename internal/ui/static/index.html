@@ -94,6 +94,15 @@
     .activity-item:hover { background: var(--surface-alt); }
     .activity-item:last-child { border-bottom: none; }
     .log-box { background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow-y: auto; margin: 0; }
+    .compare-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--teal-soft); border: 1px solid var(--teal); flex-wrap: wrap; }
+    .delta-pos { color: var(--success); font-weight: 600; font-size: 11px; }
+    .delta-neg { color: var(--err); font-weight: 600; font-size: 11px; }
+    .delta-eq { color: var(--muted); font-size: 11px; }
+    .winner-cell { background: rgba(52,195,143,0.09); }
+    .verdict { padding: 12px 14px; border-radius: 10px; background: var(--surface-alt); border-left: 4px solid var(--teal); font-size: 13px; line-height: 1.5; }
+    .diff-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
+    .cat-mini { display: flex; gap: 3px; align-items: flex-end; height: 18px; }
+    .cat-bar { width: 5px; border-radius: 2px; }
     .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); z-index: 40; display: none; }
     .backdrop.open { display: block; }
     .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 100%; max-width: 560px; z-index: 50; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 32px rgba(0,0,0,0.18); transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
@@ -152,6 +161,7 @@
       <nav class="tabs">
         <button class="tab active" data-tab="models">Models <span class="count-pill mono" id="cntModels">0</span></button>
         <button class="tab" data-tab="servers">Servers <span class="count-pill mono" id="cntServers">0</span></button>
+        <button class="tab" data-tab="benchmarks">Benchmarks <span class="count-pill mono" id="cntBench">0</span></button>
         <button class="tab" data-tab="activity">Activity &amp; Rollbacks <span class="count-pill mono" id="cntActivity">0</span></button>
       </nav>
       <div class="muted" style="font-size:12px;">Auto-refresh: <span class="mono">10s</span></div>
@@ -188,6 +198,83 @@
 
     <section id="panel-servers" class="hidden">
       <div class="servers-grid" id="serversGrid"></div>
+    </section>
+
+    <section id="panel-benchmarks" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div class="seg" id="benchSubSeg">
+          <button class="on" onclick="setBenchSub('results')">Saved Results</button>
+          <button onclick="setBenchSub('compare')">Compare (<span id="benchSelCnt">0</span>)</button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <select id="benchHwFilter" class="input" onchange="renderBenchmarks()">
+            <option value="all">All Hardware</option>
+            <option value="omlx">Apple Silicon (oMLX)</option>
+            <option value="kubernetes">Kubernetes GPU</option>
+          </select>
+          <input id="benchSearch" class="input" type="text" placeholder="Filter model, server, tag..." style="width:200px;" oninput="renderBenchmarks()" />
+          <button class="btn btn-orange" onclick="openBenchModal()">+ Run Benchmark</button>
+        </div>
+      </div>
+
+      <div id="benchCompareBar" class="compare-banner hidden">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">
+          <strong id="benchCompareTxt">0 runs selected</strong>
+          <span id="benchCompareChips" style="display:inline-flex; gap:6px; flex-wrap:wrap;"></span>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-ghost btn-sm" onclick="clearBenchSel()">Clear</button>
+          <button id="goCompareBtn" class="btn btn-teal btn-sm" onclick="setBenchSub('compare')">Compare Selected →</button>
+        </div>
+      </div>
+
+      <div id="benchResultsPane" class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:32px;"></th>
+                <th>Model &amp; Tag</th><th>Hardware / Server</th><th>Quality</th><th>Decode (c=1)</th><th>Peak (t/s)</th><th>TTFT p50/p95</th><th>Efficiency</th><th>Status</th><th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="benchBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="benchComparePane" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+        <div id="benchVerdict" class="verdict"></div>
+        <div class="card" style="padding:16px;">
+          <div class="toolbar" style="margin-bottom:10px;">
+            <div>
+              <strong style="font-size:14px;">Quality vs. Performance Trade-off (Pareto Frontier)</strong>
+              <div class="muted" style="font-size:12px;">Top-right is ideal. Bubble size reflects memory footprint (GiB).</div>
+            </div>
+            <select id="benchXAxis" class="input" onchange="renderBenchCompare()">
+              <option value="toks1">Decode Speed c=1 (tok/s)</option>
+              <option value="toksPeak">Peak Throughput (tok/s)</option>
+              <option value="eff">Efficiency (tok/s per GiB)</option>
+              <option value="ttft">TTFT p50 (ms — left is faster)</option>
+            </select>
+          </div>
+          <div id="benchScatterHost"></div>
+        </div>
+        <div class="card">
+          <div style="padding:12px 16px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div><strong style="font-size:14px;">Side-by-Side Comparison Matrix</strong><div class="muted" style="font-size:12px;">Deltas calculated against baseline. Green highlights the winner per row.</div></div>
+            <div style="display:flex; align-items:center; gap:8px;"><span class="muted" style="font-size:12px;">Baseline:</span><select id="benchBaselineSel" class="input mono" onchange="state.benchBase=this.value;renderBenchCompare()"></select></div>
+          </div>
+          <div class="table-wrap" id="benchMatrixHost"></div>
+        </div>
+        <div class="card" style="padding:16px; display:flex; flex-direction:column; gap:10px;">
+          <div class="toolbar">
+            <div><strong style="font-size:14px;">Quality Prompt Output Diff</strong><div class="muted" style="font-size:12px;">Inspect deterministic pass/fail grading and raw model outputs side-by-side.</div></div>
+            <select id="benchPromptSel" class="input" style="min-width:260px;" onchange="renderBenchPromptDiff()"></select>
+          </div>
+          <div id="benchPromptMeta" style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;"></div>
+          <div id="benchPromptDiffGrid" class="diff-grid"></div>
+        </div>
+      </div>
     </section>
 
     <section id="panel-activity" class="hidden">
@@ -404,14 +491,65 @@
     </div>
   </div>
 
+  <!-- RUN BENCHMARK MODAL -->
+  <div id="benchModalWrap" class="modal-wrap">
+    <div class="card modal">
+      <div class="modal-head">
+        <div><strong>Run Model Benchmark</strong><div class="muted" style="font-size:12px;">Creates a persistent <span class="mono">ModelBenchmark</span> CR and runs perf + quality suites in-cluster.</div></div>
+        <button onclick="closeBenchModal()" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid-2">
+          <div class="field"><label>Target Model</label><select id="bmModel" class="input mono" onchange="syncBenchModalModel()"></select></div>
+          <div class="field"><label>Target Server</label><select id="bmServer" class="input mono"></select></div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>Suite Preset</label>
+            <select id="bmSuite" class="input">
+              <option value="standard">Standard (Perf + Quality)</option>
+              <option value="quick">Quick Sanity (~30s)</option>
+              <option value="perf">Performance Sweep Only</option>
+              <option value="quality">Quality Eval Only</option>
+            </select>
+          </div>
+          <div class="field"><label>Run Tag / Notes (optional)</label><input id="bmTag" class="input mono" placeholder="e.g. mlx-4bit, vllm-fp8" /></div>
+        </div>
+        <div id="bmAuthNote" style="padding:9px 12px; border-radius:8px; background:var(--success-soft); color:var(--success); font-size:12px;"></div>
+        <details class="acc">
+          <summary><span>▸ Performance &amp; Quality Options</span><span class="mono muted">defaults ready</span></summary>
+          <div class="grid-3" style="margin-top:10px;">
+            <div class="field"><label>Concurrency</label><input id="bmConc" class="input mono" value="1,4,8" /></div>
+            <div class="field"><label>Prompt / Out Tokens</label><div style="display:flex;gap:4px;"><input id="bmPTok" class="input mono" type="number" value="512" /><input id="bmOTok" class="input mono" type="number" value="256" /></div></div>
+            <div class="field"><label>Reqs / Warmup</label><div style="display:flex;gap:4px;"><input id="bmReqs" class="input mono" type="number" value="4" /><input id="bmWarm" class="input mono" type="number" value="1" /></div></div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:12px; margin-top:10px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="reasoning" checked /> Reasoning</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="coding" checked /> Coding</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="json" checked /> JSON &amp; Tools</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="instruction" checked /> Instruction</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="needle" checked /> Needle (4k/16k)</label>
+          </div>
+        </details>
+      </div>
+      <div class="modal-foot">
+        <span class="muted mono" style="font-size:11px;" id="bmTargetNs"></span>
+        <div style="display:flex; gap:8px;">
+          <button onclick="closeBenchModal()" class="btn btn-ghost">Cancel</button>
+          <button onclick="submitBenchmark()" class="btn btn-orange">Start Benchmark</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"><span class="dot" style="background:var(--orange);"></span><span id="toastMsg"></span></div>
 
   <script>
     const state = {
-      ns: "all", namespaces: [], servers: [], models: [], activity: [], nodes: [], secrets: [],
+      ns: "all", namespaces: [], servers: [], models: [], activity: [], benchmarks: [], nodes: [], secrets: [],
       tab: "models", engine: "all", server: "all", search: "",
       drawerKind: null, selected: null, dtab: "placement",
       srvMode: "omlx", deployMode: "omlx", deployView: "form",
+      benchSub: "results", benchSel: new Set(), benchBase: "",
     };
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -488,8 +626,8 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q)]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || [];
+        const [srvs, mdls, act, bms] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q), api("/api/v1/benchmarks" + q)]);
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || [];
         render(refreshDrawer);
       } catch (e) { toast("Sync error: " + e.message); }
     }
@@ -511,13 +649,14 @@
 
       $("cntModels").textContent = state.models.length;
       $("cntServers").textContent = state.servers.length;
+      $("cntBench").textContent = state.benchmarks.length;
       $("cntActivity").textContent = state.activity.length;
 
       const cur = $("serverFilter").value || "all";
       $("serverFilter").innerHTML = `<option value="all">All Servers</option>` + state.servers.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)} (${esc(s.spec.type)})</option>`).join("");
       $("serverFilter").value = cur;
 
-      renderModels(); renderServers(); renderActivity();
+      renderModels(); renderServers(); renderBenchmarks(); renderActivity();
       if (refreshDrawer && state.drawerKind) renderDrawer();
     }
 
@@ -745,6 +884,10 @@
         await renderActivityDrawer(body, tabsBar);
         return;
       }
+      if (state.drawerKind === "benchmark") {
+        renderBenchmarkDrawer(body, tabsBar);
+        return;
+      }
 
       if (state.drawerKind === "server") {
         const s = state.servers.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
@@ -834,7 +977,10 @@
             <div style="min-width:0;"><div class="muted" style="font-size:11px;">ClusterIP Service</div><div class="mono truncate" style="font-weight:600; color:var(--teal);">${esc(st.serviceEndpoint)}</div></div>
             <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(st.serviceEndpoint)}');toast('Copied Service URL')">Copy</button>
           </div>` : ""}
-          ${m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
+          <div style="display:flex; gap:8px;">
+            ${m.spec?.smokeTest ? `<button class="btn btn-teal" style="flex:1;" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
+            <button class="btn btn-orange" style="flex:1;" onclick="closeDrawer();openBenchModal('${ns}','${name}')">Run Benchmark</button>
+          </div>
           <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted"><strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}</div>
           <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
             <button class="btn btn-danger btn-sm" onclick="deleteModel('${ns}','${name}')">Delete Model CR</button>
@@ -1296,10 +1442,255 @@
       } catch (e) { toast("Deploy failed: " + e.message); }
     }
 
+    // ---------------- BENCHMARKS & COMPARISON ----------------
+    function benchKey(b) { return `${b.metadata.namespace}/${b.metadata.name}`; }
+    function qColor(q) { if (q == null) return "var(--muted)"; return q >= 88 ? "var(--success)" : q >= 78 ? "var(--teal)" : "var(--warn)"; }
+
+    function setBenchSub(sub) {
+      state.benchSub = sub;
+      $("benchSubSeg").querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", (i === 0 && sub === "results") || (i === 1 && sub === "compare")));
+      $("benchResultsPane").classList.toggle("hidden", sub !== "results");
+      $("benchComparePane").classList.toggle("hidden", sub !== "compare");
+      if (sub === "compare") renderBenchCompare();
+    }
+    function toggleBenchSel(key, checked) {
+      if (checked) state.benchSel.add(key); else state.benchSel.delete(key);
+      if (!state.benchSel.has(state.benchBase)) state.benchBase = [...state.benchSel][0] || "";
+      renderBenchmarks();
+    }
+    function clearBenchSel() { state.benchSel.clear(); state.benchBase = ""; renderBenchmarks(); }
+
+    function renderBenchmarks() {
+      const hwF = $("benchHwFilter")?.value || "all";
+      const q = ($("benchSearch")?.value || "").trim().toLowerCase();
+      const list = state.benchmarks.filter(b => {
+        const hw = b.status?.hardware || {};
+        if (hwF !== "all" && hw.serverType !== hwF) return false;
+        if (q) {
+          const hay = `${b.spec?.modelRef||""} ${b.spec?.tag||""} ${hw.server||""} ${hw.hardwareLabel||""} ${b.metadata.name}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const selItems = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      $("benchSelCnt").textContent = selItems.length;
+      if (selItems.length) {
+        $("benchCompareBar").classList.remove("hidden");
+        $("benchCompareTxt").textContent = `${selItems.length} benchmark${selItems.length > 1 ? "s" : ""} selected`;
+        $("benchCompareChips").innerHTML = selItems.map(b => `<span class="tag" style="background:var(--surface);border:1px solid var(--border);">${esc(b.spec.modelRef)} <span class="muted">(${esc(b.status?.hardware?.server||"")})</span></span>`).join("");
+        $("goCompareBtn").disabled = selItems.length < 2;
+      } else {
+        $("benchCompareBar").classList.add("hidden");
+      }
+
+      $("benchBody").innerHTML = !list.length
+        ? `<tr><td colspan="10" style="text-align:center; padding:28px;" class="muted">No benchmarks saved yet. Click <strong>+ Run Benchmark</strong> to evaluate a model's quality and performance.</td></tr>`
+        : list.map(b => {
+          const k = benchKey(b), st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {};
+          const done = st.phase === "Succeeded", isSel = state.benchSel.has(k);
+          const hwBg = hw.serverType === "omlx" ? "var(--teal-soft)" : "var(--orange-soft)";
+          const hwFg = hw.serverType === "omlx" ? "var(--teal)" : "var(--orange)";
+          const cats = ql.categories ? Object.values(ql.categories) : [];
+          const qHtml = ql.totalCount ? `<div style="display:flex;align-items:center;gap:8px;"><span class="mono" style="font-weight:700;color:${qColor(ql.overallScore)};">${ql.overallScore.toFixed(1)}%</span><div class="cat-mini">${cats.map(c => `<div class="cat-bar" style="height:${Math.max(4,Math.round(c.score*0.18))}px;background:${qColor(c.score)};"></div>`).join("")}</div></div>` : `<span class="muted">—</span>`;
+          const statusHtml = st.phase === "Running"
+            ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
+            : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
+          return `<tr onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')" style="${isSel?'background:var(--teal-soft);':''}">
+            <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} ${!done?'disabled':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
+            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || b.spec?.suite || "standard")}</div></td>
+            <td><span class="tag mono" style="background:${hwBg};color:${hwFg};">${esc(hw.server || b.spec?.serverRef || "—")} · ${esc(hw.engine || "")}</span><div class="muted" style="font-size:11px;margin-top:2px;">${esc(hw.hardwareLabel || "")}</div></td>
+            <td>${qHtml}</td>
+            <td class="mono" style="font-weight:600;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) + " t/s" : "—"}</td>
+            <td class="mono">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) + " t/s" : "—"}</td>
+            <td class="mono">${p.ttftP50Ms ? `${p.ttftP50Ms.toFixed(0)} / ${(p.ttftP95Ms||0).toFixed(0)} ms` : "—"}</td>
+            <td class="mono">${hw.memoryGiB ? hw.memoryGiB.toFixed(1) + " GiB" : "—"}${p.efficiencyTokPerSecPerGiB ? `<div class="muted" style="font-size:11px;">${p.efficiencyTokPerSecPerGiB.toFixed(2)} t/s/GiB</div>` : ""}</td>
+            <td>${statusHtml}</td>
+            <td style="text-align:right;" onclick="event.stopPropagation()"><button class="btn btn-danger btn-sm" onclick="deleteBenchmark('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">Del</button></td>
+          </tr>`;
+        }).join("");
+      if (state.benchSub === "compare") renderBenchCompare();
+    }
+
+    function renderBenchCompare() {
+      const sel = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      if (sel.length < 2) {
+        $("benchVerdict").innerHTML = `Select at least <strong>2 completed benchmark runs</strong> in <strong>Saved Results</strong> to compare them side-by-side.`;
+        $("benchScatterHost").innerHTML = ""; $("benchMatrixHost").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = "";
+        return;
+      }
+      if (!sel.some(b => benchKey(b) === state.benchBase)) state.benchBase = benchKey(sel[0]);
+      const base = sel.find(b => benchKey(b) === state.benchBase);
+
+      const bestQ = sel.reduce((a, b) => ((b.status?.quality?.overallScore||0) > (a.status?.quality?.overallScore||0) ? b : a));
+      const bestC1 = sel.reduce((a, b) => ((b.status?.performance?.singleStreamTokPerSec||0) > (a.status?.performance?.singleStreamTokPerSec||0) ? b : a));
+      const bestPk = sel.reduce((a, b) => ((b.status?.performance?.peakTokPerSec||0) > (a.status?.performance?.peakTokPerSec||0) ? b : a));
+      $("benchVerdict").innerHTML = `<strong>Hardware &amp; Model Takeaway:</strong> <strong>${esc(bestQ.spec.modelRef)}</strong> (${esc(bestQ.status?.hardware?.server||"")}) leads quality (<strong>${(bestQ.status?.quality?.overallScore||0).toFixed(1)}%</strong>). For single-user latency, <strong>${esc(bestC1.spec.modelRef)}</strong> (${esc(bestC1.status?.hardware?.server||"")}) is fastest at <strong>${(bestC1.status?.performance?.singleStreamTokPerSec||0).toFixed(1)} tok/s</strong>. For batch concurrency, <strong>${esc(bestPk.spec.modelRef)}</strong> (${esc(bestPk.status?.hardware?.server||"")}) peaks at <strong>${(bestPk.status?.performance?.peakTokPerSec||0).toFixed(0)} tok/s</strong>.`;
+
+      // Scatter plot
+      const xKey = $("benchXAxis").value;
+      const done = state.benchmarks.filter(b => b.status?.phase === "Succeeded" && b.status?.quality?.totalCount > 0 && b.status?.performance?.singleStreamTokPerSec > 0);
+      if (done.length) {
+        const getX = b => xKey === "toksPeak" ? (b.status.performance.peakTokPerSec||0) : xKey === "eff" ? (b.status.performance.efficiencyTokPerSecPerGiB||0) : xKey === "ttft" ? (b.status.performance.ttftP50Ms||0) : (b.status.performance.singleStreamTokPerSec||0);
+        const W = 800, H = 260, P = { l: 50, r: 28, t: 18, b: 36 };
+        const xs = done.map(getX), ys = done.map(b => b.status.quality.overallScore);
+        const minX = Math.min(...xs) * 0.85, maxX = Math.max(...xs) * 1.15 || 1;
+        const minY = Math.max(0, Math.min(...ys) - 8), maxY = Math.min(100, Math.max(...ys) + 5);
+        const sx = v => P.l + ((v - minX) / ((maxX - minX) || 1)) * (W - P.l - P.r);
+        const sy = v => H - P.b - ((v - minY) / ((maxY - minY) || 1)) * (H - P.t - P.b);
+        const lowerBetter = xKey === "ttft";
+        const pareto = done.filter(a => !done.some(b => b !== a && b.status.quality.overallScore >= a.status.quality.overallScore && (lowerBetter ? getX(b) <= getX(a) : getX(b) >= getX(a)) && (b.status.quality.overallScore > a.status.quality.overallScore || getX(b) !== getX(a)))).sort((a,b) => sx(getX(a)) - sx(getX(b)));
+        const pPath = pareto.map((b, i) => `${i===0?'M':'L'}${sx(getX(b)).toFixed(1)},${sy(b.status.quality.overallScore).toFixed(1)}`).join(" ");
+        $("benchScatterHost").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:280px;display:block;">
+          ${[0,0.5,1].map(f => { const y = minY + f*(maxY-minY); return `<line x1="${P.l}" y1="${sy(y)}" x2="${W-P.r}" y2="${sy(y)}" stroke="var(--border)" stroke-dasharray="3,4"/><text x="${P.l-6}" y="${sy(y)+4}" text-anchor="end" fill="var(--muted)" font-size="11" class="mono">${y.toFixed(0)}%</text>`; }).join("")}
+          ${pareto.length > 1 ? `<path d="${pPath}" fill="none" stroke="var(--success)" stroke-width="2" stroke-dasharray="5,5" opacity="0.8"/>` : ""}
+          ${done.map(b => {
+            const cx = sx(getX(b)), cy = sy(b.status.quality.overallScore), isS = state.benchSel.has(benchKey(b));
+            const rad = Math.max(7, Math.min(16, Math.sqrt(b.status?.hardware?.memoryGiB || 10) * 2.1));
+            const col = b.status?.hardware?.serverType === "omlx" ? "var(--teal)" : "var(--orange)";
+            return `<g style="cursor:pointer;" onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')"><circle cx="${cx}" cy="${cy}" r="${rad}" fill="${col}" fill-opacity="${isS?0.9:0.45}" stroke="${isS?'var(--text)':col}" stroke-width="${isS?2:1}"/><text x="${cx+rad+5}" y="${cy+3}" fill="var(--text)" font-size="11" font-weight="${isS?700:500}">${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</text></g>`;
+          }).join("")}
+        </svg>`;
+      }
+
+      // Delta matrix
+      $("benchBaselineSel").innerHTML = sel.map(b => `<option value="${esc(benchKey(b))}" ${benchKey(b)===state.benchBase?'selected':''}>${esc(b.spec.modelRef)} (${esc(b.status?.hardware?.server||"")})</option>`).join("");
+      const rows = [
+        { l: "Hardware", t: "text", fn: b => `${b.status?.hardware?.server||"—"} · ${b.status?.hardware?.hardwareLabel||""}` },
+        { l: "Auth Source", t: "text", fn: b => b.status?.hardware?.authSource || "—" },
+        { sec: "Performance" },
+        { l: "Decode (c=1)", fn: b => b.status?.performance?.singleStreamTokPerSec||0, u: " t/s", hi: true, d: 1 },
+        { l: "Peak Throughput", fn: b => b.status?.performance?.peakTokPerSec||0, u: " t/s", hi: true, d: 0 },
+        { l: "TTFT p50", fn: b => b.status?.performance?.ttftP50Ms||0, u: " ms", hi: false, d: 0 },
+        { l: "Memory", fn: b => b.status?.hardware?.memoryGiB||0, u: " GiB", hi: false, d: 1 },
+        { l: "Efficiency", fn: b => b.status?.performance?.efficiencyTokPerSecPerGiB||0, u: " t/s/GiB", hi: true, d: 2 },
+        { sec: "Quality (%)" },
+        { l: "Overall Quality", fn: b => b.status?.quality?.overallScore||0, u: "%", hi: true, d: 1 },
+        ...["reasoning","coding","json","instruction","needle"].map(c => ({ l: c.toUpperCase(), fn: b => b.status?.quality?.categories?.[c]?.score ?? 0, u: "%", hi: true, d: 0 })),
+      ];
+      $("benchMatrixHost").innerHTML = `<table><thead><tr><th>Metric</th>${sel.map(b => `<th><div>${esc(b.spec.modelRef)}</div><div class="muted mono" style="font-weight:400;text-transform:none;">${esc(b.status?.hardware?.server||"")}${benchKey(b)===state.benchBase?' · BASELINE':''}</div></th>`).join("")}</tr></thead><tbody>${rows.map(r => {
+        if (r.sec) return `<tr><td colspan="${sel.length+1}" style="background:var(--surface-alt);font-size:11px;font-weight:700;color:var(--teal);text-transform:uppercase;padding:6px 12px;">${r.sec}</td></tr>`;
+        if (r.t === "text") return `<tr><td class="muted" style="font-size:12px;">${r.l}</td>${sel.map(b => `<td style="font-size:12px;">${esc(r.fn(b))}</td>`).join("")}</tr>`;
+        const vals = sel.map(r.fn), best = r.hi ? Math.max(...vals) : Math.min(...vals.filter(v => v > 0));
+        const bv = r.fn(base);
+        return `<tr><td style="font-size:12px;font-weight:500;">${r.l}</td>${sel.map(b => {
+          const v = r.fn(b), isBest = v > 0 && v === best;
+          let dHtml = `<span class="delta-eq">baseline</span>`;
+          if (benchKey(b) !== state.benchBase && bv > 0 && v > 0) {
+            const pct = ((v - bv) / bv) * 100;
+            const cls = (r.hi ? pct > 0.5 : pct < -0.5) ? "delta-pos" : (r.hi ? pct < -0.5 : pct > 0.5) ? "delta-neg" : "delta-eq";
+            dHtml = `<span class="${cls}">${pct > 0 ? "+" : ""}${pct.toFixed(1)}%</span>`;
+          }
+          return `<td class="mono ${isBest?'winner-cell':''}"><div style="font-weight:${isBest?700:500};">${v ? v.toFixed(r.d) + r.u : "—"}</div><div>${dHtml}</div></td>`;
+        }).join("")}</tr>`;
+      }).join("")}</tbody></table>`;
+
+      // Prompt diff selector
+      const allCases = [];
+      const seen = new Set();
+      sel.forEach(b => (b.status?.quality?.cases || []).forEach(c => { if (!seen.has(c.id)) { seen.add(c.id); allCases.push(c); } }));
+      $("benchPromptSel").innerHTML = allCases.map(c => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join("") || `<option value="">No quality cases</option>`;
+      renderBenchPromptDiff();
+    }
+
+    function renderBenchPromptDiff() {
+      const sel = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)) && b.status?.phase === "Succeeded");
+      const cid = $("benchPromptSel").value;
+      if (!cid || !sel.length) { $("benchPromptMeta").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = ""; return; }
+      const refCase = sel.map(b => (b.status?.quality?.cases || []).find(c => c.id === cid)).find(Boolean);
+      $("benchPromptMeta").innerHTML = refCase ? `<div><strong>Prompt:</strong> <span class="mono">${esc(refCase.prompt)}</span></div><div class="muted" style="margin-top:4px;"><strong>Check:</strong> ${esc(refCase.check)}</div>` : "";
+      $("benchPromptDiffGrid").innerHTML = sel.map(b => {
+        const c = (b.status?.quality?.cases || []).find(x => x.id === cid);
+        if (!c) return `<div class="card" style="padding:12px;" class="muted">${esc(b.spec.modelRef)}: not run</div>`;
+        return `<div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div><strong style="font-size:13px;">${esc(b.spec.modelRef)}</strong><div class="muted mono" style="font-size:11px;">${esc(b.status?.hardware?.server||"")} · ${c.latencyMs}ms · ${c.outputTokens} tok</div></div>
+            <span class="badge" style="background:${c.passed?'var(--success-soft)':'var(--err-soft)'};color:${c.passed?'var(--success)':'var(--err)'};">${c.passed?'PASS':'FAIL'}</span>
+          </div>
+          <pre class="log-box mono" style="max-height:200px;">${esc(c.error || c.response || "(empty)")}</pre>
+        </div>`;
+      }).join("");
+    }
+
+    function openBenchDrawer(ns, name) {
+      state.drawerKind = "benchmark"; state.selected = { ns, name };
+      $("drawerCloneBtn").classList.add("hidden");
+      $("backdrop").classList.add("open"); $("drawer").classList.add("open");
+      renderDrawer();
+    }
+    function renderBenchmarkDrawer(body, tabsBar) {
+      const b = state.benchmarks.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
+      if (!b) return;
+      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {};
+      $("drawerTitle").textContent = `${b.spec.modelRef} — ${hw.server || ""}`;
+      $("drawerSub").textContent = `ModelBenchmark/${b.metadata.name} · ${hw.hardwareLabel || ""}`;
+      tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Results &amp; Breakdown</button></nav>`;
+      const maxT = Math.max(...(p.levels || []).map(l => l.totalTokPerSec || 0), 1);
+      body.innerHTML = `
+        <div class="grid-3">
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Quality</div><div class="mono" style="font-size:18px;font-weight:700;color:${qColor(ql.overallScore)};">${ql.totalCount ? ql.overallScore.toFixed(1) + "%" : "—"}</div></div>
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Decode (c=1)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) : "—"}</div></div>
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak (t/s)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) : "—"}</div></div>
+        </div>
+        ${st.message && st.phase === "Failed" ? `<div class="card" style="padding:10px;background:var(--err-soft);color:var(--err);font-size:12px;">${esc(st.message)}</div>` : ""}
+        ${(p.levels || []).length ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Concurrency Scaling</strong>${p.levels.map(l => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;"><span class="muted mono">c=${l.concurrency} (${l.completed} ok, ${l.errors} err)</span><span class="mono" style="font-weight:600;">${l.totalTokPerSec.toFixed(1)} t/s · TTFT ${l.ttftP50Ms.toFixed(0)}ms</span></div><div class="bar-track" style="width:100%;height:7px;"><div class="bar-fill" style="width:${Math.round((l.totalTokPerSec/maxT)*100)}%;background:var(--teal);"></div></div></div>`).join("")}</div>` : ""}
+        ${ql.categories ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Quality Categories (${ql.passedCount}/${ql.totalCount})</strong>${Object.entries(ql.categories).map(([k, v]) => `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;"><span>${esc(k)} (${v.passed}/${v.total})</span><div style="display:flex;align-items:center;gap:8px;"><div class="bar-track" style="width:110px;"><div class="bar-fill" style="width:${v.score}%;background:${qColor(v.score)};"></div></div><span class="mono" style="width:38px;text-align:right;font-weight:600;">${v.score.toFixed(0)}%</span></div></div>`).join("")}</div>` : ""}
+        <div class="muted mono" style="font-size:11px;">Endpoint: ${esc(hw.endpoint || "—")}<br/>Auth: ${esc(hw.authSource || "—")}<br/>Duration: ${esc(st.duration || "—")}</div>`;
+    }
+
+    function openBenchModal(prefillNs = "", prefillModel = "") {
+      const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
+      $("bmTargetNs").textContent = `target namespace: ${targetNs}`;
+      const mdls = state.models.filter(m => targetNs === "all" || m.metadata.namespace === targetNs);
+      $("bmModel").innerHTML = mdls.map(m => `<option value="${esc(m.metadata.namespace)}/${esc(m.metadata.name)}">${esc(m.metadata.name)} (${esc(m.spec?.engine||"")})</option>`).join("") || `<option value="">No models</option>`;
+      if (prefillNs && prefillModel) $("bmModel").value = `${prefillNs}/${prefillModel}`;
+      syncBenchModalModel();
+      $("benchModalWrap").classList.add("open");
+    }
+    function closeBenchModal() { $("benchModalWrap").classList.remove("open"); }
+    function syncBenchModalModel() {
+      const val = $("bmModel").value;
+      const m = state.models.find(x => `${x.metadata.namespace}/${x.metadata.name}` === val);
+      const srvs = m ? modelServers(m) : [];
+      $("bmServer").innerHTML = srvs.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("") || `<option value="">auto</option>`;
+      let authTxt = "Auth: open endpoint (no Secret required).";
+      if (m?.spec?.smokeTest?.authSecretRef?.name) authTxt = `Auth auto-reused from Model/smokeTest (${m.spec.smokeTest.authSecretRef.name}).`;
+      else if (m?.spec?.engine === "omlx") authTxt = `Auth auto-reused from ModelServer (${srvs[0] || "omlx"}).`;
+      $("bmAuthNote").textContent = authTxt;
+    }
+    async function submitBenchmark() {
+      const val = $("bmModel").value;
+      if (!val) return toast("Select a model first");
+      const [ns, modelRef] = val.split("/");
+      const conc = $("bmConc").value.split(",").map(x => Number(x.trim())).filter(n => n > 0);
+      const cats = Array.from(document.querySelectorAll(".bm-cat:checked")).map(c => c.value);
+      try {
+        await api("/api/v1/benchmarks", {
+          method: "POST",
+          body: JSON.stringify({
+            namespace: ns, modelRef, serverRef: $("bmServer").value, suite: $("bmSuite").value, tag: $("bmTag").value.trim(),
+            concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
+            requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
+            categories: cats,
+          }),
+        });
+        closeBenchModal(); switchTab("benchmarks"); setBenchSub("results"); await loadAll();
+        toast(`Started benchmark for ${modelRef}`);
+      } catch (e) { toast("Benchmark failed: " + e.message); }
+    }
+    async function deleteBenchmark(ns, name) {
+      if (!confirm(`Delete ModelBenchmark ${ns}/${name}?`)) return;
+      try {
+        await api(`/api/v1/benchmarks/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "DELETE" });
+        state.benchSel.delete(`${ns}/${name}`);
+        toast(`Deleted ModelBenchmark/${name}`); await loadAll();
+      } catch (e) { toast("Delete failed: " + e.message); }
+    }
+
     function switchTab(tab) {
       state.tab = tab;
       document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
+      ["models", "servers", "benchmarks", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
     }
     function filterServer(name) { state.server = name; $("serverFilter").value = name; switchTab("models"); renderModels(); }
 

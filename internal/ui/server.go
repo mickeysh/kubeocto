@@ -101,6 +101,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/v1/activity/logs", s.handleActivityLogs)
 
+	mux.HandleFunc("GET /api/v1/benchmarks", s.handleListBenchmarks)
+	mux.HandleFunc("POST /api/v1/benchmarks", s.handleCreateBenchmark)
+	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)
+
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
@@ -112,7 +116,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	v := s.Version
 	if v == "" {
-		v = "v0.2.4"
+		v = "v0.3.0"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": v})
 }
@@ -1334,6 +1338,119 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// ============================================================================
+// Model Benchmarks CRUD
+// ============================================================================
+
+func (s *Server) handleListBenchmarks(w http.ResponseWriter, r *http.Request) {
+	ns := r.URL.Query().Get("namespace")
+	var list v1alpha1.ModelBenchmarkList
+	var opts []client.ListOption
+	if ns != "" && ns != "all" {
+		opts = append(opts, client.InNamespace(ns))
+	}
+	if err := s.Client.List(r.Context(), &list, opts...); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	sort.Slice(list.Items, func(i, j int) bool {
+		return list.Items[i].CreationTimestamp.After(list.Items[j].CreationTimestamp.Time)
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"items": list.Items})
+}
+
+type createBenchmarkRequest struct {
+	Namespace      string   `json:"namespace"`
+	Name           string   `json:"name,omitempty"`
+	ModelRef       string   `json:"modelRef"`
+	ServerRef      string   `json:"serverRef,omitempty"`
+	Suite          string   `json:"suite,omitempty"`
+	Tag            string   `json:"tag,omitempty"`
+	Concurrency    []int    `json:"concurrency,omitempty"`
+	PromptTokens   int      `json:"promptTokens,omitempty"`
+	OutputTokens   int      `json:"outputTokens,omitempty"`
+	ReqsPerLevel   int      `json:"requestsPerLevel,omitempty"`
+	WarmupRequests int      `json:"warmupRequests,omitempty"`
+	Categories     []string `json:"categories,omitempty"`
+	ContextLengths []int    `json:"contextLengths,omitempty"`
+}
+
+func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
+	var req createBenchmarkRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Namespace == "" || req.ModelRef == "" {
+		writeErr(w, http.StatusBadRequest, "namespace and modelRef are required")
+		return
+	}
+	suite := req.Suite
+	if suite == "" {
+		suite = "standard"
+	}
+	name := req.Name
+	if name == "" {
+		base := strings.ToLower(strings.ReplaceAll(req.ModelRef, ".", "-"))
+		if req.ServerRef != "" {
+			base += "-" + strings.ToLower(strings.ReplaceAll(req.ServerRef, ".", "-"))
+		}
+		if len(base) > 42 {
+			base = base[:42]
+		}
+		base = strings.TrimRight(base, "-")
+		name = fmt.Sprintf("%s-%s", base, time.Now().UTC().Format("0102-150405"))
+	}
+
+	b := &v1alpha1.ModelBenchmark{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: req.Namespace,
+		},
+		Spec: v1alpha1.ModelBenchmarkSpec{
+			ModelRef:  req.ModelRef,
+			ServerRef: req.ServerRef,
+			Suite:     suite,
+			Tag:       req.Tag,
+		},
+	}
+	if len(req.Concurrency) > 0 || req.PromptTokens > 0 || req.OutputTokens > 0 || req.ReqsPerLevel > 0 {
+		b.Spec.Performance = &v1alpha1.BenchmarkPerfSpec{
+			Concurrency:      req.Concurrency,
+			PromptTokens:     req.PromptTokens,
+			OutputTokens:     req.OutputTokens,
+			RequestsPerLevel: req.ReqsPerLevel,
+			WarmupRequests:   req.WarmupRequests,
+		}
+	}
+	if len(req.Categories) > 0 || len(req.ContextLengths) > 0 {
+		b.Spec.Quality = &v1alpha1.BenchmarkQualitySpec{
+			Categories:     req.Categories,
+			ContextLengths: req.ContextLengths,
+		}
+	}
+
+	if err := s.Client.Create(r.Context(), b); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, b)
+}
+
+func (s *Server) handleDeleteBenchmark(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var b v1alpha1.ModelBenchmark
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &b); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err := s.Client.Delete(r.Context(), &b); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 }
 
 func decodeJSON(r io.Reader, out any) error {

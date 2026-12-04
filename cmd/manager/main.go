@@ -75,6 +75,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := (&controller.ModelBenchmarkReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "ModelBenchmark")
+		os.Exit(1)
+	}
+
 	if uiAddr != "" && uiAddr != "0" {
 		kubeClient, err := kubernetes.NewForConfig(mgr.GetConfig())
 		if err != nil {
@@ -82,7 +90,7 @@ func main() {
 		}
 		if err := mgr.Add(&ui.Server{
 			Addr:       uiAddr,
-			Version:    "v0.2.4",
+			Version:    "v0.3.0",
 			Client:     mgr.GetClient(),
 			KubeClient: kubeClient,
 		}); err != nil {

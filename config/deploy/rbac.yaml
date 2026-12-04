@@ -15,10 +15,10 @@ metadata:
   name: kubeocto-controller
 rules:
   - apiGroups: ["kubeocto.io"]
-    resources: ["modelservers", "models"]
+    resources: ["modelservers", "models", "modelbenchmarks"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["kubeocto.io"]
-    resources: ["modelservers/status", "models/status"]
+    resources: ["modelservers/status", "models/status", "modelbenchmarks/status"]
     verbs: ["get", "update", "patch"]
   - apiGroups: ["kubeocto.io"]
     resources: ["modelservers/finalizers", "models/finalizers"]

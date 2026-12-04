@@ -1,0 +1,97 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: modelbenchmarks.kubeocto.io
+spec:
+  group: kubeocto.io
+  names:
+    kind: ModelBenchmark
+    listKind: ModelBenchmarkList
+    plural: modelbenchmarks
+    singular: modelbenchmark
+    shortNames:
+      - mbench
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Model
+          type: string
+          jsonPath: .spec.modelRef
+        - name: Server
+          type: string
+          jsonPath: .status.hardware.server
+        - name: Suite
+          type: string
+          jsonPath: .spec.suite
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Quality
+          type: number
+          jsonPath: .status.quality.overallScore
+        - name: Decode(t/s)
+          type: number
+          jsonPath: .status.performance.singleStreamTokPerSec
+        - name: Peak(t/s)
+          type: number
+          jsonPath: .status.performance.peakTokPerSec
+        - name: TTFT(ms)
+          type: number
+          jsonPath: .status.performance.ttftP50Ms
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - modelRef
+              properties:
+                modelRef:
+                  type: string
+                serverRef:
+                  type: string
+                suite:
+                  type: string
+                  default: standard
+                  enum: [standard, perf, quality, quick]
+                tag:
+                  type: string
+                timeout:
+                  type: string
+                authSecretRef:
+                  type: object
+                  required: [name, key]
+                  properties:
+                    name: {type: string}
+                    key: {type: string}
+                performance:
+                  type: object
+                  properties:
+                    concurrency:
+                      type: array
+                      items: {type: integer}
+                    promptTokens: {type: integer}
+                    outputTokens: {type: integer}
+                    requestsPerLevel: {type: integer}
+                    warmupRequests: {type: integer}
+                quality:
+                  type: object
+                  properties:
+                    categories:
+                      type: array
+                      items: {type: string}
+                    contextLengths:
+                      type: array
+                      items: {type: integer}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
