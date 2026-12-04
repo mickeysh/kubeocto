@@ -41,6 +41,11 @@ spec:
             {{- else }}
             - --metrics-bind-address=0
             {{- end }}
+            {{- if .Values.ui.enabled }}
+            - --ui-bind-address=:{{ .Values.ui.port }}
+            {{- else }}
+            - --ui-bind-address=0
+            {{- end }}
             {{- range .Values.extraArgs }}
             - {{ . | quote }}
             {{- end }}
@@ -48,6 +53,11 @@ spec:
             {{- if .Values.metrics.enabled }}
             - name: metrics
               containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.ui.enabled }}
+            - name: ui
+              containerPort: {{ .Values.ui.port }}
               protocol: TCP
             {{- end }}
             - name: health

@@ -14,6 +14,7 @@ import (
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/controller"
+	"github.com/kubeocto/kubeocto/internal/ui"
 )
 
 var scheme = runtime.NewScheme()
@@ -26,10 +27,12 @@ func init() {
 func main() {
 	var metricsAddr string
 	var probeAddr string
+	var uiAddr string
 	var enableLeaderElection bool
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
+	flag.StringVar(&uiAddr, "ui-bind-address", ":8090", "The address the embedded Web UI binds to (set '0' to disable).")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false, "Enable leader election for controller manager.")
 
 	opts := zap.Options{Development: false}
@@ -69,6 +72,17 @@ func main() {
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Model")
 		os.Exit(1)
+	}
+
+	if uiAddr != "" && uiAddr != "0" {
+		if err := mgr.Add(&ui.Server{
+			Addr:    uiAddr,
+			Version: "v0.2.3",
+			Client:  mgr.GetClient(),
+		}); err != nil {
+			setupLog.Error(err, "unable to add Web UI server")
+			os.Exit(1)
+		}
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

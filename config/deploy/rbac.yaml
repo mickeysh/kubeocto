@@ -16,7 +16,7 @@ metadata:
 rules:
   - apiGroups: ["kubeocto.io"]
     resources: ["modelservers", "models"]
-    verbs: ["get", "list", "watch", "update", "patch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["kubeocto.io"]
     resources: ["modelservers/status", "models/status"]
     verbs: ["get", "update", "patch"]
