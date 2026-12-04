@@ -37,6 +37,8 @@
     .actions { display: flex; align-items: center; gap: 8px; }
     button, select, input, textarea { font: inherit; color: var(--text); }
     .input { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+    input.input, select.input { height: 34px; line-height: 1.2; box-sizing: border-box; }
+    textarea.input { height: auto; }
     .input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; font-size: 12px; font-weight: 600; padding: 7px 12px; cursor: pointer; border: 1px solid transparent; transition: all 0.12s; }
     .btn-teal { background: var(--teal); color: #fff; }
@@ -668,13 +670,18 @@
         </div>
       </div>
 
-      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px; background:var(--surface-alt);">
-        <strong style="font-size:12px;">Pre-Warm Contents (optional — fast <span class="mono">hf_transfer</span> Job)</strong>
+      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+        <strong style="font-size:12px; color:var(--teal);">HF Models &amp; GPU Kernel Caches</strong>
         <div class="field">
-          <label>Pick from Existing Models (auto-detected HF repo IDs)</label>
+          <label>Pick from Existing Kubernetes Models (auto-detected HF repo IDs)</label>
           <div id="cmModelChips" style="display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto;"></div>
         </div>
         <div class="field"><label>HF Model Repos (comma-separated)</label><input id="cmModels" class="input mono" placeholder="Qwen/Qwen4-35B-A3B-FP8, nvidia/Nemotron-3-Embed-1B-NVFP4" /></div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
+      </div>
+
+      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+        <strong style="font-size:12px; color:var(--orange);">lm-eval Benchmark Datasets &amp; Wheelhouse</strong>
         <div class="field">
           <label>lm-eval Benchmark Datasets to Pre-Warm</label>
           <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
@@ -687,12 +694,10 @@
           </div>
           <input id="cmDatasets" class="input mono" style="margin-top:6px;" placeholder="Extra HF datasets (optional, comma-separated)" />
         </div>
-        <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmWheels" type="checkbox" checked /> Cache <span class="mono">lm-eval</span> pip wheelhouse</label>
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton/vLLM kernel dirs</label>
-          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="cmWarmNow" type="checkbox" checked /> Pre-warm immediately after PVC binds</label>
-        </div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmWheels" type="checkbox" checked /> Cache <span class="mono">lm-eval[api,ifeval,math]</span> pip wheelhouse for fast offline startup</label>
       </div>
+
+      <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmWarmNow" type="checkbox" checked /> Pre-warm selected models, datasets &amp; wheels immediately after PVC binds</label>
     </div>
     <div class="modal-foot">
       <span class="muted mono" style="font-size:11px;" id="cmTargetNs"></span>
@@ -2215,11 +2220,8 @@
         $("cmHFSec").innerHTML = state.secrets.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("") || `<option value="">No secrets in namespace</option>`;
         syncCacheSecKeys();
         $("cmModelChips").innerHTML = state.modelRepos.length
-          ? state.modelRepos.map(m => m.detected
-              ? `<button type="button" onclick="appendCacheModelRepo('${esc(m.hfRepo)}')" title="Add ${esc(m.hfRepo)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--teal-soft);color:var(--teal);border:1px solid rgba(20,184,166,0.35);">+ ${esc(m.modelName)} <span class="mono" style="opacity:0.8;font-weight:400;">(${esc(m.hfRepo)})</span></button>`
-              : `<span class="tag" title="Uses local path — enter HF repo manually" style="border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--muted);font-size:11px;">${esc(m.modelName)} · local</span>`
-            ).join("")
-          : `<span class="muted" style="font-size:11.5px;">No existing models in namespace.</span>`;
+          ? state.modelRepos.map(m => `<button type="button" onclick="appendCacheModelRepo('${esc(m.hfRepo)}')" title="Add ${esc(m.hfRepo)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--teal-soft);color:var(--teal);border:1px solid rgba(20,184,166,0.35);">+ ${esc(m.modelName)} <span class="mono" style="opacity:0.8;font-weight:400;">(${esc(m.hfRepo)})</span></button>`).join("")
+          : `<span class="muted" style="font-size:11.5px;">No Kubernetes models with auto-detected HF repos in this namespace — enter repo IDs below.</span>`;
       } catch (e) { toast("Cache metadata load warning: " + e.message); }
     }
     function closeCacheModal() {
@@ -2304,15 +2306,15 @@
           <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">HF Auth</div><div style="font-size:13px;font-weight:700;color:${st.hfTokenConfigured?'var(--success)':'var(--muted)'};">${esc(st.hfTokenSource || "Anonymous")}</div></div>
         </div>
         <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
-          <strong style="font-size:12px;">Edit Cache &amp; Reclaim Options</strong>
-          ${st.adopted
-            ? `<div class="muted" style="font-size:11.5px;">Adopted PVC — reclaim policy is locked to <strong>Retain</strong> (never deleted by KubeOcto).</div>`
-            : `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="dcDeleteOnRemove" type="checkbox" ${isDeletePolicy ? "checked" : ""} /> <span>Delete underlying PVC when this <span class="mono">ModelCache</span> is deleted</span></label>`
-          }
+          <strong style="font-size:12px; color:var(--teal);">HF Models &amp; GPU Kernel Caches</strong>
           <div class="field">
             <label>HF Model Repos (comma-separated)</label>
             <input id="dcModels" class="input mono" value="${esc((c.spec?.contents?.models || []).join(", "))}" placeholder="Qwen/Qwen4-35B-A3B-FP8" />
           </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcKernels" type="checkbox" ${incKernels ? "checked" : ""} /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
+        </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+          <strong style="font-size:12px; color:var(--orange);">lm-eval Benchmark Datasets &amp; Wheelhouse</strong>
           <div class="field">
             <label>lm-eval Benchmark Datasets</label>
             <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
@@ -2320,11 +2322,15 @@
             </div>
             <input id="dcExtraDS" class="input mono" style="margin-top:6px;" value="${esc(extraDS.join(", "))}" placeholder="Extra HF datasets (optional, comma-separated)" />
           </div>
-          <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
-            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="dcWheels" type="checkbox" ${c.spec?.contents?.cacheLmEvalWheels ? "checked" : ""} /> Cache <span class="mono">lm-eval</span> pip wheelhouse</label>
-            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="dcKernels" type="checkbox" ${incKernels ? "checked" : ""} /> Prepare Triton/vLLM kernel dirs</label>
-            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="dcAutoWarm" type="checkbox" ${c.spec?.prewarm?.auto ? "checked" : ""} /> Auto pre-warm</label>
-          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcWheels" type="checkbox" ${c.spec?.contents?.cacheLmEvalWheels ? "checked" : ""} /> Cache <span class="mono">lm-eval[api,ifeval,math]</span> pip wheelhouse</label>
+        </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px; background:var(--surface-alt);">
+          <strong style="font-size:12px;">Lifecycle &amp; Reclaim Options</strong>
+          ${st.adopted
+            ? `<div class="muted" style="font-size:11.5px;">Adopted PVC — reclaim policy is locked to <strong>Retain</strong> (never deleted by KubeOcto).</div>`
+            : `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="dcDeleteOnRemove" type="checkbox" ${isDeletePolicy ? "checked" : ""} /> <span>Delete underlying PVC when this <span class="mono">ModelCache</span> is deleted</span></label>`
+          }
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcAutoWarm" type="checkbox" ${c.spec?.prewarm?.auto ? "checked" : ""} /> Auto pre-warm on spec change</label>
           <div style="display:flex; gap:8px; justify-content:flex-end; padding-top:4px;">
             <button class="btn btn-ghost btn-sm" onclick="saveCacheSettings('${esc(ns)}','${esc(name)}',${!!st.adopted},false)">Save Settings</button>
             <button class="btn btn-teal btn-sm" onclick="saveCacheSettings('${esc(ns)}','${esc(name)}',${!!st.adopted},true)">Save &amp; Pre-Warm Now</button>

@@ -70,13 +70,21 @@ func (s *Server) handleCacheModelRepos(w http.ResponseWriter, r *http.Request) {
 	out := make([]modelRepoSuggestion, 0, len(list.Items))
 	for i := range list.Items {
 		m := &list.Items[i]
+		// Only list Kubernetes models with an auto-detected HuggingFace org/repo ID
+		// (skip Apple Silicon oMLX models and local-path models that aren't relevant to K8s PVC pre-warming).
+		if strings.EqualFold(m.Spec.Engine, "omlx") || m.Spec.Omlx != nil {
+			continue
+		}
 		repo := v1alpha1.DetectHFRepo(m)
+		if repo == "" {
+			continue
+		}
 		out = append(out, modelRepoSuggestion{
 			Namespace: m.Namespace,
 			ModelName: m.Name,
 			Engine:    m.Spec.Engine,
 			HFRepo:    repo,
-			Detected:  repo != "",
+			Detected:  true,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

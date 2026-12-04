@@ -1222,6 +1222,45 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var mcs v1alpha1.ModelCacheList
+	if err := s.Client.List(r.Context(), &mcs, opts...); err == nil {
+		for _, mc := range mcs.Items {
+			phase := mc.Status.Phase
+			if phase == "" {
+				phase = "Pending"
+			}
+			kind := "teal"
+			if phase == "Ready" || phase == "Bound" {
+				kind = "success"
+			} else if phase == "Failed" {
+				kind = "orange"
+			}
+			ts := mc.CreationTimestamp.Time
+			if mc.Status.LastWarmTime != nil && !mc.Status.LastWarmTime.IsZero() {
+				ts = mc.Status.LastWarmTime.Time
+			}
+			detail := mc.Status.Message
+			if detail == "" {
+				detail = fmt.Sprintf("pvc/%s (%s)", mc.Status.PVCName, mc.Status.Capacity)
+			}
+			if mc.Status.LastWarmJobName != "" {
+				detail = fmt.Sprintf("Job/%s (%s) · %s", mc.Status.LastWarmJobName, mc.Status.LastWarmStatus, detail)
+			}
+			items = append(items, activityEntry{
+				Time:      ts.UTC().Format(time.RFC3339),
+				Type:      kind,
+				Kind:      "ModelCache",
+				Namespace: mc.Namespace,
+				Name:      mc.Name,
+				Reason:    "Cache" + phase,
+				Phase:     phase,
+				Title:     fmt.Sprintf("Cache %s · %s", phase, mc.Name),
+				Detail:    detail,
+				sortTime:  ts,
+			})
+		}
+	}
+
 	sort.Slice(items, func(i, j int) bool { return items[i].sortTime.After(items[j].sortTime) })
 	if len(items) > 40 {
 		items = items[:40]
@@ -1402,6 +1441,56 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		resp["pods"] = bPodLogs
+	case "ModelCache":
+		var mc v1alpha1.ModelCache
+		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &mc); err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		resp["phase"] = mc.Status.Phase
+		resp["engine"] = "pvc"
+		if mc.Status.PVCName != "" {
+			involvedNames[mc.Status.PVCName] = true
+		}
+		if mc.Status.LastWarmJobName != "" {
+			involvedNames[mc.Status.LastWarmJobName] = true
+			deployNames = append(deployNames, mc.Status.LastWarmJobName)
+		}
+		var cPods corev1.PodList
+		var cPodLogs []activityPodLog
+		if err := s.Client.List(ctx, &cPods, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/cache": mc.Name}); err == nil {
+			for _, p := range cPods.Items {
+				involvedNames[p.Name] = true
+				var restarts int32
+				for _, cs := range p.Status.ContainerStatuses {
+					restarts += cs.RestartCount
+				}
+				pl := activityPodLog{
+					Pod:        p.Name,
+					Deployment: mc.Status.LastWarmJobName,
+					Node:       p.Spec.NodeName,
+					Phase:      string(p.Status.Phase),
+					Restarts:   restarts,
+					Previous:   previous && restarts > 0,
+				}
+				if s.KubeClient != nil {
+					opts := &corev1.PodLogOptions{TailLines: &tailLines, Previous: pl.Previous}
+					if len(p.Spec.Containers) > 0 {
+						opts.Container = p.Spec.Containers[0].Name
+					}
+					stream, err := s.KubeClient.CoreV1().Pods(ns).GetLogs(p.Name, opts).Stream(ctx)
+					if err != nil {
+						pl.Error = err.Error()
+					} else {
+						raw, _ := io.ReadAll(io.LimitReader(stream, 128*1024))
+						_ = stream.Close()
+						pl.Logs = string(raw)
+					}
+				}
+				cPodLogs = append(cPodLogs, pl)
+			}
+		}
+		resp["pods"] = cPodLogs
 	default:
 		writeErr(w, http.StatusBadRequest, "unsupported kind")
 		return

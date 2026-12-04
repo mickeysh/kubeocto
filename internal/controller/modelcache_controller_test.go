@@ -186,7 +186,14 @@ func TestInjectCacheIntoPodSpecAndPrewarm(t *testing.T) {
 		t.Fatalf("missing injected env vars: hfHome=%v token=%v triton=%v", foundHFHome, foundToken, foundTriton)
 	}
 
-	// Verify prewarm script and summary parser
+	// Verify prewarm script and summary parser (including datasets-only where models must be [] not null)
+	dsOnlyScript := BuildPrewarmScript(&v1alpha1.ModelCacheContentsSpec{
+		Datasets:          []string{"openai/gsm8k"},
+		CacheLmEvalWheels: true,
+	})
+	if strings.Contains(dsOnlyScript, "models = null") || !strings.Contains(dsOnlyScript, "models = []") {
+		t.Fatalf("expected models = [] (not null) in datasets-only prewarm script: %s", dsOnlyScript)
+	}
 	script := BuildPrewarmScript(&v1alpha1.ModelCacheContentsSpec{
 		Models:            []string{"Qwen/Qwen4-35B-A3B-FP8"},
 		Datasets:          []string{"openai/gsm8k"},

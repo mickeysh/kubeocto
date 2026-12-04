@@ -395,7 +395,8 @@ func (r *ModelCacheReconciler) launchPrewarmJob(ctx context.Context, mc *v1alpha
 
 // BuildPrewarmScript generates the shell/python script executed by a ModelCache pre-warm Job.
 func BuildPrewarmScript(contents *v1alpha1.ModelCacheContentsSpec) string {
-	var models, datasets []string
+	models := []string{}
+	datasets := []string{}
 	cacheWheels := false
 	includeKernels := true
 	if contents != nil {
