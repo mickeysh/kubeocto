@@ -376,6 +376,16 @@
                 </div>
               </div>
             </details>
+            <details class="acc">
+              <summary><span>▸ Kubernetes Service (ClusterIP)</span><span class="mono" style="color:var(--teal);">enabled by default</span></summary>
+              <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="k8sSvc" type="checkbox" checked onchange="syncSvcFields()" /> Expose model via ClusterIP Service</label>
+                <div id="k8sSvcOpts" class="grid-2">
+                  <div class="field"><label>Service Name (optional)</label><input id="k8sSvcName" class="input mono" placeholder="default: model name" /></div>
+                  <div class="field"><label>Service Port (optional)</label><input id="k8sSvcPort" class="input mono" type="number" placeholder="default: container port" /></div>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -820,6 +830,10 @@
             <div id="placeDiff" class="hidden mono" style="font-size:12px; padding:8px 10px; border-radius:8px;"></div>
             <button class="btn btn-orange" onclick="applyPlacement('${ns}','${name}')">Apply Server Placement</button>
           </div>
+          ${st.serviceEndpoint ? `<div class="card" style="padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--teal-soft); border-color:var(--teal); font-size:12px;">
+            <div style="min-width:0;"><div class="muted" style="font-size:11px;">ClusterIP Service</div><div class="mono truncate" style="font-weight:600; color:var(--teal);">${esc(st.serviceEndpoint)}</div></div>
+            <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${esc(st.serviceEndpoint)}');toast('Copied Service URL')">Copy</button>
+          </div>` : ""}
           ${m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
           <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted"><strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}</div>
           <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
@@ -880,6 +894,11 @@
               </div>
               <div class="field"><label>Smoke Path</label><input id="epSmokePath" class="input mono" value="${esc(m.spec?.smokeTest?.path || '')}" placeholder="/health" /></div>
               <div class="field"><label>Expect Contains</label><input id="epSmokeExpect" class="input mono" value="${esc(m.spec?.smokeTest?.expectContains || '')}" placeholder="391" /></div>
+            </div>
+            <div class="grid-3" style="padding-top:8px; border-top:1px solid var(--border); align-items:end;">
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; padding-bottom:6px;"><input id="epSvcEnabled" type="checkbox" ${m.spec?.service?.enabled?'checked':''} /> ClusterIP Service</label>
+              <div class="field"><label>Service Name</label><input id="epSvcName" class="input mono" value="${esc(m.spec?.service?.name || '')}" placeholder="${esc(m.metadata.name)}" /></div>
+              <div class="field"><label>Service Port</label><input id="epSvcPort" class="input mono" type="number" value="${m.spec?.service?.port || ''}" placeholder="${m.spec?.port || 8000}" /></div>
             </div>
             <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px; display:flex; gap:8px; align-items:flex-start;">
               ${ICO.shield} <span>Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.</span>
@@ -944,6 +963,11 @@
           type: stType,
           path: $("epSmokePath") ? $("epSmokePath").value.trim() : "",
           expectContains: $("epSmokeExpect") ? $("epSmokeExpect").value.trim() : "",
+        },
+        service: {
+          enabled: $("epSvcEnabled") ? $("epSvcEnabled").checked : false,
+          name: $("epSvcName") ? $("epSvcName").value.trim() : "",
+          port: $("epSvcPort") && $("epSvcPort").value ? Number($("epSvcPort").value) : 0,
         },
       });
     }
@@ -1059,6 +1083,10 @@
       $("omlxSmokeExpect").placeholder = t === "chat" ? "391" : "optional";
     }
 
+    function syncSvcFields() {
+      $("k8sSvcOpts").style.opacity = $("k8sSvc").checked ? "1" : "0.45";
+    }
+
     function syncSmokeFields() {
       const on = $("k8sSmoke").checked;
       $("k8sSmokeOpts").style.opacity = on ? "1" : "0.45";
@@ -1100,6 +1128,11 @@
         smokeType: $("k8sSmokeType").value,
         smokePath: $("k8sSmokePath").value.trim(),
         smokeExpect: $("k8sSmokeExpect").value.trim(),
+        service: {
+          enabled: $("k8sSvc").checked,
+          name: $("k8sSvcName").value.trim(),
+          port: $("k8sSvcPort").value ? Number($("k8sSvcPort").value) : 0,
+        },
         vllm: {
           image: $("k8sImage").value.trim(), memoryRequest: $("k8sMem").value.trim(),
           gpuMemUtil: $("k8sGpuUtil").value.trim(), maxModelLen: $("k8sMaxLen").value.trim(),
@@ -1154,6 +1187,10 @@
         $("k8sSmokePath").value = m.spec.smokeTest?.path || "";
         $("k8sSmokeExpect").value = m.spec.smokeTest?.expectContains || "";
         syncSmokeFields();
+        $("k8sSvc").checked = isClone ? true : !!m.spec.service?.enabled;
+        $("k8sSvcName").value = isClone ? "" : (m.spec.service?.name || "");
+        $("k8sSvcPort").value = m.spec.service?.port || "";
+        syncSvcFields();
         $("k8sGpuUtil").value = argVal(args, "--gpu-memory-utilization");
         $("k8sMaxLen").value = argVal(args, "--max-model-len");
         $("k8sMaxSeqs").value = argVal(args, "--max-num-seqs");

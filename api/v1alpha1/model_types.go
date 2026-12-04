@@ -125,6 +125,32 @@ type KubernetesModelConfig struct {
 	RolloutTimeout string `json:"rolloutTimeout,omitempty"`
 }
 
+// ModelServiceSpec configures an optional Kubernetes Service exposing the Model inside the cluster.
+type ModelServiceSpec struct {
+	// Enabled creates and reconciles a Kubernetes Service for this Model (default: false).
+	Enabled bool `json:"enabled"`
+
+	// Name overrides the Kubernetes Service name (default: metadata.name).
+	// +optional
+	Name string `json:"name,omitempty"`
+
+	// Type sets the Kubernetes Service type (default: ClusterIP).
+	// +optional
+	Type corev1.ServiceType `json:"type,omitempty"`
+
+	// Port is the Service port exposed to callers (default: spec.port).
+	// +optional
+	Port int32 `json:"port,omitempty"`
+
+	// TargetPort is the container port routed to on backing pods (default: spec.port).
+	// +optional
+	TargetPort int32 `json:"targetPort,omitempty"`
+
+	// Annotations are optional annotations stamped onto the managed Service.
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
 // ModelSpec defines the desired state of a model across one or more ModelServers.
 type ModelSpec struct {
 	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "nim", "container").
@@ -153,6 +179,10 @@ type ModelSpec struct {
 	// SmokeTest optionally verifies the model after rollout and can trigger automatic rollback on failure.
 	// +optional
 	SmokeTest *SmokeTestSpec `json:"smokeTest,omitempty"`
+
+	// Service optionally creates a managed Kubernetes Service (ClusterIP by default) for this Model.
+	// +optional
+	Service *ModelServiceSpec `json:"service,omitempty"`
 
 	// Omlx holds oMLX-specific configuration.
 	// +optional
@@ -205,6 +235,7 @@ type ModelStatus struct {
 	Size               string              `json:"size,omitempty"`
 	KVCacheUsage       string              `json:"kvCacheUsage,omitempty"`
 	SmokeStatus        string              `json:"smokeStatus,omitempty"`
+	ServiceEndpoint    string              `json:"serviceEndpoint,omitempty"`
 	DownloadTaskID     string              `json:"downloadTaskId,omitempty"`
 	DownloadProgress   int                 `json:"downloadProgress,omitempty"`
 	ObservedSpecHash   string              `json:"observedSpecHash,omitempty"`

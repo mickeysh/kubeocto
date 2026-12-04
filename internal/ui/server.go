@@ -562,6 +562,12 @@ type smokeTestParams struct {
 	ExpectContains string `json:"expectContains,omitempty"`
 }
 
+type serviceParams struct {
+	Enabled bool   `json:"enabled"`
+	Name    string `json:"name,omitempty"`
+	Port    int32  `json:"port,omitempty"`
+}
+
 type patchModelRequest struct {
 	State      *v1alpha1.ModelState `json:"state,omitempty"`
 	ServerRefs []string             `json:"serverRefs,omitempty"`
@@ -569,6 +575,7 @@ type patchModelRequest struct {
 	Settings   map[string]any       `json:"settings,omitempty"`
 	VLLM       *vllmParams          `json:"vllm,omitempty"`
 	SmokeTest  *smokeTestParams     `json:"smokeTest,omitempty"`
+	Service    *serviceParams       `json:"service,omitempty"`
 }
 
 func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
@@ -672,6 +679,19 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.Service != nil {
+		if !req.Service.Enabled {
+			m.Spec.Service = nil
+		} else {
+			m.Spec.Service = &v1alpha1.ModelServiceSpec{
+				Enabled: true,
+				Name:    req.Service.Name,
+				Type:    corev1.ServiceTypeClusterIP,
+				Port:    req.Service.Port,
+			}
+		}
+	}
+
 	if err := s.Client.Update(r.Context(), &m); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -697,6 +717,7 @@ type createModelRequest struct {
 	SmokeType              string         `json:"smokeType,omitempty"`
 	SmokePath              string         `json:"smokePath,omitempty"`
 	SmokeExpect            string         `json:"smokeExpect,omitempty"`
+	Service                *serviceParams `json:"service,omitempty"`
 	VLLM                   *vllmParams    `json:"vllm,omitempty"`
 }
 
@@ -910,6 +931,14 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 		}
 		if req.EnableSmokeTest {
 			m.Spec.SmokeTest = buildSmokeTestSpec(req.SmokeType, req.SmokePath, req.SmokeExpect)
+		}
+		if req.Service != nil && req.Service.Enabled {
+			m.Spec.Service = &v1alpha1.ModelServiceSpec{
+				Enabled: true,
+				Name:    req.Service.Name,
+				Type:    corev1.ServiceTypeClusterIP,
+				Port:    req.Service.Port,
+			}
 		}
 	}
 	return m

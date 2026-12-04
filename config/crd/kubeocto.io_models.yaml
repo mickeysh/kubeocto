@@ -115,6 +115,17 @@ spec:
                         name: {type: string}
                         key: {type: string}
                     rollbackOnFailure: {type: boolean}
+                service:
+                  type: object
+                  properties:
+                    enabled: {type: boolean, default: false}
+                    name: {type: string}
+                    type: {type: string, default: ClusterIP}
+                    port: {type: integer}
+                    targetPort: {type: integer}
+                    annotations:
+                      type: object
+                      additionalProperties: {type: string}
                 omlx:
                   type: object
                   properties:
