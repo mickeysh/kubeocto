@@ -454,6 +454,16 @@ func (s *Server) handleModelYAML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.ManagedFields = nil
+	m.UID = ""
+	m.ResourceVersion = ""
+	m.Generation = 0
+	m.CreationTimestamp = metav1.Time{}
+	if m.Annotations != nil {
+		delete(m.Annotations, "kubectl.kubernetes.io/last-applied-configuration")
+		if len(m.Annotations) == 0 {
+			m.Annotations = nil
+		}
+	}
 	if m.APIVersion == "" {
 		m.APIVersion = v1alpha1.GroupVersion.String()
 	}

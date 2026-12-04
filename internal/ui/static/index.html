@@ -83,11 +83,13 @@
     .servers-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
     @media (max-width: 1024px) { .servers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 640px) { .servers-grid { grid-template-columns: 1fr; } }
-    .srv-card { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; cursor: pointer; }
+    .srv-card { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; cursor: pointer; min-width: 0; overflow: hidden; }
     .srv-card:hover { border-color: var(--teal); }
-    .srv-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; border-radius: 8px; background: var(--surface-alt); font-size: 12px; }
-    .chip { font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+    .srv-meta { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 8px; padding: 10px; border-radius: 8px; background: var(--surface-alt); font-size: 12px; }
+    .srv-meta > div { min-width: 0; }
+    .chip { font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chip.loaded { background: var(--teal-soft); color: var(--teal); border-color: transparent; }
+    .ico { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; flex-shrink: 0; }
     .activity-item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
     .activity-item:last-child { border-bottom: none; padding-bottom: 0; }
     .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); z-index: 40; display: none; }
@@ -121,7 +123,7 @@
     .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   </style>
 </head>
-<body>
+<body class="dark">
   <header>
     <div class="container topbar">
       <div class="brand">
@@ -133,10 +135,10 @@
       </div>
       <div class="actions">
         <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
-        <button id="refreshBtn" class="btn btn-ghost" title="Refresh">↻</button>
-        <button id="themeBtn" class="btn btn-ghost" title="Toggle theme">🌙</button>
-        <button id="addServerBtn" class="btn btn-teal">＋ Add Server</button>
-        <button id="deployBtn" class="btn btn-orange">＋ Deploy Model</button>
+        <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+        <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
+        <button id="addServerBtn" class="btn btn-teal"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Server</button>
+        <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
       </div>
     </div>
   </header>
@@ -203,8 +205,8 @@
         </div>
       </div>
       <div style="display:flex; gap:6px;">
-        <button id="drawerCloneBtn" class="btn btn-ghost btn-sm hidden">⧉ Clone</button>
-        <button id="closeDrawer" class="btn btn-ghost btn-sm">✕</button>
+        <button id="drawerCloneBtn" class="btn btn-ghost btn-sm hidden"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Clone</button>
+        <button id="closeDrawer" class="btn btn-ghost btn-sm"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
     </div>
     <div id="drawerTabsBar" class="tabs-bar" style="padding:0 20px;"></div>
@@ -220,8 +222,8 @@
       </div>
       <div class="modal-body">
         <div class="grid-2">
-          <button id="srvModeOmlx" onclick="setSrvMode('omlx')" class="btn btn-teal"> Apple Silicon (oMLX)</button>
-          <button id="srvModeK8s" onclick="setSrvMode('kubernetes')" class="btn btn-ghost">☸ Kubernetes GPU Node</button>
+          <button id="srvModeOmlx" onclick="setSrvMode('omlx')" class="btn btn-teal">Apple Silicon (oMLX)</button>
+          <button id="srvModeK8s" onclick="setSrvMode('kubernetes')" class="btn btn-ghost">Kubernetes GPU Node</button>
         </div>
         <div class="grid-2">
           <div class="field"><label>Server Name</label><input id="nsrvName" class="input mono" placeholder="mac-studio-2" /></div>
@@ -248,7 +250,7 @@
         <div id="srvTestOut" class="hidden mono" style="font-size:12px; padding:10px; border-radius:8px;"></div>
       </div>
       <div class="modal-foot">
-        <button onclick="testNewServer()" class="btn btn-ghost">⚡ Test Connection</button>
+        <button onclick="testNewServer()" class="btn btn-ghost">Test Connection</button>
         <div style="display:flex; gap:8px;">
           <button onclick="closeSrvModal()" class="btn btn-ghost">Cancel</button>
           <button onclick="submitNewServer()" class="btn btn-teal">Create ModelServer</button>
@@ -273,8 +275,8 @@
       <div class="modal-body">
         <div id="dmFormPane" style="display:flex; flex-direction:column; gap:12px;">
           <div class="grid-2">
-            <button id="modeOmlx" class="btn btn-teal" onclick="setDeployMode('omlx')"> Apple Silicon (oMLX)</button>
-            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">⚡ Kubernetes GPU (vLLM)</button>
+            <button id="modeOmlx" class="btn btn-teal" onclick="setDeployMode('omlx')">Apple Silicon (oMLX)</button>
+            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">Kubernetes GPU (vLLM)</button>
           </div>
 
           <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
@@ -386,10 +388,28 @@
       return `<span class="badge" style="background:${bg};color:${fg};"><span class="dot ${pulse}" style="background:${fg};"></span>${esc(phase || "Pending")}</span>`;
     }
 
+    const ICO = {
+      sun: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
+      moon: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+      apple: `<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>`,
+      k8s: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v7.5M12 14.5V22M2.5 9l7.1 2.2M14.4 12.8l7.1 2.2M21.5 9l-7.1 2.2M9.6 12.8L2.5 15"/></svg>`,
+      bolt: `<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/></svg>`,
+      chip: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5"/></svg>`,
+      box: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>`,
+      pin: `<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M16 3l5 5-2 2-2-1-4 4 1 4-2 2-4-4-5 5-1-1 5-5-4-4 2-2 4 1 4-4-1-2 2-2z"/></svg>`,
+      warn: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+      shield: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+      clone: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+      check: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>`,
+      cross: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+      play: `<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>`,
+    };
+
     function engineTag(eng) {
       const e = eng || "container";
       const s = e === "omlx" ? "background:var(--orange-soft);color:var(--orange);" : e === "vllm" ? "background:var(--teal-soft);color:var(--teal);" : "background:var(--surface-alt);color:var(--text);";
-      return `<span class="tag mono" style="${s}">${e==="omlx"?"":e==="vllm"?"⚡":e==="nim"?"◆":"⬡"} ${esc(e)}</span>`;
+      const ic = e === "omlx" ? ICO.apple : e === "vllm" ? ICO.bolt : e === "nim" ? ICO.chip : ICO.box;
+      return `<span class="tag mono" style="${s}">${ic} ${esc(e)}</span>`;
     }
 
     function modelServers(m) {
@@ -461,14 +481,14 @@
         : list.map(m => {
           const ns = m.metadata.namespace, name = m.metadata.name, st = m.status || {}, srvs = modelServers(m), phase = st.phase || "Pending";
           const isLoaded = phase === "Loaded", isBusy = phase === "Downloading" || phase === "Starting" || phase === "Loading";
-          const smokeHtml = st.smokeStatus === "Passed" ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">✓ Passed</span>` : st.smokeStatus === "Failed" ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">✕ Failed</span>` : `<span class="muted">—</span>`;
+          const smokeHtml = st.smokeStatus === "Passed" ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">${ICO.check} Passed</span>` : st.smokeStatus === "Failed" ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">${ICO.cross} Failed</span>` : `<span class="muted">—</span>`;
           let kvHtml = `<span class="muted">—</span>`;
           if (st.kvCacheUsage) {
             const pct = parseFloat(st.kvCacheUsage) || 0;
             kvHtml = `<div class="kv-bar"><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:${pct>70?'var(--orange)':'var(--teal)'};"></div></div><span class="mono" style="font-size:12px;">${esc(st.kvCacheUsage)}</span></div>`;
           }
           return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')">
-            <td><div style="font-weight:600;">${esc(name)} ${st.pinned ? '<span style="color:var(--orange);">📌</span>' : ''}</div><div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div></td>
+            <td><div style="font-weight:600; display:flex; align-items:center; gap:5px;"><span>${esc(name)}</span> ${st.pinned ? `<span title="Pinned" style="color:var(--orange);">${ICO.pin}</span>` : ''}</div><div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div></td>
             <td>${engineTag(m.spec?.engine)}</td>
             <td><div style="display:flex; flex-wrap:wrap; gap:4px;">${srvs.map(s => `<span class="tag mono" style="background:var(--surface-alt);">${esc(s)}</span>`).join("")}</div></td>
             <td>${phaseBadge(phase)}</td>
@@ -478,7 +498,7 @@
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
               ${isBusy ? `<span class="mono" style="font-size:12px; color:var(--orange);">Reconciling…</span>` : isLoaded ? `<button class="btn btn-ghost btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">Unload</button>` : `<button class="btn btn-teal btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">Load</button>`}
               <button class="btn btn-ghost btn-sm" style="margin-left:4px;" onclick="openModelDrawer('${esc(ns)}','${esc(name)}','params')">Edit</button>
-              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" title="Clone" onclick="cloneModel('${esc(ns)}','${esc(name)}')">⧉</button>
+              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" title="Clone" onclick="cloneModel('${esc(ns)}','${esc(name)}')">${ICO.clone}</button>
             </td></tr>`;
         }).join("");
     }
@@ -493,17 +513,17 @@
               <div>
                 <div style="display:flex; align-items:center; gap:8px;">
                   <strong class="mono" style="font-size:15px;">${esc(s.metadata.name)}</strong>
-                  <span class="tag" style="${isOmlx?'background:var(--orange-soft);color:var(--orange);':'background:var(--teal-soft);color:var(--teal);'}">${isOmlx?" oMLX":"☸ K8s"}</span>
+                  <span class="tag" style="${isOmlx?'background:var(--orange-soft);color:var(--orange);':'background:var(--teal-soft);color:var(--teal);'}">${isOmlx?ICO.apple+" oMLX":ICO.k8s+" K8s"}</span>
                 </div>
                 <div class="muted" style="font-size:12px; margin-top:2px;">${esc(st.serverVersion || s.spec?.kubernetes?.nodeName || "")}</div>
               </div>
               ${phaseBadge(st.phase || "Pending")}
             </div>
             <div class="srv-meta">
-              <div><div class="muted">Address</div><div class="mono truncate" style="font-weight:500;">${esc(st.address || s.spec?.omlx?.endpoint || "—")}</div></div>
+              <div><div class="muted">Address</div><div class="mono truncate" title="${esc(st.address || s.spec?.omlx?.endpoint || '')}" style="font-weight:500;">${esc(st.address || s.spec?.omlx?.endpoint || "—")}</div></div>
               <div><div class="muted">Models</div><div class="mono" style="font-weight:600;">${st.loadedModels ?? 0} / ${st.totalModels ?? 0} loaded</div></div>
             </div>
-            ${unm.length ? `<div class="tag" style="background:var(--orange-soft);color:var(--orange);justify-content:space-between;padding:6px 10px;"><span>⚠ ${unm.length} unmanaged model(s)</span><strong>Adopt →</strong></div>` : ""}
+            ${unm.length ? `<div class="tag" style="background:var(--orange-soft);color:var(--orange);justify-content:space-between;padding:6px 10px;"><span>${ICO.warn} ${unm.length} unmanaged model(s)</span><strong>Adopt →</strong></div>` : ""}
             <div style="display:flex; flex-wrap:wrap; gap:6px;" onclick="event.stopPropagation()">
               ${srvMdls.map(m => `<button class="chip mono ${m.status?.phase==='Loaded'?'loaded':''}" onclick="openModelDrawer('${esc(m.metadata.namespace)}','${esc(m.metadata.name)}','placement')">${esc(m.metadata.name)}</button>`).join("")}
             </div>
@@ -634,7 +654,7 @@
             <div id="placeDiff" class="hidden mono" style="font-size:12px; padding:8px 10px; border-radius:8px;"></div>
             <button class="btn btn-orange" onclick="applyPlacement('${ns}','${name}')">Apply Server Placement</button>
           </div>
-          ${!isOmlx && m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">▶ Run Live Smoke Test</button>` : ""}
+          ${!isOmlx && m.spec?.smokeTest ? `<button class="btn btn-teal" onclick="triggerSmoke('${ns}','${name}')">${ICO.play} Run Live Smoke Test</button>` : ""}
           <div style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;" class="muted"><strong style="color:var(--text);">Status:</strong> ${esc(st.message || "—")}</div>
           <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
             <button class="btn btn-danger btn-sm" onclick="deleteModel('${ns}','${name}')">Delete Model CR</button>
@@ -675,8 +695,8 @@
               <div class="field"><label>--reasoning-parser</label><input id="epReason" class="input mono" value="${esc(argVal(args,'--reasoning-parser'))}" /></div>
               <div class="field"><label>Memory Request</label><input id="epMem" class="input mono" value="${esc(memReq)}" /></div>
             </div>
-            <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px;">
-              🛡 Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.
+            <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px; display:flex; gap:8px; align-items:flex-start;">
+              ${ICO.shield} <span>Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.</span>
             </div>
             <button class="btn btn-orange" onclick="saveVllmParams('${ns}','${name}')">Save &amp; Rollout</button>
           </div>`;
@@ -940,7 +960,19 @@
     $("serverFilter").addEventListener("change", e => { state.server = e.target.value; renderModels(); });
     $("searchInput").addEventListener("input", e => { state.search = e.target.value.toLowerCase(); renderModels(); });
     $("refreshBtn").addEventListener("click", loadAll);
-    $("themeBtn").addEventListener("click", () => { const d = document.body.classList.toggle("dark"); $("themeBtn").textContent = d ? "☀️" : "🌙"; });
+    function syncThemeBtn() {
+      const dark = document.body.classList.contains("dark");
+      $("themeBtn").innerHTML = dark ? ICO.sun : ICO.moon;
+    }
+    if (localStorage.getItem("kubeocto-theme") === "light") {
+      document.body.classList.remove("dark");
+    }
+    syncThemeBtn();
+    $("themeBtn").addEventListener("click", () => {
+      const dark = document.body.classList.toggle("dark");
+      localStorage.setItem("kubeocto-theme", dark ? "dark" : "light");
+      syncThemeBtn();
+    });
     $("closeDrawer").addEventListener("click", closeDrawer);
     $("backdrop").addEventListener("click", closeDrawer);
     $("addServerBtn").addEventListener("click", openSrvModal);
