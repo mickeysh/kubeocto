@@ -1,12 +1,17 @@
 package ui
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -16,12 +21,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/controller"
 )
 
 type storageClassInfo struct {
-	Name        string `json:"name"`
-	Provisioner string `json:"provisioner"`
-	IsDefault   bool   `json:"isDefault"`
+	Name              string `json:"name"`
+	Provisioner       string `json:"provisioner"`
+	VolumeBindingMode string `json:"volumeBindingMode,omitempty"`
+	IsDefault         bool   `json:"isDefault"`
 }
 
 func (s *Server) handleListStorageClasses(w http.ResponseWriter, r *http.Request) {
@@ -34,10 +41,15 @@ func (s *Server) handleListStorageClasses(w http.ResponseWriter, r *http.Request
 	for _, sc := range list.Items {
 		isDef := sc.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" ||
 			sc.Annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true"
+		vbm := ""
+		if sc.VolumeBindingMode != nil {
+			vbm = string(*sc.VolumeBindingMode)
+		}
 		out = append(out, storageClassInfo{
-			Name:        sc.Name,
-			Provisioner: sc.Provisioner,
-			IsDefault:   isDef,
+			Name:              sc.Name,
+			Provisioner:       sc.Provisioner,
+			VolumeBindingMode: vbm,
+			IsDefault:         isDef,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -48,6 +60,9 @@ func (s *Server) handleListStorageClasses(w http.ResponseWriter, r *http.Request
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
+
+// hfAPIBaseURL is the Hugging Face Hub base URL (overridable in tests).
+var hfAPIBaseURL = "https://huggingface.co"
 
 type modelRepoSuggestion struct {
 	Namespace string `json:"namespace"`
@@ -69,17 +84,18 @@ func (s *Server) handleCacheModelRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]modelRepoSuggestion, 0, len(list.Items))
+	seenRepo := map[string]bool{}
 	for i := range list.Items {
 		m := &list.Items[i]
-		// Only list Kubernetes models with an auto-detected HuggingFace org/repo ID
-		// (skip Apple Silicon oMLX models and local-path models that aren't relevant to K8s PVC pre-warming).
-		if strings.EqualFold(m.Spec.Engine, "omlx") || m.Spec.Omlx != nil {
+		// Allowlist vLLM models only for Kubernetes ModelCache HF repo suggestions.
+		if !strings.EqualFold(m.Spec.Engine, "vllm") {
 			continue
 		}
 		repo := v1alpha1.DetectHFRepo(m)
-		if repo == "" {
+		if repo == "" || seenRepo[repo] {
 			continue
 		}
+		seenRepo[repo] = true
 		out = append(out, modelRepoSuggestion{
 			Namespace: m.Namespace,
 			ModelName: m.Name,
@@ -88,13 +104,145 @@ func (s *Server) handleCacheModelRepos(w http.ResponseWriter, r *http.Request) {
 			Detected:  true,
 		})
 	}
+
+	// Also merge deduplicated HF repos from existing ModelCache CRs across all namespaces.
+	var caches v1alpha1.ModelCacheList
+	if err := s.Client.List(r.Context(), &caches); err == nil {
+		for i := range caches.Items {
+			mc := &caches.Items[i]
+			var repos []string
+			if mc.Spec.Contents != nil {
+				repos = append(repos, mc.Spec.Contents.Models...)
+			}
+			for _, it := range mc.Status.CachedItems {
+				if it.Kind == "model" {
+					repos = append(repos, it.ID)
+				}
+			}
+			for _, raw := range repos {
+				repo := strings.TrimSpace(raw)
+				if !v1alpha1.IsValidHFRepoID(repo) || seenRepo[repo] {
+					continue
+				}
+				seenRepo[repo] = true
+				out = append(out, modelRepoSuggestion{
+					Namespace: mc.Namespace,
+					ModelName: mc.Name,
+					Engine:    "cache",
+					HFRepo:    repo,
+					Detected:  false,
+				})
+			}
+		}
+	}
+
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Detected != out[j].Detected {
 			return out[i].Detected
 		}
-		return out[i].ModelName < out[j].ModelName
+		if out[i].ModelName != out[j].ModelName {
+			return out[i].ModelName < out[j].ModelName
+		}
+		return out[i].HFRepo < out[j].HFRepo
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+type hfSearchItem struct {
+	ID          string `json:"id"`
+	Downloads   int64  `json:"downloads,omitempty"`
+	Likes       int64  `json:"likes,omitempty"`
+	PipelineTag string `json:"pipelineTag,omitempty"`
+	Gated       bool   `json:"gated,omitempty"`
+	Private     bool   `json:"private,omitempty"`
+}
+
+func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(q) < 2 {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []hfSearchItem{}})
+		return
+	}
+	limit := 12
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 25 {
+			limit = n
+		}
+	}
+
+	var token string
+	if secName := strings.TrimSpace(r.URL.Query().Get("secret")); secName != "" {
+		ns := strings.TrimSpace(r.URL.Query().Get("namespace"))
+		key := strings.TrimSpace(r.URL.Query().Get("key"))
+		if key == "" {
+			key = "token"
+		}
+		if ns != "" {
+			var sec corev1.Secret
+			if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: secName}, &sec); err == nil {
+				token = strings.TrimSpace(string(sec.Data[key]))
+			}
+		}
+	}
+
+	u := fmt.Sprintf("%s/api/models?search=%s&sort=downloads&direction=-1&limit=%d",
+		strings.TrimRight(hfAPIBaseURL, "/"), url.QueryEscape(q), limit)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "HuggingFace Hub search failed: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("HuggingFace Hub returned HTTP %d", resp.StatusCode))
+		return
+	}
+
+	var raw []struct {
+		ID          string `json:"id"`
+		Downloads   int64  `json:"downloads"`
+		Likes       int64  `json:"likes"`
+		PipelineTag string `json:"pipeline_tag"`
+		Gated       any    `json:"gated"`
+		Private     bool   `json:"private"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		writeErr(w, http.StatusBadGateway, "failed to decode HuggingFace response: "+err.Error())
+		return
+	}
+	items := make([]hfSearchItem, 0, len(raw))
+	for _, it := range raw {
+		if !v1alpha1.IsValidHFRepoID(it.ID) {
+			continue
+		}
+		gated := false
+		switch v := it.Gated.(type) {
+		case bool:
+			gated = v
+		case string:
+			gated = v != "" && v != "false"
+		}
+		items = append(items, hfSearchItem{
+			ID:          it.ID,
+			Downloads:   it.Downloads,
+			Likes:       it.Likes,
+			PipelineTag: it.PipelineTag,
+			Gated:       gated,
+			Private:     it.Private,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleListCaches(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +270,8 @@ type createCacheRequest struct {
 	AccessModes          []string `json:"accessModes,omitempty"`
 	ExistingPVC          string   `json:"existingPVC,omitempty"`
 	ReclaimPolicy        string   `json:"reclaimPolicy,omitempty"`
+	ServerRef            string   `json:"serverRef,omitempty"`
+	NodeName             string   `json:"nodeName,omitempty"`
 	HFTokenSecretName    string   `json:"hfTokenSecretName,omitempty"`
 	HFTokenSecretKey     string   `json:"hfTokenSecretKey,omitempty"`
 	HFTokenRaw           string   `json:"hfTokenRaw,omitempty"`
@@ -237,6 +387,8 @@ func (s *Server) handleCreateCache(w http.ResponseWriter, r *http.Request) {
 				AccessModes:      req.AccessModes,
 				ExistingPVC:      strings.TrimSpace(req.ExistingPVC),
 				ReclaimPolicy:    reclaim,
+				ServerRef:        strings.TrimSpace(req.ServerRef),
+				NodeName:         strings.TrimSpace(req.NodeName),
 			},
 			HFTokenSecretRef: tokenRef,
 			Contents: &v1alpha1.ModelCacheContentsSpec{
@@ -444,6 +596,170 @@ func (s *Server) handleDeleteCache(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": name, "deletePVC": deletePVC})
+}
+
+type pruneCacheRequest struct {
+	Models         []string `json:"models,omitempty"`
+	Datasets       []string `json:"datasets,omitempty"`
+	ClearKernels   bool     `json:"clearKernels,omitempty"`
+	ClearWheels    bool     `json:"clearWheels,omitempty"`
+	RemoveFromSpec *bool    `json:"removeFromSpec,omitempty"`
+}
+
+func (s *Server) handlePruneCache(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var req pruneCacheRequest
+	if err := decodeJSON(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var mc v1alpha1.ModelCache
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &mc); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	removeFromSpec := req.RemoveFromSpec == nil || *req.RemoveFromSpec
+	if removeFromSpec && mc.Spec.Contents != nil {
+		if len(req.Models) > 0 {
+			mc.Spec.Contents.Models = removeStrings(mc.Spec.Contents.Models, req.Models)
+		}
+		if len(req.Datasets) > 0 {
+			mc.Spec.Contents.Datasets = removeStrings(mc.Spec.Contents.Datasets, req.Datasets)
+		}
+		if req.ClearWheels {
+			mc.Spec.Contents.CacheLmEvalWheels = false
+		}
+		if err := s.Client.Update(r.Context(), &mc); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	jobName, err := s.launchCacheMaintenanceJob(r.Context(), &mc, "prune",
+		controller.BuildPruneScanScript(req.Models, req.Datasets, req.ClearKernels, req.ClearWheels))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"jobName": jobName, "cache": name})
+}
+
+func (s *Server) handleScanCache(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var mc v1alpha1.ModelCache
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &mc); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	jobName, err := s.launchCacheMaintenanceJob(r.Context(), &mc, "scan",
+		controller.BuildPruneScanScript(nil, nil, false, false))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"jobName": jobName, "cache": name})
+}
+
+func (s *Server) launchCacheMaintenanceJob(ctx context.Context, mc *v1alpha1.ModelCache, action, script string) (string, error) {
+	pvcName := mc.Status.PVCName
+	if pvcName == "" {
+		if mc.Spec.Storage.ExistingPVC != "" {
+			pvcName = mc.Spec.Storage.ExistingPVC
+		} else {
+			pvcName = mc.Name
+		}
+	}
+	image := "python:3.11-slim"
+	if mc.Spec.Prewarm != nil && strings.TrimSpace(mc.Spec.Prewarm.Image) != "" {
+		image = strings.TrimSpace(mc.Spec.Prewarm.Image)
+	}
+	base := mc.Name
+	if len(base) > 36 {
+		base = base[:36]
+	}
+	base = strings.TrimRight(base, "-")
+	jobName := fmt.Sprintf("%s-%s-%s", base, action, time.Now().UTC().Format("0102-150405"))
+	var pvcObj *corev1.PersistentVolumeClaim
+	var fetchedPVC corev1.PersistentVolumeClaim
+	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: mc.Namespace, Name: pvcName}, &fetchedPVC); err == nil {
+		pvcObj = &fetchedPVC
+	}
+	nodeName, tolerations := controller.ResolveCacheNodeScheduling(ctx, s.Client, mc, pvcObj)
+	var nodeSelector map[string]string
+	if nodeName != "" {
+		nodeSelector = map[string]string{"kubernetes.io/hostname": nodeName}
+	}
+	var backoff int32 = 0
+	var ttl int32 = 3600
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      jobName,
+			Namespace: mc.Namespace,
+			Labels: map[string]string{
+				"app.kubernetes.io/managed-by": "kubeocto",
+				"kubeocto.io/cache":            mc.Name,
+				"kubeocto.io/cache-action":     action,
+			},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: v1alpha1.GroupVersion.String(),
+				Kind:       "ModelCache",
+				Name:       mc.Name,
+				UID:        mc.UID,
+			}},
+		},
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            &backoff,
+			TTLSecondsAfterFinished: &ttl,
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: map[string]string{
+						"app.kubernetes.io/managed-by": "kubeocto",
+						"kubeocto.io/cache":            mc.Name,
+						"job-name":                     jobName,
+					},
+				},
+				Spec: corev1.PodSpec{
+					RestartPolicy: corev1.RestartPolicyNever,
+					NodeSelector:  nodeSelector,
+					Tolerations:   tolerations,
+					Volumes: []corev1.Volume{{
+						Name: "cache",
+						VolumeSource: corev1.VolumeSource{
+							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName},
+						},
+					}},
+					Containers: []corev1.Container{{
+						Name:         action,
+						Image:        image,
+						Command:      []string{"bash", "-c", script},
+						VolumeMounts: []corev1.VolumeMount{{Name: "cache", MountPath: "/cache"}},
+					}},
+				},
+			},
+		},
+	}
+	if err := s.Client.Create(ctx, job); err != nil {
+		return "", err
+	}
+	mc.Status.LastWarmJobName = jobName
+	mc.Status.LastWarmStatus = "Running"
+	mc.Status.Phase = "Warming"
+	mc.Status.Message = fmt.Sprintf("Running cache %s via Job/%s", action, jobName)
+	_ = s.Client.Status().Update(ctx, mc)
+	return jobName, nil
+}
+
+func removeStrings(base, drop []string) []string {
+	rm := map[string]bool{}
+	for _, d := range drop {
+		rm[strings.TrimSpace(d)] = true
+	}
+	out := make([]string, 0, len(base))
+	for _, b := range base {
+		if !rm[strings.TrimSpace(b)] {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 func cleanStringList(in []string) []string {

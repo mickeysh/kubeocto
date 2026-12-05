@@ -488,6 +488,29 @@
                 <div class="field"><label>mem-guard Min Free GiB (0=off)</label><input id="k8sMemGuard" class="input mono" type="number" value="0" /></div>
                 <div class="field"><label>Models hostPath → /models</label><input id="k8sHostDir" class="input mono" placeholder="/mnt/models/my-model" /></div>
               </div>
+              <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+                  <input id="k8sKVEnabled" type="checkbox" onchange="syncK8sKVFields()" />
+                  <strong>Local NVMe KV Offload</strong> <span class="muted">(per-server RWO PVC via <span class="mono">local-path-provisioner</span>)</span>
+                </label>
+                <div id="k8sKVOpts" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+                  <div class="grid-3">
+                    <div class="field"><label>Backend</label>
+                      <select id="k8sKVBackend" class="input mono">
+                        <option value="lmcache">lmcache (env vars + mount)</option>
+                        <option value="disk">disk (volume mount only)</option>
+                      </select>
+                    </div>
+                    <div class="field"><label>StorageClass</label><select id="k8sKVSC" class="input mono"><option value="">(cluster default)</option></select></div>
+                    <div class="field"><label>PVC Size</label><input id="k8sKVSize" class="input mono" value="100Gi" /></div>
+                  </div>
+                  <div class="grid-3">
+                    <div class="field"><label>Mount Path</label><input id="k8sKVMount" class="input mono" value="/kv-cache" /></div>
+                    <div class="field"><label>CPU Buffer (GiB)</label><input id="k8sKVCPU" class="input mono" type="number" min="0" value="4" /></div>
+                    <div class="field"><label>Chunk Size (tokens)</label><input id="k8sKVChunk" class="input mono" type="number" min="16" value="256" /></div>
+                  </div>
+                </div>
+              </div>
             </details>
             <details class="acc">
               <summary><span>▸ Smoke Test &amp; Auto-Rollback</span><span class="mono muted">by model type</span></summary>
@@ -635,13 +658,18 @@
       </div>
       <div id="cmCreateBox" class="grid-3">
         <div class="field"><label>Capacity</label><input id="cmSize" class="input mono" value="200Gi" /></div>
-        <div class="field"><label>StorageClass</label><select id="cmSC" class="input mono"><option value="">(cluster default)</option></select></div>
+        <div class="field"><label>StorageClass</label><select id="cmSC" class="input mono" onchange="onCacheSCChange()"><option value="">(cluster default)</option></select></div>
         <div class="field"><label>Access Mode</label>
-          <select id="cmAccess" class="input mono">
+          <select id="cmAccess" class="input mono" onchange="syncCacheModalUI()">
             <option value="ReadWriteMany">ReadWriteMany (RWX)</option>
             <option value="ReadWriteOnce">ReadWriteOnce (RWO)</option>
           </select>
         </div>
+      </div>
+      <div id="cmNodePinBox" class="field hidden" style="padding:10px 12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);">
+        <label>Target Server <span class="muted">(optional — pins node-local RWO / local-nvme pre-warm &amp; scan Jobs)</span></label>
+        <select id="cmServerRef" class="input mono"><option value="">(auto — bind on first pod schedule)</option></select>
+        <div class="muted" style="font-size:11px;margin-top:4px;">For <span class="mono">WaitForFirstConsumer</span> StorageClasses (e.g. <span class="mono">local-path-provisioner</span>), pinning a server ensures Pre-Warm / Rescan Jobs land on that GPU node.</div>
       </div>
       <div id="cmAdoptBox" class="field hidden">
         <label>Existing PVC Name (in target namespace)</label>
@@ -680,9 +708,12 @@
         <div class="field">
           <label>Added HF Model Repos</label>
           <div id="cmModelPills" style="display:flex; flex-wrap:wrap; gap:6px; min-height:24px; margin-bottom:6px;"></div>
-          <div style="display:flex; gap:6px; align-items:center;">
-            <input id="cmModelInput" class="input mono" style="flex:1; height:34px;" placeholder="Add HuggingFace repo ID (e.g. Qwen/Qwen4-35B-A3B-FP8)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('cm');}" />
-            <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('cm')">+ Add</button>
+          <div style="position:relative;">
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="cmModelInput" class="input mono" style="flex:1; height:34px;" autocomplete="off" placeholder="Search HuggingFace Hub or paste org/repo (e.g. Qwen/Qwen4-35B-A3B-FP8)" oninput="onHFSearchInput('cm')" onfocus="onHFSearchInput('cm')" onblur="setTimeout(()=>hideHFSearch('cm'),180)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('cm');hideHFSearch('cm');}else if(event.key==='Escape'){hideHFSearch('cm');}" />
+              <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('cm');hideHFSearch('cm')">+ Add</button>
+            </div>
+            <div id="cmHFResults" class="hidden" style="position:absolute; left:0; right:0; top:38px; z-index:40; background:var(--surface); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.35); max-height:220px; overflow:auto;"></div>
           </div>
         </div>
         <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
@@ -801,8 +832,16 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act, bms, ccs] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q), api("/api/v1/benchmarks" + q), api("/api/v1/caches" + q)]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || [];
+        const [srvs, mdls, act, bms, ccs, tel, scs] = await Promise.all([
+          api("/api/v1/servers" + q),
+          api("/api/v1/models" + q),
+          api("/api/v1/activity" + q),
+          api("/api/v1/benchmarks" + q),
+          api("/api/v1/caches" + q),
+          api("/api/v1/telemetry" + q).catch(() => ({ servers: {}, models: {} })),
+          api("/api/v1/storageclasses").catch(() => ({ items: [] })),
+        ]);
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
         render(refreshDrawer);
       } catch (e) { toast("Sync error: " + e.message); }
     }
@@ -849,10 +888,17 @@
           const ns = m.metadata.namespace, name = m.metadata.name, st = m.status || {}, srvs = modelServers(m), phase = st.phase || "Pending";
           const isLoaded = phase === "Loaded", isBusy = phase === "Downloading" || phase === "Starting" || phase === "Loading";
           const smokeHtml = st.smokeStatus === "Passed" ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">${ICO.check} Passed</span>` : st.smokeStatus === "Failed" ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">${ICO.cross} Failed</span>` : `<span class="muted">—</span>`;
+          const telSeries = state.telemetry?.models?.[`${ns}/${name}`]?.samples || [];
           let kvHtml = `<span class="muted">—</span>`;
-          if (st.kvCacheUsage) {
-            const pct = parseFloat(st.kvCacheUsage) || 0;
-            kvHtml = `<div class="kv-bar"><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:${pct>70?'var(--orange)':'var(--teal)'};"></div></div><span class="mono" style="font-size:12px;">${esc(st.kvCacheUsage)}</span></div>`;
+          if (st.kvCacheUsage || telSeries.length) {
+            const pct = parseFloat(st.kvCacheUsage) || (telSeries.length ? telSeries[telSeries.length - 1].kvPct : 0);
+            const spark = telSeries.length >= 2 ? renderSparkline(telSeries.map(s => s.kvPct), pct > 70 ? "var(--orange)" : "var(--teal)", 56, 18) : "";
+            const lastTok = telSeries.length ? telSeries[telSeries.length - 1].tokPerSec : 0;
+            kvHtml = `<div style="display:flex;align-items:center;gap:6px;">
+              <div class="kv-bar"><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,pct)}%;background:${pct>70?'var(--orange)':'var(--teal)'};"></div></div><span class="mono" style="font-size:12px;">${esc(st.kvCacheUsage || (pct.toFixed(1) + "%"))}</span></div>
+              ${spark}
+              ${lastTok > 0 ? `<span class="mono muted" style="font-size:10.5px;">${lastTok.toFixed(1)} t/s</span>` : ""}
+            </div>`;
           }
           return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')">
             <td><div style="font-weight:600; display:flex; align-items:center; gap:5px;"><span>${esc(name)}</span> ${st.pinned ? `<span title="Pinned" style="color:var(--orange);">${ICO.pin}</span>` : ''}</div><div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div></td>
@@ -896,7 +942,11 @@
             </div>
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:1px solid var(--border); font-size:12px;" onclick="event.stopPropagation()">
-            <span class="mono muted">${esc(st.memory || s.metadata.namespace)}</span>
+            <span class="mono muted">${(() => {
+              const sm = state.telemetry?.servers?.[`${s.metadata.namespace}/${s.metadata.name}`];
+              if (sm && sm.totalGiB > 0) return `Free ${sm.freeGiB.toFixed(1)} / ${sm.totalGiB.toFixed(0)} GiB`;
+              return esc(st.memory || s.metadata.namespace);
+            })()}</span>
             <div style="display:flex; gap:6px;">
               <button class="btn btn-ghost btn-sm" onclick="openServerDrawer('${esc(s.metadata.namespace)}','${esc(s.metadata.name)}')">Configure</button>
               <button class="btn btn-teal btn-sm" onclick="filterServer('${esc(s.metadata.name)}')">Models</button>
@@ -1110,9 +1160,20 @@
 
       tabsBar.innerHTML = `<nav class="tabs">
         <button class="tab ${state.dtab==='placement'?'active':''}" style="font-size:13px;" onclick="state.dtab='placement';renderDrawer()">Placement &amp; State</button>
+        <button class="tab ${state.dtab==='playground'?'active':''}" style="font-size:13px;" onclick="state.dtab='playground';renderDrawer()">Playground</button>
+        <button class="tab ${state.dtab==='revisions'?'active':''}" style="font-size:13px;" onclick="state.dtab='revisions';renderDrawer()">Revisions</button>
         <button class="tab ${state.dtab==='params'?'active':''}" style="font-size:13px;" onclick="state.dtab='params';renderDrawer()">Edit Parameters</button>
         <button class="tab ${state.dtab==='yaml'?'active':''}" style="font-size:13px;" onclick="state.dtab='yaml';renderDrawer()">Edit YAML</button>
       </nav>`;
+
+      if (state.dtab === "playground") {
+        renderPlaygroundTab(body, m);
+        return;
+      }
+      if (state.dtab === "revisions") {
+        await renderRevisionsTab(body, m);
+        return;
+      }
 
       if (state.dtab === "yaml") {
         body.innerHTML = `<div class="muted" style="font-size:12px;">Loading YAML…</div>`;
@@ -1127,11 +1188,21 @@
       if (state.dtab === "placement") {
         const desired = m.spec?.state || (isOmlx ? "on-demand" : "loaded");
         const eligible = state.servers.filter(s => s.metadata.namespace === m.metadata.namespace && (isOmlx ? s.spec.type === "omlx" : s.spec.type === "kubernetes"));
+        const warnCond = (st.conditions || []).find(c => (c.type === "PodWarning" && c.status === "True") || (c.type === "PreFlight" && c.status === "False"));
+        const telSeries = state.telemetry?.models?.[`${m.metadata.namespace}/${m.metadata.name}`]?.samples || [];
         body.innerHTML = `
+          ${warnCond ? `<div class="card" style="padding:10px 12px; border-color:var(--err); background:rgba(239,68,68,0.1); color:var(--err); font-size:12px;">
+            <strong>${esc(warnCond.reason || warnCond.type)}:</strong> ${esc(warnCond.message || st.message || "")}
+          </div>` : ""}
           <div class="grid-2" style="font-size:12px;">
             <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Phase</div><div style="margin-top:4px;">${phaseBadge(st.phase)}</div></div>
             <div style="padding:10px; border-radius:8px; background:var(--surface-alt);"><div class="muted">Size / KV%</div><div class="mono" style="margin-top:4px; font-weight:700;">${esc(st.size || "—")}${st.kvCacheUsage ? " · " + esc(st.kvCacheUsage) : ""}</div></div>
           </div>
+          ${telSeries.length >= 2 ? `<div class="grid-3" style="font-size:11.5px;">
+            <div class="card" style="padding:8px 10px;"><div class="muted">KV Cache %</div><div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;"><strong class="mono">${telSeries[telSeries.length-1].kvPct.toFixed(1)}%</strong>${renderSparkline(telSeries.map(s=>s.kvPct),"var(--teal)",64,20)}</div></div>
+            <div class="card" style="padding:8px 10px;"><div class="muted">Throughput</div><div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;"><strong class="mono">${telSeries[telSeries.length-1].tokPerSec.toFixed(1)} t/s</strong>${renderSparkline(telSeries.map(s=>s.tokPerSec),"var(--orange)",64,20)}</div></div>
+            <div class="card" style="padding:8px 10px;"><div class="muted">Queue (Run/Wait)</div><div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;"><strong class="mono">${telSeries[telSeries.length-1].running} / ${telSeries[telSeries.length-1].waiting}</strong>${renderSparkline(telSeries.map(s=>s.running+s.waiting),"var(--teal)",64,20)}</div></div>
+          </div>` : ""}
           <div>
             <div class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase; margin-bottom:6px;">Desired State</div>
             <div style="display:grid; grid-template-columns:repeat(${isOmlx?3:2},1fr); gap:8px;">
@@ -1148,14 +1219,20 @@
             <div style="display:flex; flex-direction:column; gap:6px;">
               ${eligible.map(s => {
                 const chk = curSrvs.includes(s.metadata.name);
+                const sm = state.telemetry?.servers?.[`${s.metadata.namespace}/${s.metadata.name}`];
+                const memBadge = (sm && sm.totalGiB > 0) ? `<span class="tag mono" style="font-size:10.5px;background:var(--surface);border:1px solid var(--border);color:${sm.freeGiB < 12 ? 'var(--orange)' : 'var(--teal)'};">Free ${sm.freeGiB.toFixed(1)}/${sm.totalGiB.toFixed(0)} GiB</span>` : "";
                 return `<label class="srv-row ${chk?'checked':''}">
-                  <span style="display:flex; align-items:center; gap:8px;"><input type="checkbox" class="place-cb" value="${esc(s.metadata.name)}" ${chk?'checked':''} onchange="previewPlacement('${ns}','${name}')" /> <strong class="mono">${esc(s.metadata.name)}</strong> <span class="muted mono">${esc(s.status?.address||'')}</span></span>
+                  <span style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><input type="checkbox" class="place-cb" value="${esc(s.metadata.name)}" ${chk?'checked':''} onchange="previewPlacement('${ns}','${name}')" /> <strong class="mono">${esc(s.metadata.name)}</strong> <span class="muted mono">${esc(s.status?.address||'')}</span> ${memBadge}</span>
                   <span class="mono muted">${chk?'Active':'Idle'}</span>
                 </label>`;
               }).join("")}
             </div>
             <div id="placeDiff" class="hidden mono" style="font-size:12px; padding:8px 10px; border-radius:8px;"></div>
-            <button class="btn btn-orange" onclick="applyPlacement('${ns}','${name}')">Apply Server Placement</button>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-ghost" style="flex:1;" onclick="runModelPreFlight('${ns}','${name}')">Pre-Flight Check</button>
+              <button class="btn btn-orange" style="flex:1;" onclick="applyPlacement('${ns}','${name}')">Apply Server Placement</button>
+            </div>
+            <div id="preflightBox" class="hidden" style="display:flex; flex-direction:column; gap:5px; font-size:11.5px;"></div>
           </div>
           ${st.serviceEndpoint ? `<div class="card" style="padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--teal-soft); border-color:var(--teal); font-size:12px;">
             <div style="min-width:0;"><div class="muted" style="font-size:11px;">ClusterIP Service</div><div class="mono truncate" style="font-weight:600; color:var(--teal);">${esc(st.serviceEndpoint)}</div></div>
@@ -1249,6 +1326,36 @@
                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epCacheHFToken" type="checkbox" ${m.spec?.cacheRef?.injectHFToken !== false ? 'checked' : ''} /> Inject <span class="mono">HF_TOKEN</span></label>
               </div>
             </div>
+            ${(() => {
+              const kv = m.spec?.kvOffload || {};
+              const kvOn = !!kv.enabled;
+              const defSC = kv.storageClassName || ((state.storageClasses || []).find(s => s.name === "local-nvme" || s.volumeBindingMode === "WaitForFirstConsumer")?.name || "");
+              const scOpts = `<option value="">(cluster default)</option>` + (state.storageClasses || []).map(s => `<option value="${esc(s.name)}" ${defSC===s.name?'selected':''}>${esc(s.name)}${s.volumeBindingMode==="WaitForFirstConsumer"?" (local / WFC)":""}</option>`).join("");
+              return `<div style="padding-top:8px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+                  <input id="epKVEnabled" type="checkbox" ${kvOn?'checked':''} onchange="document.getElementById('epKVOpts').classList.toggle('hidden', !this.checked)" />
+                  <strong>Local NVMe KV Offload</strong> <span class="muted">(per-server RWO PVC · <span class="mono">local-nvme</span>)</span>
+                </label>
+                <div id="epKVOpts" class="${kvOn?'':'hidden'}" style="display:flex; flex-direction:column; gap:8px; padding:10px; border-radius:8px; background:var(--surface-alt); border:1px solid var(--border);">
+                  <div class="grid-3">
+                    <div class="field"><label>Backend</label>
+                      <select id="epKVBackend" class="input mono">
+                        <option value="lmcache" ${(kv.backend||'lmcache')==='lmcache'?'selected':''}>lmcache</option>
+                        <option value="disk" ${kv.backend==='disk'?'selected':''}>disk (mount only)</option>
+                      </select>
+                    </div>
+                    <div class="field"><label>StorageClass</label><select id="epKVSC" class="input mono">${scOpts}</select></div>
+                    <div class="field"><label>PVC Size</label><input id="epKVSize" class="input mono" value="${esc(kv.size || '100Gi')}" placeholder="100Gi" /></div>
+                  </div>
+                  <div class="grid-3">
+                    <div class="field"><label>Mount Path</label><input id="epKVMount" class="input mono" value="${esc(kv.mountPath || '/kv-cache')}" placeholder="/kv-cache" /></div>
+                    <div class="field"><label>CPU Buffer (GiB)</label><input id="epKVCPU" class="input mono" type="number" min="0" value="${kv.cpuBufferGB ?? 4}" /></div>
+                    <div class="field"><label>Chunk Size</label><input id="epKVChunk" class="input mono" type="number" min="16" value="${kv.chunkSize || 256}" /></div>
+                  </div>
+                  <div class="muted" style="font-size:11px;">For vLLM + LMCache, add <span class="mono">--kv-transfer-config '{"kv_connector":"LMCacheConnectorV1","kv_role":"kv_both"}'</span> in Extra Args if your image bundles <span class="mono">lmcache</span>.</div>
+                </div>
+              </div>`;
+            })()}
             <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px; display:flex; gap:8px; align-items:flex-start;">
               ${ICO.shield} <span>Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.</span>
             </div>
@@ -1324,6 +1431,16 @@
           mountPath: ($("epCachePath") && $("epCachePath").value.trim()) || "/cache",
           mountKernels: $("epCacheKernels") ? $("epCacheKernels").checked : true,
           injectHFToken: $("epCacheHFToken") ? $("epCacheHFToken").checked : true,
+        } : undefined,
+        clearKVOffload: $("epKVEnabled") ? !$("epKVEnabled").checked : false,
+        kvOffload: ($("epKVEnabled") && $("epKVEnabled").checked) ? {
+          enabled: true,
+          backend: ($("epKVBackend") && $("epKVBackend").value) || "lmcache",
+          storageClassName: ($("epKVSC") && $("epKVSC").value) || "",
+          size: ($("epKVSize") && $("epKVSize").value.trim()) || "100Gi",
+          mountPath: ($("epKVMount") && $("epKVMount").value.trim()) || "/kv-cache",
+          cpuBufferGB: ($("epKVCPU") && $("epKVCPU").value !== "") ? Number($("epKVCPU").value) : 4,
+          chunkSize: ($("epKVChunk") && $("epKVChunk").value) ? Number($("epKVChunk").value) : 256,
         } : undefined,
       });
     }
@@ -1504,7 +1621,28 @@
           mountKernels: $("k8sCacheKernels").checked,
           injectHFToken: $("k8sCacheHFToken").checked,
         } : undefined,
+        kvOffload: ($("k8sKVEnabled") && $("k8sKVEnabled").checked) ? {
+          enabled: true,
+          backend: $("k8sKVBackend").value || "lmcache",
+          storageClassName: $("k8sKVSC").value || "",
+          size: $("k8sKVSize").value.trim() || "100Gi",
+          mountPath: $("k8sKVMount").value.trim() || "/kv-cache",
+          cpuBufferGB: $("k8sKVCPU").value !== "" ? Number($("k8sKVCPU").value) : 4,
+          chunkSize: $("k8sKVChunk").value ? Number($("k8sKVChunk").value) : 256,
+        } : undefined,
       };
+    }
+
+    function syncK8sKVFields() {
+      const on = !!$("k8sKVEnabled")?.checked;
+      if ($("k8sKVOpts")) $("k8sKVOpts").classList.toggle("hidden", !on);
+    }
+    function populateKVStorageClasses(selectedSC = "") {
+      const el = $("k8sKVSC");
+      if (!el) return;
+      const scs = state.storageClasses || [];
+      const defSC = selectedSC || (scs.find(s => s.name === "local-nvme" || s.volumeBindingMode === "WaitForFirstConsumer")?.name || "");
+      el.innerHTML = `<option value="">(cluster default)</option>` + scs.map(s => `<option value="${esc(s.name)}" ${defSC===s.name?'selected':''}>${esc(s.name)}${s.volumeBindingMode==="WaitForFirstConsumer"?" (local / WFC)":""}</option>`).join("");
     }
 
     function populateDeployFormFromModel(m, isClone = false) {
@@ -1579,6 +1717,17 @@
           }
         }
         $("k8sExtraArgs").value = extras.join("\n");
+        const kv = m.spec.kvOffload || {};
+        if ($("k8sKVEnabled")) {
+          $("k8sKVEnabled").checked = !!kv.enabled;
+          $("k8sKVBackend").value = kv.backend || "lmcache";
+          populateKVStorageClasses(kv.storageClassName || "");
+          $("k8sKVSize").value = kv.size || "100Gi";
+          $("k8sKVMount").value = kv.mountPath || "/kv-cache";
+          $("k8sKVCPU").value = kv.cpuBufferGB ?? 4;
+          $("k8sKVChunk").value = kv.chunkSize || 256;
+          syncK8sKVFields();
+        }
       }
     }
 
@@ -1590,6 +1739,8 @@
       $("omlxServer").innerHTML = omlxSrvs.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)}</option>`).join("") || `<option value="mac-studio">mac-studio</option>`;
       $("k8sServersBox").innerHTML = k8sSrvs.map((s, i) => `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${(cloneObj ? modelServers(cloneObj).includes(s.metadata.name) : i===0)?'checked':''}/> ${esc(s.metadata.name)}</label>`).join("");
       $("dmYamlText").value = "";
+      populateKVStorageClasses();
+      if ($("k8sKVEnabled")) { $("k8sKVEnabled").checked = false; syncK8sKVFields(); }
       if (cloneObj) {
         populateDeployFormFromModel(cloneObj, true);
       }
@@ -2215,15 +2366,16 @@
           const modes = st.accessModes || c.spec?.storage?.accessModes || [];
           const isRWX = modes.some(m => m.includes("Many") || m === "RWX");
           const phase = st.phase || "Pending";
-          const pCol = phase === "Ready" || phase === "Bound" ? "var(--success)" : phase === "Warming" ? "var(--teal)" : phase === "Failed" ? "var(--err)" : "var(--muted)";
-          const pBg = phase === "Ready" || phase === "Bound" ? "var(--success-soft)" : phase === "Warming" ? "var(--teal-soft)" : phase === "Failed" ? "var(--err-soft)" : "var(--surface-alt)";
+          const pCol = phase === "Ready" || phase === "Bound" ? "var(--success)" : (phase === "Warming" || phase === "WaitingForConsumer") ? "var(--teal)" : phase === "Failed" ? "var(--err)" : "var(--muted)";
+          const pBg = phase === "Ready" || phase === "Bound" ? "var(--success-soft)" : (phase === "Warming" || phase === "WaitingForConsumer") ? "var(--teal-soft)" : phase === "Failed" ? "var(--err-soft)" : "var(--surface-alt)";
           const items = st.cachedItems || [];
           const modelsN = items.filter(x => x.kind === "model").length || (c.spec?.contents?.models?.length || 0);
           const dsN = items.filter(x => x.kind === "dataset").length || (c.spec?.contents?.datasets?.length || 0);
           const attached = [...(st.attachedModels || []), ...(st.attachedBenchmarks || [])];
+          const nodeTag = st.nodeName || c.spec?.storage?.nodeName || c.spec?.storage?.serverRef || "";
           return `<tr style="cursor:pointer;" onclick="openCacheDrawer('${esc(ns)}','${esc(name)}')">
             <td><div style="font-weight:700;">${esc(name)}</div><div class="muted mono" style="font-size:11px;">pvc/${esc(st.pvcName || name)}${st.adopted ? " (adopted)" : ""} · ${esc(ns)}</div></td>
-            <td><div class="mono" style="font-size:12px;">${esc(st.storageClassName || c.spec?.storage?.storageClassName || "default")}</div><span class="badge" style="margin-top:3px;background:${isRWX?'var(--teal-soft)':'var(--orange-soft)'};color:${isRWX?'var(--teal)':'var(--orange)'};">${isRWX?'RWX':'RWO'}</span></td>
+            <td><div class="mono" style="font-size:12px;">${esc(st.storageClassName || c.spec?.storage?.storageClassName || "default")}</div><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;"><span class="badge" style="background:${isRWX?'var(--teal-soft)':'var(--orange-soft)'};color:${isRWX?'var(--teal)':'var(--orange)'};">${isRWX?'RWX':'RWO'}</span>${nodeTag ? `<span class="badge mono" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">${esc(nodeTag)}</span>` : ""}</div></td>
             <td class="mono"><div style="font-weight:600;">${esc(st.capacity || c.spec?.storage?.size || "—")}</div><div class="muted" style="font-size:11px;">${st.usedHuman ? `used: ${esc(st.usedHuman)}` : `reclaim: ${esc(c.spec?.storage?.reclaimPolicy || "Retain")}`}</div></td>
             <td><div style="display:flex;gap:4px;flex-wrap:wrap;font-size:11px;">${modelsN ? `<span class="tag" style="background:var(--teal-soft);color:var(--teal);">${modelsN} models</span>` : ""}${dsN ? `<span class="tag" style="background:var(--orange-soft);color:var(--orange);">${dsN} datasets</span>` : ""}${c.spec?.contents?.cacheLmEvalWheels ? `<span class="tag" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">lm-eval wheels</span>` : ""}${!modelsN && !dsN && !c.spec?.contents?.cacheLmEvalWheels ? `<span class="muted">empty</span>` : ""}</div></td>
             <td>${st.hfTokenConfigured ? `<span class="badge" style="background:var(--success-soft);color:var(--success);">${esc(st.hfTokenSource || "HF Token")}</span>` : `<span class="muted" style="font-size:11px;">Anonymous</span>`}</td>
@@ -2260,7 +2412,12 @@
         state.storageClasses = scResp.items || [];
         state.secrets = secResp.items || [];
         state.modelRepos = repoResp.items || [];
-        $("cmSC").innerHTML = `<option value="">(cluster default)</option>` + state.storageClasses.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${s.isDefault ? " (default)" : ""}</option>`).join("");
+        $("cmSC").innerHTML = `<option value="">(cluster default)</option>` + state.storageClasses.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${s.isDefault ? " (default)" : ""}${s.volumeBindingMode === "WaitForFirstConsumer" ? " (local / WFC)" : ""}</option>`).join("");
+        const k8sSrvs = (state.servers || []).filter(s => s.spec?.type === "kubernetes" && (targetNs === "all" || s.metadata.namespace === targetNs));
+        if ($("cmServerRef")) {
+          $("cmServerRef").innerHTML = `<option value="">(auto — bind on first pod schedule)</option>` + k8sSrvs.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)}${s.spec?.kubernetes?.nodeName ? ` (${esc(s.spec.kubernetes.nodeName)})` : ""}</option>`).join("");
+        }
+        syncCacheModalUI();
         $("cmHFSec").innerHTML = state.secrets.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("") || `<option value="">No secrets in namespace</option>`;
         syncCacheSecKeys();
         $("cmModelChips").innerHTML = state.modelRepos.length
@@ -2272,11 +2429,23 @@
       $("cacheDrawerBackdrop").classList.remove("open");
       $("cacheDrawerForm").classList.remove("open");
     }
+    function onCacheSCChange() {
+      const scName = $("cmSC")?.value || "";
+      const sc = (state.storageClasses || []).find(s => s.name === scName);
+      if (sc && sc.volumeBindingMode === "WaitForFirstConsumer" && $("cmAccess")) {
+        $("cmAccess").value = "ReadWriteOnce";
+      }
+      syncCacheModalUI();
+    }
     function syncCacheModalUI() {
       const adopt = $("cmMode").value === "adopt";
       $("cmCreateBox").classList.toggle("hidden", adopt);
       $("cmAdoptBox").classList.toggle("hidden", !adopt);
       $("cmReclaimWrap").classList.toggle("hidden", adopt);
+      const scName = $("cmSC")?.value || "";
+      const sc = (state.storageClasses || []).find(s => s.name === scName);
+      const showPin = !adopt && ($("cmAccess")?.value === "ReadWriteOnce" || (sc && sc.volumeBindingMode === "WaitForFirstConsumer"));
+      if ($("cmNodePinBox")) $("cmNodePinBox").classList.toggle("hidden", !showPin);
       const hm = $("cmHFMode").value;
       $("cmHFExistingBox").classList.toggle("hidden", hm !== "existing");
       $("cmHFCreateBox").classList.toggle("hidden", hm !== "create");
@@ -2324,6 +2493,63 @@
     function appendCacheModelRepo(repo) {
       addCacheModelPill("cm", repo);
     }
+    const hfSearchTimers = {};
+    function hideHFSearch(prefix) {
+      const box = $(prefix === "cm" ? "cmHFResults" : "dcHFResults");
+      if (box) box.classList.add("hidden");
+    }
+    function selectHFSearchResult(prefix, repo) {
+      addCacheModelPill(prefix, repo);
+      const inp = $(prefix === "cm" ? "cmModelInput" : "dcModelInput");
+      if (inp) inp.value = "";
+      hideHFSearch(prefix);
+    }
+    function fmtCompactNum(n) {
+      if (!n) return "";
+      if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+      return String(n);
+    }
+    function onHFSearchInput(prefix) {
+      const inp = $(prefix === "cm" ? "cmModelInput" : "dcModelInput");
+      const box = $(prefix === "cm" ? "cmHFResults" : "dcHFResults");
+      if (!inp || !box) return;
+      const q = inp.value.trim();
+      clearTimeout(hfSearchTimers[prefix]);
+      if (q.length < 2) { box.classList.add("hidden"); return; }
+      hfSearchTimers[prefix] = setTimeout(async () => {
+        try {
+          let params = `q=${encodeURIComponent(q)}`;
+          if (prefix === "cm" && $("cmHFMode")?.value === "existing" && $("cmHFSec")?.value) {
+            const ns = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+            params += `&namespace=${encodeURIComponent(ns)}&secret=${encodeURIComponent($("cmHFSec").value)}&key=${encodeURIComponent($("cmHFKey")?.value || "token")}`;
+          } else if (prefix === "dc" && state.selected) {
+            const cur = state.caches.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
+            const ref = cur?.spec?.hfTokenSecretRef;
+            if (ref?.name) {
+              params += `&namespace=${encodeURIComponent(state.selected.ns)}&secret=${encodeURIComponent(ref.name)}&key=${encodeURIComponent(ref.key || "token")}`;
+            }
+          }
+          const resp = await api(`/api/v1/caches/hf-search?${params}`);
+          const items = resp.items || [];
+          if (!items.length) {
+            box.innerHTML = `<div class="muted" style="padding:8px 10px; font-size:11.5px;">No HuggingFace models found for "${esc(q)}"</div>`;
+          } else {
+            box.innerHTML = items.map(it => `
+              <button type="button" onmousedown="event.preventDefault();selectHFSearchResult('${prefix}','${esc(it.id)}')" style="width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--border); padding:7px 10px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text);">
+                <span class="mono" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(it.id)}</span>
+                <span style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0; font-size:10.5px; color:var(--muted);">
+                  ${it.gated ? `<span style="color:var(--orange); font-weight:600;">gated</span>` : ""}
+                  ${it.downloads ? `<span>↓ ${esc(fmtCompactNum(it.downloads))}</span>` : ""}
+                </span>
+              </button>`).join("");
+          }
+          box.classList.remove("hidden");
+        } catch (e) {
+          box.classList.add("hidden");
+        }
+      }, 280);
+    }
     async function submitCache() {
       const ns = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       const name = $("cmName").value.trim();
@@ -2338,6 +2564,7 @@
         accessModes: adopt ? [] : [$("cmAccess").value],
         existingPVC: adopt ? $("cmExistingPVC").value.trim() : "",
         reclaimPolicy: (!adopt && $("cmDeleteOnRemove").checked) ? "Delete" : "Retain",
+        serverRef: adopt ? "" : ($("cmServerRef")?.value || ""),
         hfTokenSecretName: hm === "existing" ? $("cmHFSec").value : "",
         hfTokenSecretKey: hm === "existing" ? $("cmHFKey").value : "token",
         hfTokenRaw: hm === "create" ? $("cmHFRaw").value.trim() : "",
@@ -2395,9 +2622,12 @@
           <div class="field">
             <label>HF Model Repos</label>
             <div id="dcModelPills" style="display:flex; flex-wrap:wrap; gap:6px; min-height:24px; margin-bottom:6px;"></div>
-            <div style="display:flex; gap:6px; align-items:center;">
-              <input id="dcModelInput" class="input mono" style="flex:1; height:34px;" placeholder="Add HuggingFace repo ID (e.g. RedHatAI/gemma-4-26B-A4B-it-NVFP4)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('dc');}" />
-              <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('dc')">+ Add</button>
+            <div style="position:relative;">
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="dcModelInput" class="input mono" style="flex:1; height:34px;" autocomplete="off" placeholder="Search HuggingFace Hub or paste org/repo (e.g. RedHatAI/gemma-4-26B-A4B-it-NVFP4)" oninput="onHFSearchInput('dc')" onfocus="onHFSearchInput('dc')" onblur="setTimeout(()=>hideHFSearch('dc'),180)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('dc');hideHFSearch('dc');}else if(event.key==='Escape'){hideHFSearch('dc');}" />
+                <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('dc');hideHFSearch('dc')">+ Add</button>
+              </div>
+              <div id="dcHFResults" class="hidden" style="position:absolute; left:0; right:0; top:38px; z-index:40; background:var(--surface); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.35); max-height:220px; overflow:auto;"></div>
             </div>
           </div>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcKernels" type="checkbox" ${incKernels ? "checked" : ""} /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
@@ -2433,8 +2663,29 @@
           </div>
         </div>
         <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
-          <strong style="font-size:12px;">Cached Artifacts (${items.length})</strong>
-          ${items.length ? items.map(it => `<div style="display:flex;justify-content:space-between;font-size:12px;"><span class="mono">[${esc(it.kind)}] ${esc(it.id)}</span><span class="mono muted">${esc(it.sizeHuman || "")}</span></div>`).join("") : `<div class="muted" style="font-size:12px;">No pre-warm inventory recorded yet.</div>`}
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <strong style="font-size:12px;">Cached Artifacts &amp; Live Disk Usage (${items.length})</strong>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="scanCache('${esc(ns)}','${esc(name)}')">Rescan Usage</button>
+          </div>
+          ${(() => {
+            const capGiB = parseGiBStr(st.capacity || c.spec?.storage?.size || "");
+            const usedGiB = parseGiBStr(st.usedHuman || "");
+            if (capGiB > 0 && usedGiB >= 0 && st.usedHuman) {
+              const pct = Math.min(100, (usedGiB / capGiB) * 100);
+              return `<div style="display:flex; flex-direction:column; gap:4px;">
+                <div style="display:flex; justify-content:space-between; font-size:11px;" class="mono muted"><span>${esc(st.usedHuman)} used</span><span>${pct.toFixed(1)}% of ${esc(st.capacity || c.spec?.storage?.size)}</span></div>
+                <div class="bar-track" style="height:7px; width:100%;"><div class="bar-fill" style="width:${pct}%; background:${pct > 85 ? 'var(--orange)' : 'var(--teal)'};"></div></div>
+              </div>`;
+            }
+            return "";
+          })()}
+          ${items.length ? items.map(it => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:4px 0;border-bottom:1px solid var(--border);">
+            <span class="mono truncate" title="${esc(it.id)}">[${esc(it.kind)}] ${esc(it.id)}</span>
+            <span style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
+              <span class="mono muted">${esc(it.sizeHuman || "")}</span>
+              <button type="button" class="btn btn-danger btn-sm" style="padding:2px 7px;font-size:11px;" onclick="pruneCacheItem('${esc(ns)}','${esc(name)}','${esc(it.kind)}','${esc(it.id)}')">Prune</button>
+            </span>
+          </div>`).join("") : `<div class="muted" style="font-size:12px;">No pre-warm inventory recorded yet — click Rescan Usage or Pre-Warm.</div>`}
         </div>
         <div class="card" style="padding:12px;">
           <strong style="font-size:12px;">Attached Workloads</strong>
@@ -2483,6 +2734,260 @@
         await api(`/api/v1/caches/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/warm`, { method: "POST", body: JSON.stringify({ addModels }) });
         toast(`Triggered Pre-Warm Job for ${name}`); await loadAll(true);
       } catch (e) { toast("Pre-warm failed: " + e.message); }
+    }
+    async function scanCache(ns, name) {
+      try {
+        await api(`/api/v1/caches/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/scan`, { method: "POST", body: "{}" });
+        toast(`Started disk usage scan for ${name}`); await loadAll(true);
+      } catch (e) { toast("Scan failed: " + e.message); }
+    }
+    async function pruneCacheItem(ns, name, kind, id) {
+      if (!confirm(`Prune [${kind}] ${id} from ModelCache/${name}?`)) return;
+      const body = { removeFromSpec: true };
+      if (kind === "model") body.models = [id];
+      else if (kind === "dataset") body.datasets = [id];
+      else if (kind === "kernels") body.clearKernels = true;
+      else if (kind === "wheels") body.clearWheels = true;
+      try {
+        await api(`/api/v1/caches/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/prune`, { method: "POST", body: JSON.stringify(body) });
+        toast(`Started prune Job for ${id}`); await loadAll(true);
+      } catch (e) { toast("Prune failed: " + e.message); }
+    }
+    function parseGiBStr(s) {
+      const m = String(s || "").match(/([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]*)/);
+      if (!m) return 0;
+      const v = parseFloat(m[1]) || 0;
+      const u = (m[2] || "").toLowerCase();
+      if (u.startsWith("ti") || u === "t" || u === "tb") return v * 1024;
+      if (u.startsWith("mi") || u === "m" || u === "mb") return v / 1024;
+      if (u.startsWith("ki") || u === "k" || u === "kb") return v / (1024 * 1024);
+      if (u === "b") return v / (1024 * 1024 * 1024);
+      return v;
+    }
+    function renderSparkline(values, color, w = 64, h = 20) {
+      if (!Array.isArray(values) || values.length < 2) return "";
+      const min = Math.min(...values, 0);
+      const max = Math.max(...values, min + 1);
+      const pts = values.map((v, i) => {
+        const x = ((i / (values.length - 1)) * (w - 4) + 2).toFixed(1);
+        const y = (h - 2 - ((v - min) / (max - min)) * (h - 4)).toFixed(1);
+        return `${x},${y}`;
+      }).join(" ");
+      return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="flex-shrink:0;overflow:visible;"><polyline fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${pts}" /></svg>`;
+    }
+    async function runModelPreFlight(ns, name) {
+      const m = state.models.find(x => x.metadata.namespace === ns && x.metadata.name === name);
+      if (!m) return;
+      const copy = JSON.parse(JSON.stringify(m));
+      const cbs = Array.from(document.querySelectorAll(".place-cb:checked")).map(cb => cb.value);
+      if (cbs.length) { copy.spec.serverRef = ""; copy.spec.serverRefs = cbs; }
+      const box = $("preflightBox");
+      if (box) { box.classList.remove("hidden"); box.innerHTML = `<div class="muted">Running pre-flight checks…</div>`; }
+      try {
+        const res = await api(`/api/v1/models/preflight?namespace=${encodeURIComponent(ns)}`, { method: "POST", body: JSON.stringify(copy) });
+        if (!box) return;
+        box.innerHTML = (res.checks || []).map(ch => {
+          const col = ch.status === "pass" ? "var(--success)" : ch.status === "warn" ? "var(--orange)" : "var(--err)";
+          const bg = ch.status === "pass" ? "var(--success-soft)" : ch.status === "warn" ? "var(--orange-soft)" : "rgba(239,68,68,0.12)";
+          return `<div style="padding:5px 8px;border-radius:6px;background:${bg};color:${col};display:flex;justify-content:space-between;gap:8px;"><strong class="mono">${esc(ch.name)}</strong><span>${esc(ch.message)}</span></div>`;
+        }).join("") || `<div class="muted">No checks returned.</div>`;
+      } catch (e) {
+        if (box) box.innerHTML = `<div style="color:var(--err);">Pre-flight failed: ${esc(e.message)}</div>`;
+      }
+    }
+    async function renderRevisionsTab(body, m) {
+      const ns = m.metadata.namespace, name = m.metadata.name;
+      body.innerHTML = `<div class="muted" style="font-size:12px;">Loading revision history…</div>`;
+      try {
+        const resp = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/revisions`);
+        const items = resp.items || [];
+        const curYAML = resp.currentYAML || "";
+        state.revCache = { ns, name, curYAML, items };
+        if (!items.length) {
+          body.innerHTML = `<div class="card" style="padding:14px; font-size:12px;" class="muted">No revisions recorded yet. Future spec updates will be snapshotted here automatically.</div>`;
+          return;
+        }
+        body.innerHTML = `
+          <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
+            <strong style="font-size:12px;">Revision History (${items.length})</strong>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              ${items.map((rev, idx) => `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:var(--surface-alt); font-size:12px;">
+                  <div style="min-width:0;">
+                    <div style="display:flex; align-items:center; gap:6px;">
+                      <strong class="mono">#${rev.revision}</strong>
+                      ${idx === 0 ? `<span class="tag" style="background:var(--teal-soft);color:var(--teal);">Current</span>` : ""}
+                      ${rev.outcome ? `<span class="tag mono" style="background:var(--surface);border:1px solid var(--border);">${esc(rev.outcome)}</span>` : ""}
+                      <span class="muted mono" style="font-size:11px;">${esc((rev.timestamp || "").replace("T"," ").replace("Z",""))}</span>
+                    </div>
+                    <div class="muted truncate" style="font-size:11.5px; margin-top:2px;">${esc(rev.summary || rev.specHash)}</div>
+                  </div>
+                  <div style="display:flex; gap:5px; flex-shrink:0;">
+                    <button class="btn btn-ghost btn-sm" onclick="showRevisionDiff(${rev.revision})">Diff</button>
+                    ${idx > 0 ? `<button class="btn btn-orange btn-sm" onclick="revertRevision('${esc(ns)}','${esc(name)}',${rev.revision})">Revert</button>` : ""}
+                  </div>
+                </div>`).join("")}
+            </div>
+          </div>
+          <div id="revDiffBox" class="hidden card" style="padding:10px; display:flex; flex-direction:column; gap:6px;"></div>`;
+      } catch (e) {
+        body.innerHTML = `<div style="color:var(--err); font-size:12px;">Failed to load revisions: ${esc(e.message)}</div>`;
+      }
+    }
+    function showRevisionDiff(revNum) {
+      const cache = state.revCache;
+      const box = $("revDiffBox");
+      if (!cache || !box) return;
+      const rev = cache.items.find(r => r.revision === revNum);
+      if (!rev) return;
+      const oldLines = (rev.specYAML || "").split("\n");
+      const newLines = (cache.curYAML || "").split("\n");
+      const oldSet = new Set(oldLines), newSet = new Set(newLines);
+      const rows = [];
+      oldLines.forEach(l => { if (!newSet.has(l)) rows.push(`<div style="color:var(--err);background:rgba(239,68,68,0.08);padding:1px 6px;">- ${esc(l)}</div>`); });
+      newLines.forEach(l => { if (!oldSet.has(l)) rows.push(`<div style="color:var(--success);background:rgba(34,197,94,0.08);padding:1px 6px;">+ ${esc(l)}</div>`); });
+      box.classList.remove("hidden");
+      box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;"><strong style="font-size:12px;">Diff: Revision #${revNum} → Current</strong><button class="btn btn-ghost btn-sm" onclick="$('revDiffBox').classList.add('hidden')">Close</button></div>
+        <div class="mono" style="font-size:11px; max-height:260px; overflow:auto; border:1px solid var(--border); border-radius:6px; padding:6px;">${rows.length ? rows.join("") : `<span class="muted">Identical to current spec.</span>`}</div>`;
+    }
+    async function revertRevision(ns, name, revNum) {
+      if (!confirm(`Revert Model/${name} to Revision #${revNum}?`)) return;
+      try {
+        await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/revisions/${revNum}/revert`, { method: "POST", body: "{}" });
+        toast(`Reverted ${name} to Revision #${revNum}`);
+        await loadAll(true);
+      } catch (e) { toast("Revert failed: " + e.message); }
+    }
+    let pgAbort = null;
+    function renderPlaygroundTab(body, m) {
+      const ns = m.metadata.namespace, name = m.metadata.name, ready = !!m.status?.ready;
+      const key = `${ns}/${name}`;
+      if (!state.pgChats) state.pgChats = {};
+      if (!state.pgChats[key]) state.pgChats[key] = [];
+      const ep = m.status?.serviceEndpoint || (m.status?.servers?.[0]?.address && m.spec?.port ? `http://${m.status.servers[0].address}:${m.spec.port}` : "http://<endpoint>");
+      body.innerHTML = `
+        ${!ready ? `<div class="card" style="padding:10px;border-color:var(--orange);background:var(--orange-soft);color:var(--orange);font-size:12px;">Model is currently <strong>${esc(m.status?.phase || "NotReady")}</strong> — load the model first to chat.</div>` : ""}
+        <div class="card" style="padding:10px; display:flex; flex-direction:column; gap:8px; background:var(--surface-alt);">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:11.5px;">
+            <label>Temp <input id="pgTemp" class="input mono" type="number" step="0.1" value="0.7" style="width:62px;height:28px;padding:2px 6px;" /></label>
+            <label>Max Toks <input id="pgMaxTok" class="input mono" type="number" value="1024" style="width:74px;height:28px;padding:2px 6px;" /></label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input id="pgThink" type="checkbox" checked /> Show &lt;think&gt;</label>
+            <span id="pgMetrics" class="mono" style="margin-left:auto;color:var(--teal);font-size:11px;"></span>
+          </div>
+          <input id="pgSys" class="input" style="height:30px;font-size:12px;" placeholder="Optional system prompt…" />
+        </div>
+        <div id="pgTranscript" class="card" style="padding:10px; min-height:220px; max-height:340px; overflow:auto; display:flex; flex-direction:column; gap:10px; font-size:12.5px;"></div>
+        <div style="display:flex; gap:6px;">
+          <textarea id="pgPrompt" class="input" rows="2" style="flex:1;resize:vertical;" placeholder="Ask ${esc(m.spec?.modelId || name)} anything… (Cmd/Ctrl+Enter to send)" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();sendPlaygroundMsg('${esc(ns)}','${esc(name)}');}"></textarea>
+          <div style="display:flex; flex-direction:column; gap:5px;">
+            <button class="btn btn-teal btn-sm" ${!ready ? "disabled" : ""} onclick="sendPlaygroundMsg('${esc(ns)}','${esc(name)}')">Send</button>
+            <button class="btn btn-ghost btn-sm" onclick="if(pgAbort){pgAbort.abort();pgAbort=null;}else{state.pgChats['${esc(key)}']=[];renderPlaygroundMessages('${esc(key)}');}">Clear</button>
+          </div>
+        </div>
+        <div style="display:flex; gap:6px; justify-content:flex-end;">
+          <button class="btn btn-ghost btn-sm" onclick="copyPlaygroundSnippet('curl','${esc(ep)}','${esc(m.spec?.modelId || name)}')">Copy curl</button>
+          <button class="btn btn-ghost btn-sm" onclick="copyPlaygroundSnippet('python','${esc(ep)}','${esc(m.spec?.modelId || name)}')">Copy Python SDK</button>
+        </div>`;
+      renderPlaygroundMessages(key);
+    }
+    function renderPlaygroundMessages(key) {
+      const el = $("pgTranscript");
+      if (!el) return;
+      const msgs = state.pgChats?.[key] || [];
+      const showThink = $("pgThink") ? $("pgThink").checked : true;
+      if (!msgs.length) {
+        el.innerHTML = `<div class="muted" style="font-size:12px;">Send a prompt below to test streaming inference, TTFT, and tok/s live.</div>`;
+        return;
+      }
+      el.innerHTML = msgs.map(msg => {
+        const isUser = msg.role === "user";
+        const thinkHtml = (!isUser && showThink && msg.reasoning)
+          ? `<details style="margin-bottom:6px;font-size:11.5px;color:var(--muted);"><summary style="cursor:pointer;">Reasoning (${msg.reasoning.length} chars)</summary><pre class="mono" style="white-space:pre-wrap;margin:4px 0 0;padding:6px;border-radius:6px;background:var(--surface);">${esc(msg.reasoning)}</pre></details>`
+          : "";
+        return `<div style="padding:8px 10px;border-radius:8px;background:${isUser ? 'var(--teal-soft)' : 'var(--surface-alt)'};align-self:${isUser ? 'flex-end' : 'stretch'};max-width:95%;">
+          <div class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;margin-bottom:3px;">${isUser ? "You" : "Assistant"}</div>
+          ${thinkHtml}
+          <div style="white-space:pre-wrap;word-break:break-word;">${esc(msg.content || (msg.streaming ? "…" : ""))}</div>
+        </div>`;
+      }).join("");
+      el.scrollTop = el.scrollHeight;
+    }
+    async function sendPlaygroundMsg(ns, name) {
+      const inp = $("pgPrompt");
+      const text = (inp?.value || "").trim();
+      if (!text) return;
+      const key = `${ns}/${name}`;
+      if (!state.pgChats[key]) state.pgChats[key] = [];
+      state.pgChats[key].push({ role: "user", content: text });
+      const assistantMsg = { role: "assistant", content: "", reasoning: "", streaming: true };
+      state.pgChats[key].push(assistantMsg);
+      inp.value = "";
+      renderPlaygroundMessages(key);
+      if ($("pgMetrics")) $("pgMetrics").textContent = "Streaming…";
+
+      const apiMsgs = [];
+      const sys = ($("pgSys")?.value || "").trim();
+      if (sys) apiMsgs.push({ role: "system", content: sys });
+      state.pgChats[key].slice(0, -1).forEach(m => apiMsgs.push({ role: m.role, content: m.content }));
+
+      if (pgAbort) pgAbort.abort();
+      pgAbort = new AbortController();
+      try {
+        const res = await fetch(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: pgAbort.signal,
+          body: JSON.stringify({
+            messages: apiMsgs,
+            temperature: parseFloat($("pgTemp")?.value || "0.7"),
+            maxTokens: parseInt($("pgMaxTok")?.value || "1024", 10),
+          }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "", curEvent = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() || "";
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) { curEvent = ""; continue; }
+            if (line.startsWith("event:")) { curEvent = line.slice(6).trim(); continue; }
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (data === "[DONE]") continue;
+            try {
+              const obj = JSON.parse(data);
+              if (curEvent === "metrics") {
+                if ($("pgMetrics")) $("pgMetrics").textContent = `TTFT ${obj.ttftMs}ms · ${(obj.tokPerSec||0).toFixed(1)} tok/s · ${obj.completionTokens||0} toks`;
+              } else {
+                const d = obj.choices?.[0]?.delta || {};
+                if (d.reasoning_content) assistantMsg.reasoning += d.reasoning_content;
+                if (d.reasoning) assistantMsg.reasoning += d.reasoning;
+                if (d.content) assistantMsg.content += d.content;
+                renderPlaygroundMessages(key);
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (e) {
+        if (e.name !== "AbortError") assistantMsg.content += `\n[Error: ${e.message}]`;
+      } finally {
+        assistantMsg.streaming = false;
+        pgAbort = null;
+        renderPlaygroundMessages(key);
+      }
+    }
+    function copyPlaygroundSnippet(kind, endpoint, modelId) {
+      const txt = kind === "curl"
+        ? `curl ${endpoint}/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer $API_KEY" \\\n  -d '{"model":"${modelId}","messages":[{"role":"user","content":"Hello!"}],"stream":true}'`
+        : `from openai import OpenAI\n\nclient = OpenAI(base_url="${endpoint}/v1", api_key="$API_KEY")\nresp = client.chat.completions.create(\n    model="${modelId}",\n    messages=[{"role": "user", "content": "Hello!"}],\n    stream=True,\n)\nfor chunk in resp:\n    print(chunk.choices[0].delta.content or "", end="", flush=True)`;
+      navigator.clipboard?.writeText(txt);
+      toast(`Copied ${kind} snippet`);
     }
     async function deleteCache(ns, name, adopted = false) {
       const delPVC = !adopted && confirm(`Also DELETE the underlying PVC for ${name}?\n\nClick OK to delete BOTH ModelCache and PVC.\nClick Cancel to keep (Retain) the PVC and delete only the ModelCache CR.`);

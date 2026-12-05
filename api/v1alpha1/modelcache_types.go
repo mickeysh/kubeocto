@@ -60,6 +60,16 @@ type ModelCacheStorageSpec struct {
 	// when this ModelCache CR is removed.
 	// +optional
 	ReclaimPolicy CacheReclaimPolicy `json:"reclaimPolicy,omitempty"`
+
+	// ServerRef optionally pins node-local (RWO / WaitForFirstConsumer) pre-warm, scan, and prune Jobs
+	// to the Kubernetes node backing the referenced ModelServer in the same namespace.
+	// +optional
+	ServerRef string `json:"serverRef,omitempty"`
+
+	// NodeName optionally pins node-local (RWO / WaitForFirstConsumer) Jobs to a specific Kubernetes node
+	// (overrides ServerRef when both are set).
+	// +optional
+	NodeName string `json:"nodeName,omitempty"`
 }
 
 // ModelCacheContentsSpec declares what artifacts should be cached and optionally pre-warmed.
@@ -142,6 +152,10 @@ type ModelCacheStatus struct {
 	// StorageClassName is the resolved StorageClass of the PVC.
 	// +optional
 	StorageClassName string `json:"storageClassName,omitempty"`
+
+	// NodeName is the resolved pinned or bound Kubernetes node for node-local (WaitForFirstConsumer / RWO) caches.
+	// +optional
+	NodeName string `json:"nodeName,omitempty"`
 
 	// Capacity is the bound PVC capacity (e.g., "500Gi").
 	// +optional
@@ -234,8 +248,9 @@ func IsValidHFRepoID(s string) bool {
 }
 
 // DetectHFRepo inspects an existing Model CR to auto-detect its HuggingFace "org/repo" ID in priority order:
-// 1) spec.sourceRepo, 2) spec.omlx.hfRepo, 3) vLLM container args (--model or positional after serve),
-// 4) container env (HF_MODEL_ID, MODEL_ID, MODEL_NAME), 5) spec.modelId.
+// 1) spec.sourceRepo, 2) spec.omlx.hfRepo, 3) container command/args (--model or positional after serve/run),
+// 4) container env (HF_MODEL_ID, MODEL_ID, MODEL_NAME, VLLM_MODEL, HUGGING_FACE_HUB_MODEL, TGI_MODEL_ID, SGLANG_MODEL_PATH, HF_REPO),
+// 5) spec.modelId.
 func DetectHFRepo(m *Model) string {
 	if m == nil {
 		return ""
@@ -248,32 +263,15 @@ func DetectHFRepo(m *Model) string {
 	}
 	if m.Spec.Kubernetes != nil {
 		for _, c := range m.Spec.Kubernetes.Template.Spec.Containers {
-			// Check --model <repo> or --model=<repo>
-			for i, a := range c.Args {
-				if a == "--model" && i+1 < len(c.Args) && IsValidHFRepoID(c.Args[i+1]) {
-					return strings.TrimSpace(c.Args[i+1])
-				}
-				if strings.HasPrefix(a, "--model=") {
-					v := strings.TrimPrefix(a, "--model=")
-					if IsValidHFRepoID(v) {
-						return strings.TrimSpace(v)
-					}
+			for _, tokens := range [][]string{c.Args, c.Command} {
+				if repo := detectHFRepoFromTokens(tokens); repo != "" {
+					return repo
 				}
 			}
-			// Check first positional arg (e.g., `vllm serve Qwen/Qwen4-35B-A3B-FP8 ...`)
-			for _, a := range c.Args {
-				if strings.HasPrefix(a, "-") {
-					continue
-				}
-				if IsValidHFRepoID(a) {
-					return strings.TrimSpace(a)
-				}
-				break
-			}
-			// Check common env vars
 			for _, e := range c.Env {
 				switch e.Name {
-				case "HF_MODEL_ID", "MODEL_ID", "MODEL_NAME", "VLLM_MODEL":
+				case "HF_MODEL_ID", "MODEL_ID", "MODEL_NAME", "VLLM_MODEL",
+					"HUGGING_FACE_HUB_MODEL", "TGI_MODEL_ID", "SGLANG_MODEL_PATH", "HF_REPO":
 					if IsValidHFRepoID(e.Value) {
 						return strings.TrimSpace(e.Value)
 					}
@@ -283,6 +281,36 @@ func DetectHFRepo(m *Model) string {
 	}
 	if IsValidHFRepoID(m.Spec.ModelID) {
 		return strings.TrimSpace(m.Spec.ModelID)
+	}
+	return ""
+}
+
+func detectHFRepoFromTokens(tokens []string) string {
+	// Pass 1: explicit --model <repo> or --model=<repo>
+	for i, a := range tokens {
+		if a == "--model" && i+1 < len(tokens) && IsValidHFRepoID(tokens[i+1]) {
+			return strings.TrimSpace(tokens[i+1])
+		}
+		if strings.HasPrefix(a, "--model=") {
+			v := strings.TrimPrefix(a, "--model=")
+			if IsValidHFRepoID(v) {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	// Pass 2: first positional arg after skipping flags and common runner subcommands
+	for _, a := range tokens {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		switch strings.ToLower(a) {
+		case "vllm", "serve", "run", "python", "python3", "sglang", "sh", "bash":
+			continue
+		}
+		if IsValidHFRepoID(a) {
+			return strings.TrimSpace(a)
+		}
+		break
 	}
 	return ""
 }

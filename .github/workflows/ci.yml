@@ -120,10 +120,14 @@ jobs:
           kubectl -n kubeocto-system port-forward svc/kubeocto-ui 18090:8090 &
           PF_PID=$!
           trap "kill $PF_PID 2>/dev/null || true" EXIT
-          sleep 3
-          curl -sf http://127.0.0.1:18090/api/v1/health | grep -q '"status":"ok"'
-          curl -sf http://127.0.0.1:18090/ | grep -q "KubeOcto"
-          curl -sf http://127.0.0.1:18090/api/v1/nodes | grep -q "kubeocto-ci-control-plane"
-          curl -sf "http://127.0.0.1:18090/api/v1/servers?namespace=models" | grep -q '"kind-node"'
-          curl -sf "http://127.0.0.1:18090/api/v1/models?namespace=models" | grep -q '"ci-smoke-model"'
+          check_url() {
+            local url="$1" pattern="$2" body
+            body=$(curl -sf --retry 5 --retry-all-errors --retry-delay 2 --max-time 15 "$url")
+            printf '%s' "$body" | grep -q "$pattern"
+          }
+          check_url "http://127.0.0.1:18090/api/v1/health" '"status":"ok"'
+          check_url "http://127.0.0.1:18090/" "KubeOcto"
+          check_url "http://127.0.0.1:18090/api/v1/nodes" "kubeocto-ci-control-plane"
+          check_url "http://127.0.0.1:18090/api/v1/servers?namespace=models" '"kind-node"'
+          check_url "http://127.0.0.1:18090/api/v1/models?namespace=models" '"ci-smoke-model"'
           echo "KinD E2E PASSED"
