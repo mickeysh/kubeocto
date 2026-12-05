@@ -611,8 +611,10 @@ type patchModelRequest struct {
 	SmokeTest  *smokeTestParams       `json:"smokeTest,omitempty"`
 	Service    *serviceParams         `json:"service,omitempty"`
 	SourceRepo *string                `json:"sourceRepo,omitempty"`
-	CacheRef   *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
-	ClearCache bool                   `json:"clearCache,omitempty"`
+	CacheRef       *v1alpha1.CacheRefSpec  `json:"cacheRef,omitempty"`
+	ClearCache     bool                    `json:"clearCache,omitempty"`
+	KVOffload      *v1alpha1.KVOffloadSpec `json:"kvOffload,omitempty"`
+	ClearKVOffload bool                    `json:"clearKVOffload,omitempty"`
 }
 
 func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
@@ -737,6 +739,11 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 	} else if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
 		m.Spec.CacheRef = req.CacheRef
 	}
+	if req.ClearKVOffload {
+		m.Spec.KVOffload = nil
+	} else if req.KVOffload != nil && req.KVOffload.Enabled {
+		m.Spec.KVOffload = req.KVOffload
+	}
 
 	if err := s.Client.Update(r.Context(), &m); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -765,8 +772,9 @@ type createModelRequest struct {
 	SmokeExpect            string         `json:"smokeExpect,omitempty"`
 	Service                *serviceParams         `json:"service,omitempty"`
 	VLLM                   *vllmParams            `json:"vllm,omitempty"`
-	SourceRepo             string                 `json:"sourceRepo,omitempty"`
-	CacheRef               *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
+	SourceRepo             string                  `json:"sourceRepo,omitempty"`
+	CacheRef               *v1alpha1.CacheRefSpec  `json:"cacheRef,omitempty"`
+	KVOffload              *v1alpha1.KVOffloadSpec `json:"kvOffload,omitempty"`
 }
 
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
@@ -873,6 +881,9 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 	}
 	if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
 		m.Spec.CacheRef = req.CacheRef
+	}
+	if req.KVOffload != nil && req.KVOffload.Enabled {
+		m.Spec.KVOffload = req.KVOffload
 	}
 
 	if req.Engine == "omlx" {

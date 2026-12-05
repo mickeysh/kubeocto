@@ -488,6 +488,29 @@
                 <div class="field"><label>mem-guard Min Free GiB (0=off)</label><input id="k8sMemGuard" class="input mono" type="number" value="0" /></div>
                 <div class="field"><label>Models hostPath → /models</label><input id="k8sHostDir" class="input mono" placeholder="/mnt/models/my-model" /></div>
               </div>
+              <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+                  <input id="k8sKVEnabled" type="checkbox" onchange="syncK8sKVFields()" />
+                  <strong>Local NVMe KV Offload</strong> <span class="muted">(per-server RWO PVC via <span class="mono">local-path-provisioner</span>)</span>
+                </label>
+                <div id="k8sKVOpts" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+                  <div class="grid-3">
+                    <div class="field"><label>Backend</label>
+                      <select id="k8sKVBackend" class="input mono">
+                        <option value="lmcache">lmcache (env vars + mount)</option>
+                        <option value="disk">disk (volume mount only)</option>
+                      </select>
+                    </div>
+                    <div class="field"><label>StorageClass</label><select id="k8sKVSC" class="input mono"><option value="">(cluster default)</option></select></div>
+                    <div class="field"><label>PVC Size</label><input id="k8sKVSize" class="input mono" value="100Gi" /></div>
+                  </div>
+                  <div class="grid-3">
+                    <div class="field"><label>Mount Path</label><input id="k8sKVMount" class="input mono" value="/kv-cache" /></div>
+                    <div class="field"><label>CPU Buffer (GiB)</label><input id="k8sKVCPU" class="input mono" type="number" min="0" value="4" /></div>
+                    <div class="field"><label>Chunk Size (tokens)</label><input id="k8sKVChunk" class="input mono" type="number" min="16" value="256" /></div>
+                  </div>
+                </div>
+              </div>
             </details>
             <details class="acc">
               <summary><span>▸ Smoke Test &amp; Auto-Rollback</span><span class="mono muted">by model type</span></summary>
@@ -809,15 +832,16 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act, bms, ccs, tel] = await Promise.all([
+        const [srvs, mdls, act, bms, ccs, tel, scs] = await Promise.all([
           api("/api/v1/servers" + q),
           api("/api/v1/models" + q),
           api("/api/v1/activity" + q),
           api("/api/v1/benchmarks" + q),
           api("/api/v1/caches" + q),
           api("/api/v1/telemetry" + q).catch(() => ({ servers: {}, models: {} })),
+          api("/api/v1/storageclasses").catch(() => ({ items: [] })),
         ]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} };
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
         render(refreshDrawer);
       } catch (e) { toast("Sync error: " + e.message); }
     }
@@ -1302,6 +1326,36 @@
                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epCacheHFToken" type="checkbox" ${m.spec?.cacheRef?.injectHFToken !== false ? 'checked' : ''} /> Inject <span class="mono">HF_TOKEN</span></label>
               </div>
             </div>
+            ${(() => {
+              const kv = m.spec?.kvOffload || {};
+              const kvOn = !!kv.enabled;
+              const defSC = kv.storageClassName || ((state.storageClasses || []).find(s => s.name === "local-nvme" || s.volumeBindingMode === "WaitForFirstConsumer")?.name || "");
+              const scOpts = `<option value="">(cluster default)</option>` + (state.storageClasses || []).map(s => `<option value="${esc(s.name)}" ${defSC===s.name?'selected':''}>${esc(s.name)}${s.volumeBindingMode==="WaitForFirstConsumer"?" (local / WFC)":""}</option>`).join("");
+              return `<div style="padding-top:8px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+                  <input id="epKVEnabled" type="checkbox" ${kvOn?'checked':''} onchange="document.getElementById('epKVOpts').classList.toggle('hidden', !this.checked)" />
+                  <strong>Local NVMe KV Offload</strong> <span class="muted">(per-server RWO PVC · <span class="mono">local-nvme</span>)</span>
+                </label>
+                <div id="epKVOpts" class="${kvOn?'':'hidden'}" style="display:flex; flex-direction:column; gap:8px; padding:10px; border-radius:8px; background:var(--surface-alt); border:1px solid var(--border);">
+                  <div class="grid-3">
+                    <div class="field"><label>Backend</label>
+                      <select id="epKVBackend" class="input mono">
+                        <option value="lmcache" ${(kv.backend||'lmcache')==='lmcache'?'selected':''}>lmcache</option>
+                        <option value="disk" ${kv.backend==='disk'?'selected':''}>disk (mount only)</option>
+                      </select>
+                    </div>
+                    <div class="field"><label>StorageClass</label><select id="epKVSC" class="input mono">${scOpts}</select></div>
+                    <div class="field"><label>PVC Size</label><input id="epKVSize" class="input mono" value="${esc(kv.size || '100Gi')}" placeholder="100Gi" /></div>
+                  </div>
+                  <div class="grid-3">
+                    <div class="field"><label>Mount Path</label><input id="epKVMount" class="input mono" value="${esc(kv.mountPath || '/kv-cache')}" placeholder="/kv-cache" /></div>
+                    <div class="field"><label>CPU Buffer (GiB)</label><input id="epKVCPU" class="input mono" type="number" min="0" value="${kv.cpuBufferGB ?? 4}" /></div>
+                    <div class="field"><label>Chunk Size</label><input id="epKVChunk" class="input mono" type="number" min="16" value="${kv.chunkSize || 256}" /></div>
+                  </div>
+                  <div class="muted" style="font-size:11px;">For vLLM + LMCache, add <span class="mono">--kv-transfer-config '{"kv_connector":"LMCacheConnectorV1","kv_role":"kv_both"}'</span> in Extra Args if your image bundles <span class="mono">lmcache</span>.</div>
+                </div>
+              </div>`;
+            })()}
             <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px; display:flex; gap:8px; align-items:flex-start;">
               ${ICO.shield} <span>Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.</span>
             </div>
@@ -1377,6 +1431,16 @@
           mountPath: ($("epCachePath") && $("epCachePath").value.trim()) || "/cache",
           mountKernels: $("epCacheKernels") ? $("epCacheKernels").checked : true,
           injectHFToken: $("epCacheHFToken") ? $("epCacheHFToken").checked : true,
+        } : undefined,
+        clearKVOffload: $("epKVEnabled") ? !$("epKVEnabled").checked : false,
+        kvOffload: ($("epKVEnabled") && $("epKVEnabled").checked) ? {
+          enabled: true,
+          backend: ($("epKVBackend") && $("epKVBackend").value) || "lmcache",
+          storageClassName: ($("epKVSC") && $("epKVSC").value) || "",
+          size: ($("epKVSize") && $("epKVSize").value.trim()) || "100Gi",
+          mountPath: ($("epKVMount") && $("epKVMount").value.trim()) || "/kv-cache",
+          cpuBufferGB: ($("epKVCPU") && $("epKVCPU").value !== "") ? Number($("epKVCPU").value) : 4,
+          chunkSize: ($("epKVChunk") && $("epKVChunk").value) ? Number($("epKVChunk").value) : 256,
         } : undefined,
       });
     }
@@ -1557,7 +1621,28 @@
           mountKernels: $("k8sCacheKernels").checked,
           injectHFToken: $("k8sCacheHFToken").checked,
         } : undefined,
+        kvOffload: ($("k8sKVEnabled") && $("k8sKVEnabled").checked) ? {
+          enabled: true,
+          backend: $("k8sKVBackend").value || "lmcache",
+          storageClassName: $("k8sKVSC").value || "",
+          size: $("k8sKVSize").value.trim() || "100Gi",
+          mountPath: $("k8sKVMount").value.trim() || "/kv-cache",
+          cpuBufferGB: $("k8sKVCPU").value !== "" ? Number($("k8sKVCPU").value) : 4,
+          chunkSize: $("k8sKVChunk").value ? Number($("k8sKVChunk").value) : 256,
+        } : undefined,
       };
+    }
+
+    function syncK8sKVFields() {
+      const on = !!$("k8sKVEnabled")?.checked;
+      if ($("k8sKVOpts")) $("k8sKVOpts").classList.toggle("hidden", !on);
+    }
+    function populateKVStorageClasses(selectedSC = "") {
+      const el = $("k8sKVSC");
+      if (!el) return;
+      const scs = state.storageClasses || [];
+      const defSC = selectedSC || (scs.find(s => s.name === "local-nvme" || s.volumeBindingMode === "WaitForFirstConsumer")?.name || "");
+      el.innerHTML = `<option value="">(cluster default)</option>` + scs.map(s => `<option value="${esc(s.name)}" ${defSC===s.name?'selected':''}>${esc(s.name)}${s.volumeBindingMode==="WaitForFirstConsumer"?" (local / WFC)":""}</option>`).join("");
     }
 
     function populateDeployFormFromModel(m, isClone = false) {
@@ -1632,6 +1717,17 @@
           }
         }
         $("k8sExtraArgs").value = extras.join("\n");
+        const kv = m.spec.kvOffload || {};
+        if ($("k8sKVEnabled")) {
+          $("k8sKVEnabled").checked = !!kv.enabled;
+          $("k8sKVBackend").value = kv.backend || "lmcache";
+          populateKVStorageClasses(kv.storageClassName || "");
+          $("k8sKVSize").value = kv.size || "100Gi";
+          $("k8sKVMount").value = kv.mountPath || "/kv-cache";
+          $("k8sKVCPU").value = kv.cpuBufferGB ?? 4;
+          $("k8sKVChunk").value = kv.chunkSize || 256;
+          syncK8sKVFields();
+        }
       }
     }
 
@@ -1643,6 +1739,8 @@
       $("omlxServer").innerHTML = omlxSrvs.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)}</option>`).join("") || `<option value="mac-studio">mac-studio</option>`;
       $("k8sServersBox").innerHTML = k8sSrvs.map((s, i) => `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${(cloneObj ? modelServers(cloneObj).includes(s.metadata.name) : i===0)?'checked':''}/> ${esc(s.metadata.name)}</label>`).join("");
       $("dmYamlText").value = "";
+      populateKVStorageClasses();
+      if ($("k8sKVEnabled")) { $("k8sKVEnabled").checked = false; syncK8sKVFields(); }
       if (cloneObj) {
         populateDeployFormFromModel(cloneObj, true);
       }
