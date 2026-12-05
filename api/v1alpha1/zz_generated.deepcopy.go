@@ -269,6 +269,11 @@ func (in *KubernetesModelConfig) DeepCopyInto(out *KubernetesModelConfig) {
 		(*in).DeepCopyInto(*out)
 	}
 	in.Template.DeepCopyInto(&out.Template)
+	if in.FailFastOnMountError != nil {
+		in, out := &in.FailFastOnMountError, &out.FailFastOnMountError
+		*out = new(bool)
+		**out = **in
+	}
 }
 
 func (in *KubernetesModelConfig) DeepCopy() *KubernetesModelConfig {
@@ -296,6 +301,24 @@ func (in *ModelServiceSpec) DeepCopy() *ModelServiceSpec {
 		return nil
 	}
 	out := new(ModelServiceSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *KVOffloadSpec) DeepCopyInto(out *KVOffloadSpec) {
+	*out = *in
+	if in.CPUBufferGB != nil {
+		in, out := &in.CPUBufferGB, &out.CPUBufferGB
+		*out = new(int32)
+		**out = **in
+	}
+}
+
+func (in *KVOffloadSpec) DeepCopy() *KVOffloadSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(KVOffloadSpec)
 	in.DeepCopyInto(out)
 	return out
 }
@@ -331,6 +354,16 @@ func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 		in, out := &in.CacheRef, &out.CacheRef
 		*out = new(CacheRefSpec)
 		(*in).DeepCopyInto(*out)
+	}
+	if in.KVOffload != nil {
+		in, out := &in.KVOffload, &out.KVOffload
+		*out = new(KVOffloadSpec)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.RevisionHistoryLimit != nil {
+		in, out := &in.RevisionHistoryLimit, &out.RevisionHistoryLimit
+		*out = new(int32)
+		**out = **in
 	}
 }
 
@@ -374,6 +407,27 @@ func (in *ModelStatus) DeepCopyInto(out *ModelStatus) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
+	if in.Revisions != nil {
+		in, out := &in.Revisions, &out.Revisions
+		*out = make([]ModelRevision, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+}
+
+func (in *ModelRevision) DeepCopyInto(out *ModelRevision) {
+	*out = *in
+	in.Timestamp.DeepCopyInto(&out.Timestamp)
+}
+
+func (in *ModelRevision) DeepCopy() *ModelRevision {
+	if in == nil {
+		return nil
+	}
+	out := new(ModelRevision)
+	in.DeepCopyInto(out)
+	return out
 }
 
 func (in *ModelStatus) DeepCopy() *ModelStatus {

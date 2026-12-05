@@ -118,7 +118,8 @@
     <div class="brand">
       <img src="assets/logo-horizontal.png" alt="KubeOcto" />
       <select id="docVersionSel" class="search-box mono" style="width:auto;padding:5px 10px;font-size:12px;font-weight:600;color:var(--teal);border-color:rgba(20,184,166,.35);" aria-label="Documentation Version" onchange="selectDocVersion(this.value)">
-        <option value="v0.3.1" selected>v0.3.1 (Latest)</option>
+        <option value="v0.3.2" selected>v0.3.2 (Latest)</option>
+        <option value="v0.3.1">v0.3.1</option>
         <option value="v0.3.0">v0.3.0</option>
         <option value="v0.2.4">v0.2.4</option>
         <option value="v0.2.3">v0.2.3</option>
@@ -162,7 +163,7 @@
           <img src="assets/banner.jpg" alt="KubeOcto Banner" />
           <div class="hero-body">
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.1</span>
+              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.2</span>
               <span class="badge badge-orange">Go Operator + Zero-CDN Web UI</span>
               <span class="badge badge-green">Apache-2.0</span>
             </div>
@@ -536,8 +537,30 @@ kubectl -n models get mbench</code></pre></div>
 
       <!-- 8b. CACHE VOLUMES -->
       <section id="caches">
-        <h2>Managed Cache Volumes (<span class="mono">ModelCache</span>)</h2>
-        <p>Allocate or adopt PersistentVolumeClaims (<code>RWX</code> or <code>RWO</code>) to cache HuggingFace model weights, <code>lm-eval</code> datasets &amp; offline pip wheelhouses, and Triton/vLLM/FlashInfer kernel caches — with optional <code>HF_TOKEN</code> authentication and safe <code>Retain</code> reclaim policy by default.</p>
+        <h2>Managed Cache Volumes (<span class="mono">ModelCache</span>) &amp; Local NVMe KV Offload</h2>
+        <p>Allocate or adopt PersistentVolumeClaims (<code>RWX</code> for multi-node sharing or <code>RWO</code> for node-local NVMe) to cache HuggingFace model weights, <code>lm-eval</code> datasets &amp; offline pip wheelhouses, and Triton/vLLM/FlashInfer kernel caches — with optional <code>HF_TOKEN</code> authentication, live disk usage scanning &amp; per-model pruning, and safe <code>Retain</code> reclaim policy by default.</p>
+        <div class="card" style="margin-bottom:14px;">
+          <h3 style="margin-top:0;">Prerequisite for Node-Local NVMe Caches &amp; <span class="mono">spec.kvOffload</span></h3>
+          <p style="margin-bottom:8px;">Node-local NVMe <code>ModelCache</code> volumes (<code>ReadWriteOnce</code>) and declarative <code>spec.kvOffload</code> (LMCache) require a dynamic local StorageClass with <code>volumeBindingMode: WaitForFirstConsumer</code>. We recommend <a href="https://github.com/rancher/local-path-provisioner" target="_blank" rel="noopener"><strong>Rancher local-path-provisioner</strong></a> — a single lightweight Deployment with <strong>zero external CSI drivers or DaemonSets</strong>:</p>
+          <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># 1. Install local-path-provisioner (no CSI required)
+kubectl apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.31/deploy/local-path-storage.yaml
+
+# 2. Create a dedicated local-nvme StorageClass (WaitForFirstConsumer)
+cat &lt;&lt;'EOF' | kubectl apply -f -
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-nvme
+provisioner: rancher.io/local-path
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+EOF
+
+# 3. Important for tainted GPU nodes: add `tolerations: [{operator: Exists}]`
+#    to `helperPod.yaml` in ConfigMap `local-path-storage/local-path-config`
+#    so directory setup/teardown pods can run on tainted GPU nodes.</code></pre></div>
+          <p class="muted" style="font-size:12.5px;margin-bottom:0;">Use <strong>RWX shared storage</strong> for multi-node weight sharing &amp; <code>lm-eval</code> benchmarks; use <strong>RWO <code>local-nvme</code></strong> (with <code>spec.storage.serverRef</code>) for single-node fast model weights, kernel caches, and LMCache KV offload.</p>
+        </div>
         <div class="mode-tabs">
           <div class="mode-bar">
             <button class="mode-btn active" onclick="switchMode(this,'mc-k')">kubectl / YAML</button>
@@ -565,11 +588,18 @@ spec:
     includeKernels: true
   prewarm:
     auto: true</code></pre></div>
-            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Attach to any Model or ModelBenchmark:
+            <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Attach a cache and/or enable declarative local NVMe KV offload (LMCache) on any Model:
 spec:
   cacheRef:
-    name: hf-shared-cache
-    mountPath: /cache         # injects HF_HOME, kernel caches &amp; HF_TOKEN secretKeyRef</code></pre></div>
+    name: hf-local-gpu-1        # ModelCache with storageClassName: local-nvme &amp; serverRef: gpu-1
+    mountPath: /cache           # injects HF_HOME, kernel caches &amp; HF_TOKEN secretKeyRef
+  kvOffload:
+    enabled: true
+    backend: lmcache            # "lmcache" (default) or "disk"
+    storageClassName: local-nvme
+    size: 100Gi                 # auto-provisions per-server RWO PVC (&lt;model&gt;-kv-&lt;server&gt;)
+    mountPath: /kv-cache
+    cpuBufferGB: 4              # keep small on unified-memory GPU nodes</code></pre></div>
           </div>
           <div class="mode-pane" data-pane="mc-u">
             <ol class="steps">
@@ -673,14 +703,15 @@ spec:
     }
 
     const VERSION_NOTES = {
-      "v0.3.1": { label: "v0.3.1 (Latest)", summary: "Managed Cache Volumes (ModelCache CRD / PVC allocation & adoption), Retain-by-default reclaim policy, HF Token Secret picker & creator, auto-detected HF repo pre-warming, and 1-click cache mounting for Models & lm-eval Benchmarks." },
+      "v0.3.2": { label: "v0.3.2 (Latest)", summary: "Pre-Flight rollout checks & 30s mount-failure fail-fast rollback, Model Revision History with inline diff & one-click Revert, Quick Playground SSE chat with TTFT & tok/s metrics, live node free memory & telemetry sparklines, Cache disk usage scanning & per-model pruning, HF Hub typeahead search, and node-local NVMe ModelCache + declarative spec.kvOffload (LMCache) via local-path-provisioner." },
+      "v0.3.1": { label: "v0.3.1", summary: "Managed Cache Volumes (ModelCache CRD / PVC allocation & adoption), Retain-by-default reclaim policy, HF Token Secret picker & creator, auto-detected HF repo pre-warming, and 1-click cache mounting for Models & lm-eval Benchmarks." },
       "v0.3.0": { label: "v0.3.0", summary: "ModelBenchmark CRD, 50-case 7-category quality suite (2048-token reasoning budget), official EleutherAI lm-eval K8s Jobs, Pareto Compare UI with 4-chart Export PDF, cancel-on-delete, and dark-mode GitHub Pages docs." },
       "v0.2.4": { label: "v0.2.4", summary: "Full Server & Model CRUD, bidirectional Form ↔ Raw YAML sync, managed ClusterIP Services, 7-protocol smoke tests for Kubernetes & oMLX, and Activity & Rollbacks log sidebar." },
       "v0.2.3": { label: "v0.2.3", summary: "Initial embedded zero-CDN Web UI (:8090), REST API, Helm UI Service, and GitHub Actions CI/Release pipelines." },
     };
 
     function selectDocVersion(ver) {
-      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.1"];
+      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.2"];
       const badge = document.getElementById("heroVerBadge");
       if (badge) badge.textContent = "Release " + ver;
       const foot = document.getElementById("footerVer");
@@ -694,7 +725,7 @@ spec:
         });
       }
     }
-    selectDocVersion("v0.3.1");
+    selectDocVersion("v0.3.2");
 
     // Highlight active sidebar section on scroll
     const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));

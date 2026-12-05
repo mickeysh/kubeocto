@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -133,6 +134,11 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			specHash = computeTemplateHash(model.Spec.Kubernetes.Template) + "-" + hashBytes(b)[:8]
 		}
 	}
+	if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
+		if b, jerr := json.Marshal(model.Spec.KVOffload); jerr == nil {
+			specHash = specHash + "-kv" + hashBytes(b)[:6]
+		}
+	}
 	rolloutTimeout := defaultRolloutTimeout
 	if model.Spec.Kubernetes.RolloutTimeout != "" {
 		if d, err := time.ParseDuration(model.Spec.Kubernetes.RolloutTimeout); err == nil && d > 0 {
@@ -141,9 +147,34 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	}
 	requeue := parseSyncInterval(servers[0].Spec.SyncInterval)
 
+	// Record spec revision snapshot for history & one-click manual rollback.
+	recordModelRevision(model, specHash)
+
 	// If this exact broken specHash was already rolled back, stay in RolledBack until user edits spec.
 	if model.Status.RolledBackSpecHash != "" && model.Status.RolledBackSpecHash == specHash && desiredReplicas > 0 {
 		return ctrl.Result{RequeueAfter: requeue}, nil
+	}
+
+	// Pre-flight validation for new or changing rollouts (opt-out via kubeocto.io/skip-preflight="true").
+	if desiredReplicas > 0 && model.Annotations["kubeocto.io/skip-preflight"] != "true" && model.Status.LastGoodSpecHash != specHash {
+		pf := RunPreFlight(ctx, r.Client, model)
+		pfStatus := metav1.ConditionTrue
+		pfReason := "PreFlightPassed"
+		if !pf.Passed {
+			pfStatus = metav1.ConditionFalse
+			pfReason = "PreFlightFailed"
+		}
+		meta.SetStatusCondition(&model.Status.Conditions, metav1.Condition{
+			Type:               "PreFlight",
+			Status:             pfStatus,
+			ObservedGeneration: model.Generation,
+			Reason:             pfReason,
+			Message:            pf.Summary,
+		})
+		if !pf.Passed {
+			updateRevisionOutcome(model, specHash, "PreFlightFailed")
+			return r.setError(ctx, model, "PreFlightFailed", pf.Summary, requeue)
+		}
 	}
 
 	var smokeAuth string
@@ -184,10 +215,19 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			}
 		}
 
+		kvPVCName := ""
+		if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
+			var kverr error
+			kvPVCName, kverr = r.ensureKVOffloadPVC(ctx, model, srv.Name)
+			if kverr != nil {
+				return r.setError(ctx, model, "KVOffloadPVCFailed", kverr.Error(), requeue)
+			}
+		}
+
 		var dep appsv1.Deployment
 		err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: depName}, &dep)
 		if apierrors.IsNotFound(err) {
-			dep = r.buildNewDeployment(model, srv, depName, desiredReplicas, specHash, attachedCache, len(servers))
+			dep = r.buildNewDeployment(model, srv, depName, desiredReplicas, specHash, attachedCache, len(servers), kvPVCName)
 			logger.Info("creating Deployment for Model", "model", model.Name, "deployment", depName, "node", nodeName)
 			if err := r.Create(ctx, &dep); err != nil {
 				return r.setError(ctx, model, "CreateDeploymentFailed", err.Error(), requeue)
@@ -270,7 +310,7 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 		} else if dep.Annotations[annSpecHash] != specHash {
 			// User updated spec.kubernetes.template or spec.cacheRef -> roll out new template.
 			logger.Info("updating Deployment template for Model", "model", model.Name, "deployment", depName, "newHash", specHash)
-			dep.Spec.Template = buildPodTemplate(model, srv, depName, dep.Spec.Selector.MatchLabels, attachedCache, len(servers))
+			dep.Spec.Template = buildPodTemplate(model, srv, depName, dep.Spec.Selector.MatchLabels, attachedCache, len(servers), kvPVCName)
 			dep.Annotations[annSpecHash] = specHash
 			dep.Annotations[annRolloutStartedAt] = time.Now().UTC().Format(time.RFC3339)
 			delete(dep.Annotations, annSmokePassedHash)
@@ -336,33 +376,68 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			dep.Status.ReadyReplicas >= desiredReplicas
 
 		if !rolloutReady {
-			// Check rollout timeout -> auto-rollback if configured and last-good exists.
+			// Inspect pod container waiting states & Warning Events for fast mount / scheduling / image pull detection.
+			warnReason, warnMsg, warnFirstSeen := InspectPodWarnings(ctx, r.Client, model.Namespace, depName)
+			failFastMount := true
+			if model.Spec.Kubernetes.FailFastOnMountError != nil {
+				failFastMount = *model.Spec.Kubernetes.FailFastOnMountError
+			}
+
+			// Check rollout timeout OR fail-fast on mount errors -> auto-rollback if configured and last-good exists.
+			shouldFailFast := false
+			if failFastMount && (warnReason == "FailedMount" || warnReason == "FailedAttachVolume") {
+				if !warnFirstSeen.IsZero() && time.Since(warnFirstSeen) > 30*time.Second {
+					shouldFailFast = true
+				} else if startedStr := dep.Annotations[annRolloutStartedAt]; startedStr != "" {
+					if startedAt, pErr := time.Parse(time.RFC3339, startedStr); pErr == nil && time.Since(startedAt) > 30*time.Second {
+						shouldFailFast = true
+					}
+				}
+			}
+			rolloutTimedOut := false
 			if startedStr := dep.Annotations[annRolloutStartedAt]; startedStr != "" {
 				if startedAt, pErr := time.Parse(time.RFC3339, startedStr); pErr == nil && time.Since(startedAt) > rolloutTimeout {
-					if r.shouldRollback(model, &dep) {
-						if rbErr := r.rollbackDeployment(ctx, &dep, specHash); rbErr == nil {
-							anyRolledBack = true
-							allReady = false
-							firstSmokeStatus = "Failed"
-							firstErrMsg = fmt.Sprintf("rollout timed out after %s; rolled back %s", rolloutTimeout, depName)
-							statuses = append(statuses, v1alpha1.ServerModelStatus{
-								Server:         srv.Name,
-								DeploymentName: depName,
-								Address:        nodeIP,
-								Phase:          "RolledBack",
-								Ready:          false,
-								Loaded:         false,
-								SmokeStatus:    "Failed",
-								Message:        firstErrMsg,
-							})
-							continue
-						}
+					rolloutTimedOut = true
+				}
+			}
+
+			if (shouldFailFast || rolloutTimedOut) && r.shouldRollback(model, &dep) {
+				if rbErr := r.rollbackDeployment(ctx, &dep, specHash); rbErr == nil {
+					anyRolledBack = true
+					allReady = false
+					firstSmokeStatus = "Failed"
+					if shouldFailFast {
+						firstErrMsg = fmt.Sprintf("fast rollback on %s (%s)", depName, warnMsg)
+					} else {
+						firstErrMsg = fmt.Sprintf("rollout timed out after %s; rolled back %s", rolloutTimeout, depName)
 					}
+					statuses = append(statuses, v1alpha1.ServerModelStatus{
+						Server:         srv.Name,
+						DeploymentName: depName,
+						Address:        nodeIP,
+						Phase:          "RolledBack",
+						Ready:          false,
+						Loaded:         false,
+						SmokeStatus:    "Failed",
+						Message:        firstErrMsg,
+					})
+					continue
 				}
 			}
 
 			allReady = false
 			anyStarting = true
+			startMsg := fmt.Sprintf("waiting for rollout (%d/%d ready)", dep.Status.ReadyReplicas, desiredReplicas)
+			if warnMsg != "" {
+				startMsg = warnMsg
+				meta.SetStatusCondition(&model.Status.Conditions, metav1.Condition{
+					Type:               "PodWarning",
+					Status:             metav1.ConditionTrue,
+					ObservedGeneration: model.Generation,
+					Reason:             warnReason,
+					Message:            warnMsg,
+				})
+			}
 			statuses = append(statuses, v1alpha1.ServerModelStatus{
 				Server:         srv.Name,
 				DeploymentName: depName,
@@ -370,7 +445,7 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 				Phase:          "Starting",
 				Ready:          false,
 				Loaded:         false,
-				Message:        fmt.Sprintf("waiting for rollout (%d/%d ready)", dep.Status.ReadyReplicas, desiredReplicas),
+				Message:        startMsg,
 			})
 			continue
 		}
@@ -521,21 +596,32 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 		model.Status.Phase = "RolledBack"
 		model.Status.RolledBackSpecHash = specHash
 		model.Status.Message = firstErrMsg
+		updateRevisionOutcome(model, specHash, "RolledBack")
 	case firstErrMsg != "":
 		model.Status.Phase = "Error"
 		model.Status.Message = firstErrMsg
+		updateRevisionOutcome(model, specHash, "Error")
 	case desiredReplicas == 0 && allReady:
 		model.Status.Phase = "Unloaded"
 		model.Status.Message = "all Deployments scaled to 0"
+		updateRevisionOutcome(model, specHash, "Unloaded")
 	case anyStarting:
 		model.Status.Phase = "Starting"
-		model.Status.Message = "waiting for Deployment rollout"
+		startSummary := "waiting for Deployment rollout"
+		for _, st := range statuses {
+			if st.Phase == "Starting" && st.Message != "" && !strings.HasPrefix(st.Message, "waiting for rollout") {
+				startSummary = st.Message
+				break
+			}
+		}
+		model.Status.Message = startSummary
 		requeue = 10 * time.Second
 	default:
 		model.Status.Phase = "Loaded"
 		model.Status.LastGoodSpecHash = specHash
 		model.Status.RolledBackSpecHash = ""
 		model.Status.Message = fmt.Sprintf("ready on %d/%d server(s)", len(statuses), len(servers))
+		updateRevisionOutcome(model, specHash, "Ready")
 	}
 
 	condStatus := metav1.ConditionFalse
@@ -582,7 +668,59 @@ func (r *ModelReconciler) rollbackDeployment(ctx context.Context, dep *appsv1.De
 	return r.Update(ctx, dep)
 }
 
-func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, replicas int32, specHash string, mc *v1alpha1.ModelCache, serverCount int) appsv1.Deployment {
+func (r *ModelReconciler) ensureKVOffloadPVC(ctx context.Context, model *v1alpha1.Model, serverName string) (string, error) {
+	kv := model.Spec.KVOffload
+	if kv == nil || !kv.Enabled {
+		return "", nil
+	}
+	pvcName := fmt.Sprintf("%s-kv-%s", model.Name, serverName)
+	if len(pvcName) > 63 {
+		pvcName = strings.TrimRight(pvcName[:63], "-")
+	}
+	var existing corev1.PersistentVolumeClaim
+	if err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: pvcName}, &existing); err == nil {
+		return existing.Name, nil
+	} else if !apierrors.IsNotFound(err) {
+		return "", err
+	}
+	sizeStr := strings.TrimSpace(kv.Size)
+	if sizeStr == "" {
+		sizeStr = "100Gi"
+	}
+	qty, err := resource.ParseQuantity(sizeStr)
+	if err != nil {
+		return "", fmt.Errorf("invalid kvOffload.size %q: %w", sizeStr, err)
+	}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      pvcName,
+			Namespace: model.Namespace,
+			Labels: map[string]string{
+				"app.kubernetes.io/managed-by": "kubeocto",
+				"kubeocto.io/model":            model.Name,
+				"kubeocto.io/kv-offload":       "true",
+			},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceStorage: qty,
+				},
+			},
+		},
+	}
+	if sc := strings.TrimSpace(kv.StorageClassName); sc != "" {
+		pvc.Spec.StorageClassName = &sc
+	}
+	_ = controllerutil.SetControllerReference(model, pvc, r.Scheme)
+	if err := r.Create(ctx, pvc); err != nil {
+		return "", err
+	}
+	return pvc.Name, nil
+}
+
+func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, replicas int32, specHash string, mc *v1alpha1.ModelCache, serverCount int, kvPVCName string) appsv1.Deployment {
 	labels := map[string]string{"app": depName}
 	annotations := map[string]string{
 		annManagedBy:        "kubeocto",
@@ -605,7 +743,7 @@ func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha
 	}
 
 	matchLabels := map[string]string{"app": depName}
-	tpl := buildPodTemplate(model, srv, depName, matchLabels, mc, serverCount)
+	tpl := buildPodTemplate(model, srv, depName, matchLabels, mc, serverCount, kvPVCName)
 
 	dep := appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -625,10 +763,13 @@ func (r *ModelReconciler) buildNewDeployment(model *v1alpha1.Model, srv *v1alpha
 	return dep
 }
 
-func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, matchLabels map[string]string, mc *v1alpha1.ModelCache, serverCount int) corev1.PodTemplateSpec {
+func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, matchLabels map[string]string, mc *v1alpha1.ModelCache, serverCount int, kvPVCName string) corev1.PodTemplateSpec {
 	tpl := *model.Spec.Kubernetes.Template.DeepCopy()
 	if mc != nil && model.Spec.CacheRef != nil {
 		_ = InjectCacheIntoPodSpec(&tpl.Spec, model.Spec.CacheRef, mc, serverCount)
+	}
+	if kvPVCName != "" && model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
+		InjectKVOffloadIntoPodSpec(&tpl.Spec, model.Spec.KVOffload, kvPVCName)
 	}
 	if tpl.Labels == nil {
 		tpl.Labels = map[string]string{}
@@ -791,6 +932,12 @@ func (r *ModelReconciler) reconcileOmlxModel(ctx context.Context, model *v1alpha
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{Requeue: true}, nil
+	}
+
+	if rawSpec, jErr := json.Marshal(model.Spec); jErr == nil {
+		omlxHash := hashBytes(rawSpec)[:16]
+		recordModelRevision(model, omlxHash)
+		updateRevisionOutcome(model, omlxHash, "Ready")
 	}
 
 	if srv.Spec.Omlx == nil || srv.Spec.Omlx.Endpoint == "" {

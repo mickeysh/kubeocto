@@ -184,7 +184,19 @@ func TestCacheAndBenchmarkEndpoints(t *testing.T) {
 		},
 	}
 
-	k8sCli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sc, mdl).Build()
+	nimMdl := &v1alpha1.Model{
+		ObjectMeta: metav1.ObjectMeta{Name: "nim-rerank", Namespace: "models"},
+		Spec:       v1alpha1.ModelSpec{Engine: "nim", ModelID: "nvidia/llama-nemotron-rerank-1b-v2", ServerRefs: []string{"gpu-1"}},
+	}
+	otherCache := &v1alpha1.ModelCache{
+		ObjectMeta: metav1.ObjectMeta{Name: "shared-cache", Namespace: "other-ns"},
+		Spec: v1alpha1.ModelCacheSpec{
+			Storage:  v1alpha1.ModelCacheStorageSpec{Size: "100Gi"},
+			Contents: &v1alpha1.ModelCacheContentsSpec{Models: []string{"RedHatAI/gemma-4-26B-A4B-it-NVFP4"}},
+		},
+	}
+
+	k8sCli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sc, mdl, nimMdl, otherCache).Build()
 	uiSrv := &Server{Addr: ":0", Version: "v0.3.1", Client: k8sCli}
 	h := uiSrv.Handler()
 
@@ -195,11 +207,35 @@ func TestCacheAndBenchmarkEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/v1/storageclasses failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 2. Auto-detected model HF repos
+	// 2. Auto-detected model HF repos (vLLM allowlist + existing ModelCache merge, excludes nim)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/caches/model-repos?namespace=models", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Qwen/Qwen4-35B-A3B-FP8"`) {
-		t.Fatalf("GET /api/v1/caches/model-repos failed: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"Qwen/Qwen4-35B-A3B-FP8"`) ||
+		!strings.Contains(rec.Body.String(), `"RedHatAI/gemma-4-26B-A4B-it-NVFP4"`) ||
+		strings.Contains(rec.Body.String(), `"nvidia/llama-nemotron-rerank-1b-v2"`) {
+		t.Fatalf("GET /api/v1/caches/model-repos unexpected response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2b. HuggingFace Hub typeahead proxy
+	var gotAuth string
+	hfMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":"Qwen/Qwen4-35B-A3B-FP8","downloads":12345,"likes":99,"gated":"auto"}]`))
+	}))
+	defer hfMock.Close()
+	origHF := hfAPIBaseURL
+	hfAPIBaseURL = hfMock.URL
+	defer func() { hfAPIBaseURL = origHF }()
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/caches/hf-search?q=qwen4", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Qwen/Qwen4-35B-A3B-FP8"`) || !strings.Contains(rec.Body.String(), `"gated":true`) {
+		t.Fatalf("GET /api/v1/caches/hf-search failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if gotAuth != "" {
+		t.Fatalf("expected no auth header without secret, got %q", gotAuth)
 	}
 
 	// 3. Create ModelCache with pasted HF token (verifies Secret created, token never echoed, Retain default)

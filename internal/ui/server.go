@@ -29,6 +29,7 @@ import (
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/omlx"
 	"github.com/kubeocto/kubeocto/internal/smoke"
+	"github.com/kubeocto/kubeocto/internal/telemetry"
 )
 
 //go:embed static/*
@@ -40,6 +41,7 @@ type Server struct {
 	Version    string
 	Client     client.Client
 	KubeClient kubernetes.Interface
+	Telemetry  *telemetry.Collector
 }
 
 // NeedLeaderElection returns false so the UI stays reachable on every replica.
@@ -93,11 +95,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/models/preview-yaml", s.handlePreviewModelYAML)
 	mux.HandleFunc("POST /api/v1/models/parse-yaml", s.handleParseModelYAML)
 	mux.HandleFunc("POST /api/v1/models/yaml", s.handleCreateModelYAML)
+	mux.HandleFunc("POST /api/v1/models/preflight", s.handleModelPreFlight)
 	mux.HandleFunc("GET /api/v1/models/{ns}/{name}/yaml", s.handleModelYAML)
 	mux.HandleFunc("PUT /api/v1/models/{ns}/{name}/yaml", s.handlePutModelYAML)
 	mux.HandleFunc("PATCH /api/v1/models/{ns}/{name}", s.handlePatchModel)
 	mux.HandleFunc("DELETE /api/v1/models/{ns}/{name}", s.handleDeleteModel)
 	mux.HandleFunc("POST /api/v1/models/{ns}/{name}/smoke", s.handleSmokeModel)
+	mux.HandleFunc("GET /api/v1/models/{ns}/{name}/revisions", s.handleListModelRevisions)
+	mux.HandleFunc("POST /api/v1/models/{ns}/{name}/revisions/{rev}/revert", s.handleRevertModelRevision)
+	mux.HandleFunc("POST /api/v1/models/{ns}/{name}/chat", s.handleModelChat)
+	mux.HandleFunc("GET /api/v1/telemetry", s.handleTelemetry)
 	mux.HandleFunc("GET /api/v1/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/v1/activity/logs", s.handleActivityLogs)
 
@@ -108,9 +115,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/storageclasses", s.handleListStorageClasses)
 	mux.HandleFunc("GET /api/v1/caches", s.handleListCaches)
 	mux.HandleFunc("GET /api/v1/caches/model-repos", s.handleCacheModelRepos)
+	mux.HandleFunc("GET /api/v1/caches/hf-search", s.handleHFSearch)
 	mux.HandleFunc("POST /api/v1/caches", s.handleCreateCache)
 	mux.HandleFunc("PATCH /api/v1/caches/{ns}/{name}", s.handlePatchCache)
 	mux.HandleFunc("POST /api/v1/caches/{ns}/{name}/warm", s.handleWarmCache)
+	mux.HandleFunc("POST /api/v1/caches/{ns}/{name}/prune", s.handlePruneCache)
+	mux.HandleFunc("POST /api/v1/caches/{ns}/{name}/scan", s.handleScanCache)
 	mux.HandleFunc("DELETE /api/v1/caches/{ns}/{name}", s.handleDeleteCache)
 
 	sub, err := fs.Sub(staticFS, "static")
@@ -124,9 +134,21 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	v := s.Version
 	if v == "" {
-		v = "v0.3.0"
+		v = "v0.3.2"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": v})
+}
+
+func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
+	if s.Telemetry == nil {
+		writeJSON(w, http.StatusOK, telemetry.Snapshot{
+			Servers: map[string]telemetry.ServerMemory{},
+			Models:  map[string]telemetry.ModelSeries{},
+		})
+		return
+	}
+	ns := r.URL.Query().Get("namespace")
+	writeJSON(w, http.StatusOK, s.Telemetry.Snapshot(ns))
 }
 
 func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request) {
