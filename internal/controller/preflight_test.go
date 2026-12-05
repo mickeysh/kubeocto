@@ -265,4 +265,25 @@ func TestInjectKVOffloadIntoPodSpec(t *testing.T) {
 	if envMap["LMCACHE_LOCAL_DISK"] != "file:///kv-cache/" || envMap["LMCACHE_MAX_LOCAL_DISK_SIZE"] != "80" || envMap["LMCACHE_MAX_LOCAL_CPU_SIZE"] != "4" {
 		t.Fatalf("unexpected LMCache env vars: %+v", envMap)
 	}
+
+	// Verify LMCacheMPConnector (lmcache-mp) injects --kv-transfer-config with LMCacheMPConnector
+	// and does NOT inject legacy single-process LMCACHE_LOCAL_DISK env vars.
+	psMP := &corev1.PodSpec{
+		Containers: []corev1.Container{{Name: "vllm", Image: "vllm:latest", Args: []string{"serve", "org/model"}}},
+	}
+	InjectKVOffloadIntoPodSpec(psMP, &v1alpha1.KVOffloadSpec{
+		Enabled:     true,
+		Backend:     "lmcache-mp",
+		MPServerURL: "grpc://127.0.0.1:6555",
+		Size:        "100Gi",
+	}, "qwen-kv-gpu-1")
+	if len(psMP.Containers[0].Env) != 0 {
+		t.Fatalf("expected no legacy LMCACHE_* env vars for lmcache-mp, got %+v", psMP.Containers[0].Env)
+	}
+	joined := strings.Join(psMP.Containers[0].Args, " ")
+	if !strings.Contains(joined, `"kv_connector":"LMCacheMPConnector"`) ||
+		!strings.Contains(joined, `"kv_connector_module_path":"lmcache.integration.vllm.lmcache_mp_connector"`) ||
+		!strings.Contains(joined, `"lmcache.mp.server":"grpc://127.0.0.1:6555"`) {
+		t.Fatalf("unexpected lmcache-mp args: %s", joined)
+	}
 }

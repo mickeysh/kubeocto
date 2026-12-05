@@ -918,7 +918,36 @@ func InjectKVOffloadIntoPodSpec(podSpec *corev1.PodSpec, kv *v1alpha1.KVOffloadS
 
 	backend := strings.ToLower(strings.TrimSpace(kv.Backend))
 	if backend == "" {
-		backend = "lmcache"
+		if strings.TrimSpace(kv.MPServerURL) != "" {
+			backend = "lmcache-mp"
+		} else {
+			backend = "lmcache"
+		}
+	}
+	if backend == "lmcache-mp" {
+		hasKVT := false
+		for _, a := range c.Args {
+			if a == "--kv-transfer-config" || strings.HasPrefix(a, "--kv-transfer-config=") {
+				hasKVT = true
+				break
+			}
+		}
+		if !hasKVT {
+			cfg := map[string]any{
+				"kv_connector":             "LMCacheMPConnector",
+				"kv_connector_module_path": "lmcache.integration.vllm.lmcache_mp_connector",
+				"kv_role":                  "kv_both",
+			}
+			if mpURL := strings.TrimSpace(kv.MPServerURL); mpURL != "" {
+				cfg["kv_connector_extra_config"] = map[string]string{
+					"lmcache.mp.server": mpURL,
+				}
+			}
+			if raw, err := json.Marshal(cfg); err == nil {
+				c.Args = append(c.Args, "--kv-transfer-config", string(raw))
+			}
+		}
+		return
 	}
 	if backend != "lmcache" {
 		return

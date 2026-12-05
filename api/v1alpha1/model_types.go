@@ -161,9 +161,15 @@ type KVOffloadSpec struct {
 	// Enabled activates per-server KV cache offloading for this Model.
 	Enabled bool `json:"enabled"`
 
-	// Backend selects the offload backend: "lmcache" (default) or "disk" (mount volume only).
+	// Backend selects the offload backend: "lmcache-mp" (LMCacheMPConnector, recommended for LMCache 0.5.9+),
+	// "lmcache" (single-process LMCACHE_LOCAL_DISK env vars), or "disk" (mount volume only).
 	// +optional
 	Backend string `json:"backend,omitempty"`
+
+	// MPServerURL optionally sets the LMCache MP server address (e.g., "grpc://127.0.0.1:6555")
+	// when Backend is "lmcache-mp".
+	// +optional
+	MPServerURL string `json:"mpServerURL,omitempty"`
 
 	// StorageClassName selects the StorageClass for the per-server RWO PVC (e.g., "local-nvme" via local-path-provisioner).
 	// +optional

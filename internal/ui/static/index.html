@@ -497,7 +497,8 @@
                   <div class="grid-3">
                     <div class="field"><label>Backend</label>
                       <select id="k8sKVBackend" class="input mono">
-                        <option value="lmcache">lmcache (env vars + mount)</option>
+                        <option value="lmcache-mp">lmcache-mp (LMCacheMPConnector · 0.5.9+)</option>
+                        <option value="lmcache">lmcache (legacy single-process env)</option>
                         <option value="disk">disk (volume mount only)</option>
                       </select>
                     </div>
@@ -506,9 +507,10 @@
                   </div>
                   <div class="grid-3">
                     <div class="field"><label>Mount Path</label><input id="k8sKVMount" class="input mono" value="/kv-cache" /></div>
+                    <div class="field"><label>MP Server URL (lmcache-mp)</label><input id="k8sKVMPURL" class="input mono" placeholder="grpc://127.0.0.1:6555" /></div>
                     <div class="field"><label>CPU Buffer (GiB)</label><input id="k8sKVCPU" class="input mono" type="number" min="0" value="4" /></div>
-                    <div class="field"><label>Chunk Size (tokens)</label><input id="k8sKVChunk" class="input mono" type="number" min="16" value="256" /></div>
                   </div>
+                  <input id="k8sKVChunk" type="hidden" value="256" />
                 </div>
               </div>
             </details>
@@ -1340,7 +1342,8 @@
                   <div class="grid-3">
                     <div class="field"><label>Backend</label>
                       <select id="epKVBackend" class="input mono">
-                        <option value="lmcache" ${(kv.backend||'lmcache')==='lmcache'?'selected':''}>lmcache</option>
+                        <option value="lmcache-mp" ${(kv.backend||'lmcache-mp')==='lmcache-mp'?'selected':''}>lmcache-mp (LMCacheMPConnector)</option>
+                        <option value="lmcache" ${kv.backend==='lmcache'?'selected':''}>lmcache (single-process env)</option>
                         <option value="disk" ${kv.backend==='disk'?'selected':''}>disk (mount only)</option>
                       </select>
                     </div>
@@ -1349,10 +1352,11 @@
                   </div>
                   <div class="grid-3">
                     <div class="field"><label>Mount Path</label><input id="epKVMount" class="input mono" value="${esc(kv.mountPath || '/kv-cache')}" placeholder="/kv-cache" /></div>
+                    <div class="field"><label>MP Server URL (lmcache-mp)</label><input id="epKVMPURL" class="input mono" value="${esc(kv.mpServerURL || '')}" placeholder="grpc://127.0.0.1:6555" /></div>
                     <div class="field"><label>CPU Buffer (GiB)</label><input id="epKVCPU" class="input mono" type="number" min="0" value="${kv.cpuBufferGB ?? 4}" /></div>
-                    <div class="field"><label>Chunk Size</label><input id="epKVChunk" class="input mono" type="number" min="16" value="${kv.chunkSize || 256}" /></div>
                   </div>
-                  <div class="muted" style="font-size:11px;">For vLLM + LMCache, add <span class="mono">--kv-transfer-config '{"kv_connector":"LMCacheConnectorV1","kv_role":"kv_both"}'</span> in Extra Args if your image bundles <span class="mono">lmcache</span>.</div>
+                  <input id="epKVChunk" type="hidden" value="${kv.chunkSize || 256}" />
+                  <div class="muted" style="font-size:11px;"><span class="mono">lmcache-mp</span> injects <span class="mono">--kv-transfer-config</span> with <span class="mono">LMCacheMPConnector</span> (<span class="mono">lmcache.integration.vllm.lmcache_mp_connector</span>) for an LMCache MP server (default gRPC in 0.5.9+); <span class="mono">lmcache</span> injects single-process <span class="mono">LMCACHE_LOCAL_DISK</span> env vars.</div>
                 </div>
               </div>`;
             })()}
@@ -1435,7 +1439,8 @@
         clearKVOffload: $("epKVEnabled") ? !$("epKVEnabled").checked : false,
         kvOffload: ($("epKVEnabled") && $("epKVEnabled").checked) ? {
           enabled: true,
-          backend: ($("epKVBackend") && $("epKVBackend").value) || "lmcache",
+          backend: ($("epKVBackend") && $("epKVBackend").value) || "lmcache-mp",
+          mpServerURL: ($("epKVMPURL") && $("epKVMPURL").value.trim()) || "",
           storageClassName: ($("epKVSC") && $("epKVSC").value) || "",
           size: ($("epKVSize") && $("epKVSize").value.trim()) || "100Gi",
           mountPath: ($("epKVMount") && $("epKVMount").value.trim()) || "/kv-cache",
@@ -1623,7 +1628,8 @@
         } : undefined,
         kvOffload: ($("k8sKVEnabled") && $("k8sKVEnabled").checked) ? {
           enabled: true,
-          backend: $("k8sKVBackend").value || "lmcache",
+          backend: $("k8sKVBackend").value || "lmcache-mp",
+          mpServerURL: ($("k8sKVMPURL") && $("k8sKVMPURL").value.trim()) || "",
           storageClassName: $("k8sKVSC").value || "",
           size: $("k8sKVSize").value.trim() || "100Gi",
           mountPath: $("k8sKVMount").value.trim() || "/kv-cache",
@@ -1720,7 +1726,8 @@
         const kv = m.spec.kvOffload || {};
         if ($("k8sKVEnabled")) {
           $("k8sKVEnabled").checked = !!kv.enabled;
-          $("k8sKVBackend").value = kv.backend || "lmcache";
+          $("k8sKVBackend").value = kv.backend || "lmcache-mp";
+          if ($("k8sKVMPURL")) $("k8sKVMPURL").value = kv.mpServerURL || "";
           populateKVStorageClasses(kv.storageClassName || "");
           $("k8sKVSize").value = kv.size || "100Gi";
           $("k8sKVMount").value = kv.mountPath || "/kv-cache";

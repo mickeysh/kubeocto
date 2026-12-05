@@ -595,11 +595,11 @@ spec:
     mountPath: /cache           # injects HF_HOME, kernel caches &amp; HF_TOKEN secretKeyRef
   kvOffload:
     enabled: true
-    backend: lmcache            # "lmcache" (default) or "disk"
+    backend: lmcache-mp         # "lmcache-mp" (LMCacheMPConnector 0.5.9+), "lmcache" (single-process), or "disk"
+    mpServerURL: grpc://127.0.0.1:6555
     storageClassName: local-nvme
     size: 100Gi                 # auto-provisions per-server RWO PVC (&lt;model&gt;-kv-&lt;server&gt;)
-    mountPath: /kv-cache
-    cpuBufferGB: 4              # keep small on unified-memory GPU nodes</code></pre></div>
+    mountPath: /kv-cache</code></pre></div>
           </div>
           <div class="mode-pane" data-pane="mc-u">
             <ol class="steps">

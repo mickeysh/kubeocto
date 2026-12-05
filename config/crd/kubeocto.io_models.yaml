@@ -90,6 +90,7 @@ spec:
                   properties:
                     enabled: {type: boolean}
                     backend: {type: string}
+                    mpServerURL: {type: string}
                     storageClassName: {type: string}
                     size: {type: string}
                     mountPath: {type: string}
