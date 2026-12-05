@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -103,8 +104,11 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 	}
 
 	timeout := 15 * time.Minute
-	if strings.EqualFold(strings.TrimSpace(bench.Spec.Suite), "lm-eval") {
+	suiteLower := strings.ToLower(strings.TrimSpace(bench.Spec.Suite))
+	if suiteLower == "lm-eval" {
 		timeout = 2 * time.Hour
+	} else if suiteLower == "field-report" || suiteLower == "full-qualification" || (bench.Spec.LongContext != nil && bench.Spec.LongContext.Enabled) {
+		timeout = 45 * time.Minute
 	}
 	if bench.Spec.Timeout != "" {
 		if d, err := time.ParseDuration(bench.Spec.Timeout); err == nil && d > 0 {
@@ -229,6 +233,8 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 		MemoryGiB:     memGiB,
 		Endpoint:      baseURL,
 		AuthSource:    authSource,
+		ConfigLabel:   detectModelConfigLabel(&mdl),
+		ModelSpecHash: mdl.Status.ObservedSpecHash,
 	}
 	updateProgress(5, "Starting benchmark suite", hw, nil, nil)
 
@@ -238,11 +244,13 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 	}
 
 	isLMEval := suite == "lm-eval"
-	runPerf := suite == "standard" || suite == "deep" || suite == "perf" || suite == "quick"
+	isField := suite == "field-report" || suite == "full-qualification"
+	runPerf := suite == "standard" || suite == "deep" || suite == "perf" || suite == "quick" || isField
 	if isLMEval && (bench.Spec.LMEval == nil || bench.Spec.LMEval.IncludePerf == nil || *bench.Spec.LMEval.IncludePerf) {
 		runPerf = true
 	}
-	runQual := suite == "standard" || suite == "deep" || suite == "quality" || suite == "quick"
+	runLongCtx := (bench.Spec.LongContext != nil && bench.Spec.LongContext.Enabled) || (isField && bench.Spec.LongContext == nil)
+	runQual := suite == "standard" || suite == "deep" || suite == "quality" || suite == "quick" || suite == "full-qualification"
 
 	target := benchmark.TargetConfig{
 		BaseURL:   baseURL,
@@ -252,6 +260,7 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 	}
 
 	var perfRes *v1alpha1.BenchmarkPerfResult
+	var longCtxRes *v1alpha1.BenchmarkLongContextResult
 	var qualRes *v1alpha1.BenchmarkQualityResult
 
 	// 5. Execute Performance Sweep
@@ -265,10 +274,28 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 				RequestsPerLevel: 2,
 				WarmupRequests:   1,
 			}
+		} else if isField {
+			if perfSpec == nil {
+				perfSpec = &v1alpha1.BenchmarkPerfSpec{
+					Concurrency:        []int{1, 4, 8},
+					PromptTokens:       512,
+					OutputTokens:       256,
+					RequestsPerLevel:   8,
+					WarmupRequests:     1,
+					DomainSplitC1:      true,
+					IncludeReasoningC1: true,
+				}
+			} else if !perfSpec.DomainSplitC1 {
+				cp := *perfSpec.DeepCopy()
+				cp.DomainSplitC1 = true
+				perfSpec = &cp
+			}
 		}
 		maxPct := 45
-		if !runQual && !isLMEval {
+		if !runQual && !isLMEval && !runLongCtx {
 			maxPct = 95
+		} else if runLongCtx && !runQual && !isLMEval {
+			maxPct = 60
 		}
 		var err error
 		perfRes, err = benchmark.RunPerf(runCtx, target, perfSpec, func(step string, frac float64) {
@@ -282,6 +309,37 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 		updateProgress(maxPct, "Performance sweep complete", hw, perfRes, nil)
 	}
 
+	// 5b. Execute Long-Context Cold-Prefill & Multi-Key Retrieval
+	if runLongCtx {
+		lcSpec := bench.Spec.LongContext
+		if lcSpec == nil {
+			lcSpec = &v1alpha1.BenchmarkLongContextSpec{
+				Enabled:      true,
+				TargetTokens: detectModelMaxContext(&mdl),
+				NumKeys:      3,
+			}
+		}
+		basePct := 5
+		if runPerf {
+			basePct = 45
+		}
+		endPct := 95
+		if runQual || isLMEval {
+			endPct = 65
+		}
+		var err error
+		longCtxRes, err = benchmark.RunLongContext(runCtx, target, lcSpec, func(step string, frac float64) {
+			pct := basePct + int(frac*float64(endPct-basePct))
+			updateProgress(pct, step, hw, perfRes, nil)
+		})
+		if err != nil {
+			// Record error inside LongContext result without discarding completed Perf results.
+			if longCtxRes == nil {
+				longCtxRes = &v1alpha1.BenchmarkLongContextResult{Error: err.Error()}
+			}
+		}
+	}
+
 	// 6a. Execute Built-in Deterministic Quality Evaluation
 	if runQual {
 		var qualSpec v1alpha1.BenchmarkQualitySpec
@@ -292,7 +350,7 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 			switch suite {
 			case "quick":
 				qualSpec.Depth = "quick"
-			case "deep":
+			case "deep", "full-qualification":
 				qualSpec.Depth = "deep"
 			default:
 				qualSpec.Depth = "standard"
@@ -341,6 +399,7 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 	latest.Status.CurrentStep = "Completed"
 	latest.Status.Hardware = hw
 	latest.Status.Performance = perfRes
+	latest.Status.LongContext = longCtxRes
 	latest.Status.Quality = qualRes
 	latest.Status.CompletedAt = &done
 	if latest.Status.StartedAt != nil {
@@ -348,6 +407,62 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 	}
 	latest.Status.Message = "benchmark completed successfully"
 	_ = r.Status().Update(ctx, &latest)
+}
+
+func detectModelConfigLabel(mdl *v1alpha1.Model) string {
+	if mdl == nil {
+		return ""
+	}
+	var parts []string
+	if mdl.Spec.Kubernetes != nil && len(mdl.Spec.Kubernetes.Template.Spec.Containers) > 0 {
+		args := mdl.Spec.Kubernetes.Template.Spec.Containers[0].Args
+		for i, a := range args {
+			if a == "--speculative-config" && i+1 < len(args) {
+				var sc map[string]any
+				if json.Unmarshal([]byte(args[i+1]), &sc) == nil {
+					method := strings.ToUpper(fmt.Sprint(sc["method"]))
+					if n, ok := sc["num_speculative_tokens"].(float64); ok && n > 0 {
+						parts = append(parts, fmt.Sprintf("%s-%d", method, int(n)))
+					} else if method != "" && method != "<NIL>" {
+						parts = append(parts, method)
+					}
+				}
+			}
+			if a == "--max-model-len" && i+1 < len(args) {
+				if n, err := strconv.Atoi(args[i+1]); err == nil && n >= 1024 {
+					parts = append(parts, fmt.Sprintf("%dK", n/1024))
+				}
+			}
+		}
+	}
+	repo := strings.ToUpper(v1alpha1.DetectHFRepo(mdl) + " " + mdl.Spec.ModelID)
+	switch {
+	case strings.Contains(repo, "NVFP4"):
+		parts = append(parts, "NVFP4")
+	case strings.Contains(repo, "FP8"):
+		parts = append(parts, "FP8")
+	case strings.Contains(repo, "4BIT") || strings.Contains(repo, "W4A16"):
+		parts = append(parts, "4-bit")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func detectModelMaxContext(mdl *v1alpha1.Model) int {
+	if mdl != nil && mdl.Spec.Kubernetes != nil && len(mdl.Spec.Kubernetes.Template.Spec.Containers) > 0 {
+		args := mdl.Spec.Kubernetes.Template.Spec.Containers[0].Args
+		for i, a := range args {
+			if a == "--max-model-len" && i+1 < len(args) {
+				if n, err := strconv.Atoi(args[i+1]); err == nil && n >= 4096 {
+					// Leave headroom for output tokens & prompt overhead
+					if n > 8192 {
+						return n - 4096
+					}
+					return n / 2
+				}
+			}
+		}
+	}
+	return 65536
 }
 
 func (r *ModelBenchmarkReconciler) detectHardwareLabel(ctx context.Context, srv *v1alpha1.ModelServer, mdl *v1alpha1.Model) string {

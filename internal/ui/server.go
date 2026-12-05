@@ -1676,9 +1676,13 @@ type createBenchmarkRequest struct {
 	Concurrency    []int    `json:"concurrency,omitempty"`
 	PromptTokens   int      `json:"promptTokens,omitempty"`
 	OutputTokens   int      `json:"outputTokens,omitempty"`
-	ReqsPerLevel   int      `json:"requestsPerLevel,omitempty"`
-	WarmupRequests int      `json:"warmupRequests,omitempty"`
-	Depth          string   `json:"depth,omitempty"`
+	ReqsPerLevel       int                                `json:"requestsPerLevel,omitempty"`
+	WarmupRequests     int                                `json:"warmupRequests,omitempty"`
+	DomainSplitC1      bool                               `json:"domainSplitC1,omitempty"`
+	IncludeReasoningC1 bool                               `json:"includeReasoningC1,omitempty"`
+	ScrapeMTPMetrics   *bool                              `json:"scrapeMTPMetrics,omitempty"`
+	LongContext        *v1alpha1.BenchmarkLongContextSpec `json:"longContext,omitempty"`
+	Depth              string                             `json:"depth,omitempty"`
 	Categories     []string `json:"categories,omitempty"`
 	ContextLengths []int    `json:"contextLengths,omitempty"`
 	LMEvalTasks      []string               `json:"lmEvalTasks,omitempty"`
@@ -1729,14 +1733,20 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			Tag:       req.Tag,
 		},
 	}
-	if len(req.Concurrency) > 0 || req.PromptTokens > 0 || req.OutputTokens > 0 || req.ReqsPerLevel > 0 {
+	if len(req.Concurrency) > 0 || req.PromptTokens > 0 || req.OutputTokens > 0 || req.ReqsPerLevel > 0 || req.DomainSplitC1 || req.IncludeReasoningC1 || req.ScrapeMTPMetrics != nil {
 		b.Spec.Performance = &v1alpha1.BenchmarkPerfSpec{
-			Concurrency:      req.Concurrency,
-			PromptTokens:     req.PromptTokens,
-			OutputTokens:     req.OutputTokens,
-			RequestsPerLevel: req.ReqsPerLevel,
-			WarmupRequests:   req.WarmupRequests,
+			Concurrency:        req.Concurrency,
+			PromptTokens:       req.PromptTokens,
+			OutputTokens:       req.OutputTokens,
+			RequestsPerLevel:   req.ReqsPerLevel,
+			WarmupRequests:     req.WarmupRequests,
+			DomainSplitC1:      req.DomainSplitC1,
+			IncludeReasoningC1: req.IncludeReasoningC1,
+			ScrapeMTPMetrics:   req.ScrapeMTPMetrics,
 		}
+	}
+	if req.LongContext != nil && req.LongContext.Enabled {
+		b.Spec.LongContext = req.LongContext
 	}
 	if req.Depth != "" || len(req.Categories) > 0 || len(req.ContextLengths) > 0 {
 		b.Spec.Quality = &v1alpha1.BenchmarkQualitySpec{

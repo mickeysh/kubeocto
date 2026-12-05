@@ -257,6 +257,7 @@
             </button>
           </div>
         </div>
+        <div id="benchFieldReportHost"></div>
         <div class="card" style="padding:16px;">
           <div class="toolbar" style="margin-bottom:10px;">
             <div>
@@ -580,6 +581,8 @@
             <select id="bmSuite" class="input" onchange="syncBenchSuiteUI()">
               <option value="standard">Standard (~28 quality cases + Perf)</option>
               <option value="deep">Deep (~50 quality cases · 7 categories + Perf)</option>
+              <option value="field-report">Field Report (Domain C1 + C8 + MTP + Long-Context)</option>
+              <option value="full-qualification">Full Qualification (Field Report + Deep Quality)</option>
               <option value="lm-eval">Official lm-eval (K8s Job · HuggingFace datasets)</option>
               <option value="quick">Quick Sanity (~11 cases + Perf · ~30s)</option>
               <option value="perf">Performance Sweep Only</option>
@@ -609,6 +612,26 @@
             <div class="field"><label>Runner Image</label><input id="bmLmImg" class="input mono" value="python:3.11-slim" /></div>
           </div>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="bmLmPerf" type="checkbox" checked /> Also run streaming performance sweep (TTFT / tok/s)</label>
+        </div>
+        <div id="bmFieldBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--success);">
+          <strong style="font-size:12px; color:var(--success);">Field Report Stages (Domain C1 · MTP Telemetry · Long-Context Cold Prefill)</strong>
+          <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bmDomainC1" type="checkbox" checked /> Domain-Split C1 (Code / Math / Prose)</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bmReasonC1" type="checkbox" checked /> C1 Reasoning Low (T=1.0)</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input id="bmScrapeMTP" type="checkbox" checked /> Scrape vLLM MTP Acceptance</label>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Long-Context Cold Prefill Target</label>
+              <select id="bmLongCtx" class="input mono">
+                <option value="0">Off</option>
+                <option value="65536">64K tokens</option>
+                <option value="131072" selected>128K tokens</option>
+                <option value="262144">256K tokens</option>
+                <option value="524288">512K tokens</option>
+              </select>
+            </div>
+            <div class="field"><label>Exact Retrieval Keys</label><input id="bmLongKeys" class="input mono" type="number" min="1" max="10" value="3" /></div>
+          </div>
         </div>
         <details class="acc" id="bmBuiltinBox">
           <summary><span>▸ Performance &amp; Quality Options</span><span class="mono muted">defaults ready</span></summary>
@@ -1905,13 +1928,16 @@
           const statusHtml = st.phase === "Running"
             ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
             : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
+          const lc = st.longContext || {};
+          const lcBadge = lc.keysTotal ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};">${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} keys</div>` : "";
+          const mtpBadge = p.mtp?.acceptancePct ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--teal);">MTP ${p.mtp.acceptancePct.toFixed(1)}% · ${p.mtp.meanAcceptedLength.toFixed(2)}x</div>` : "";
           return `<tr onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')" style="${isSel?'background:var(--teal-soft);':''}">
             <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
-            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || b.spec?.suite || "standard")}</div></td>
+            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || hw.configLabel || b.spec?.suite || "standard")}</div></td>
             <td><span class="tag mono" style="background:${hwBg};color:${hwFg};">${esc(hw.server || b.spec?.serverRef || "—")} · ${esc(hw.engine || "")}</span><div class="muted" style="font-size:11px;margin-top:2px;">${esc(hw.hardwareLabel || "")}</div></td>
-            <td>${qHtml}</td>
-            <td class="mono" style="font-weight:600;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) + " t/s" : "—"}</td>
-            <td class="mono">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) + " t/s" : "—"}</td>
+            <td>${qHtml}${lcBadge}</td>
+            <td class="mono" style="font-weight:600;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) + " t/s" : "—"}${p.domainC1?.meanTokPerSec ? `<div class="muted" style="font-size:10.5px;">dom ${p.domainC1.meanTokPerSec.toFixed(1)}</div>` : ""}</td>
+            <td class="mono">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) + " t/s" : "—"}${mtpBadge}</td>
             <td class="mono">${p.ttftP50Ms ? `${p.ttftP50Ms.toFixed(0)} / ${(p.ttftP95Ms||0).toFixed(0)} ms` : "—"}</td>
             <td class="mono">${hw.memoryGiB ? hw.memoryGiB.toFixed(1) + " GiB" : "—"}${p.efficiencyTokPerSecPerGiB ? `<div class="muted" style="font-size:11px;">${p.efficiencyTokPerSecPerGiB.toFixed(2)} t/s/GiB</div>` : ""}</td>
             <td>${statusHtml}</td>
@@ -1974,11 +2000,13 @@
       if (pdfBtn) pdfBtn.disabled = sel.length < 2;
       if (sel.length < 2) {
         $("benchVerdict").innerHTML = `Select at least <strong>2 completed benchmark runs</strong> in <strong>Saved Results</strong> to compare them side-by-side.`;
+        if ($("benchFieldReportHost")) $("benchFieldReportHost").innerHTML = "";
         $("benchScatterHost").innerHTML = ""; $("benchMatrixHost").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = "";
         return;
       }
       if (!sel.some(b => benchKey(b) === state.benchBase)) state.benchBase = benchKey(sel[0]);
       const base = sel.find(b => benchKey(b) === state.benchBase);
+      renderBenchFieldReport(sel, base);
 
       const bestQ = sel.reduce((a, b) => ((b.status?.quality?.overallScore||0) > (a.status?.quality?.overallScore||0) ? b : a));
       const bestC1 = sel.reduce((a, b) => ((b.status?.performance?.singleStreamTokPerSec||0) > (a.status?.performance?.singleStreamTokPerSec||0) ? b : a));
@@ -2244,9 +2272,9 @@
     function renderBenchmarkDrawer(body, tabsBar) {
       const b = state.benchmarks.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
       if (!b) return;
-      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {};
+      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {}, lc = st.longContext || {};
       $("drawerTitle").textContent = `${b.spec.modelRef} — ${hw.server || ""}`;
-      $("drawerSub").textContent = `ModelBenchmark/${b.metadata.name} · ${hw.hardwareLabel || ""}`;
+      $("drawerSub").textContent = `ModelBenchmark/${b.metadata.name} · ${hw.configLabel || hw.hardwareLabel || ""}`;
       tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Results &amp; Breakdown</button></nav>`;
       const maxT = Math.max(...(p.levels || []).map(l => l.totalTokPerSec || 0), 1);
       body.innerHTML = `
@@ -2255,15 +2283,110 @@
           <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Decode (c=1)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) : "—"}</div></div>
           <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak (t/s)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) : "—"}</div></div>
         </div>
+        ${p.mtp ? `<div class="card" style="padding:12px;border-color:var(--teal);"><strong style="font-size:12px;color:var(--teal);">Speculative Decoding / MTP Telemetry</strong><div class="grid-3" style="margin-top:8px;"><div class="mono"><div class="muted" style="font-size:10.5px;">Acceptance</div><div style="font-size:15px;font-weight:700;color:var(--success);">${p.mtp.acceptancePct.toFixed(1)}%</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Mean Accepted Len</div><div style="font-size:15px;font-weight:700;">${p.mtp.meanAcceptedLength.toFixed(3)}</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Accepted / Draft</div><div style="font-size:13px;">${p.mtp.acceptedTokens || 0} / ${p.mtp.draftTokens || 0}</div></div></div></div>` : ""}
+        ${p.domainC1 ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Domain-Split C1 Throughput (tok/s)</strong><div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px;text-align:center;" class="mono"><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">CODE</div><strong>${(p.domainC1.codeTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">MATH</div><strong>${(p.domainC1.mathTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">PROSE</div><strong>${(p.domainC1.proseTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--success-soft);color:var(--success);"><div style="font-size:10px;">MEAN</div><strong>${(p.domainC1.meanTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">LOW T=1</div><strong>${p.domainC1.reasoningLowTokPerSec ? p.domainC1.reasoningLowTokPerSec.toFixed(1) : "—"}</strong></div></div></div>` : ""}
+        ${lc.keysTotal ? `<div class="card" style="padding:12px;border-color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};"><strong style="font-size:12px;">Long-Context Cold Prefill (${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} exact keys)</strong><div class="grid-3 mono" style="margin-top:8px;"><div><div class="muted" style="font-size:10.5px;">Cold Prefill</div><div style="font-size:14px;font-weight:700;">${(lc.coldPrefillTokPerSec||0).toFixed(1)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">Decode @ Ctx</div><div style="font-size:14px;font-weight:700;">${(lc.decodeTokPerSec||0).toFixed(2)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">TTFT</div><div style="font-size:14px;font-weight:700;">${(lc.ttftSeconds||0).toFixed(2)}s</div></div></div>${lc.error ? `<div style="color:var(--err);font-size:11px;margin-top:6px;">${esc(lc.error)}</div>` : ""}</div>` : ""}
         ${st.message && st.phase === "Failed" ? `<div class="card" style="padding:10px;background:var(--err-soft);color:var(--err);font-size:12px;">${esc(st.message)}</div>` : ""}
-        ${(p.levels || []).length ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Concurrency Scaling</strong>${p.levels.map(l => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;"><span class="muted mono">c=${l.concurrency} (${l.completed} ok, ${l.errors} err)</span><span class="mono" style="font-weight:600;">${l.totalTokPerSec.toFixed(1)} t/s · TTFT ${l.ttftP50Ms.toFixed(0)}ms</span></div><div class="bar-track" style="width:100%;height:7px;"><div class="bar-fill" style="width:${Math.round((l.totalTokPerSec/maxT)*100)}%;background:var(--teal);"></div></div></div>`).join("")}</div>` : ""}
+        ${(p.levels || []).length ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Concurrency Scaling</strong>${p.levels.map(l => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;"><span class="muted mono">c=${l.concurrency} (${l.completed} ok, ${l.errors} err)</span><span class="mono" style="font-weight:600;">${l.totalTokPerSec.toFixed(1)} t/s${l.streamMedianTokPerSec ? ` · med ${l.streamMedianTokPerSec.toFixed(1)}` : ""} · TTFT ${l.ttftP50Ms.toFixed(0)}ms</span></div><div class="bar-track" style="width:100%;height:7px;"><div class="bar-fill" style="width:${Math.round((l.totalTokPerSec/maxT)*100)}%;background:var(--teal);"></div></div></div>`).join("")}</div>` : ""}
         ${ql.categories ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Quality Categories (${ql.passedCount}/${ql.totalCount})</strong>${Object.entries(ql.categories).map(([k, v]) => `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;"><span>${esc(k)} (${v.passed}/${v.total})</span><div style="display:flex;align-items:center;gap:8px;"><div class="bar-track" style="width:110px;"><div class="bar-fill" style="width:${v.score}%;background:${qColor(v.score)};"></div></div><span class="mono" style="width:38px;text-align:right;font-weight:600;">${v.score.toFixed(0)}%</span></div></div>`).join("")}</div>` : ""}
         <div class="muted mono" style="font-size:11px;">Endpoint: ${esc(hw.endpoint || "—")}<br/>Auth: ${esc(hw.authSource || "—")}<br/>Duration: ${esc(st.duration || "—")}</div>`;
     }
 
+    function renderBenchFieldReport(sel, base) {
+      const host = $("benchFieldReportHost");
+      if (!host) return;
+      if (!state.benchHero || !sel.some(b => benchKey(b) === state.benchHero)) {
+        state.benchHero = benchKey(sel.reduce((a, b) => ((b.status?.performance?.peakTokPerSec||0) > (a.status?.performance?.peakTokPerSec||0) ? b : a)));
+      }
+      const cur = sel.find(b => benchKey(b) === state.benchHero) || sel[0];
+      const cp = cur.status?.performance || {}, clc = cur.status?.longContext || {}, chw = cur.status?.hardware || {}, cql = cur.status?.quality || {};
+      const bp = base?.status?.performance || {};
+      const peakDelta = (bp.peakTokPerSec > 0 && cp.peakTokPerSec > 0 && cur !== base)
+        ? `${((cp.peakTokPerSec - bp.peakTokPerSec)/bp.peakTokPerSec*100 >= 0 ? "+" : "")}${(((cp.peakTokPerSec - bp.peakTokPerSec)/bp.peakTokPerSec)*100).toFixed(1)}% vs baseline`
+        : "baseline reference";
+      const c8Lvl = (cp.levels || []).find(l => l.concurrency === cp.peakConcurrency) || (cp.levels || [])[(cp.levels||[]).length - 1] || {};
+      const isDeployed = (b) => {
+        const m = state.models.find(x => x.metadata.namespace === b.metadata.namespace && x.metadata.name === b.spec?.modelRef);
+        return m && b.status?.hardware?.modelSpecHash && m.status?.observedSpecHash === b.status.hardware.modelSpecHash;
+      };
+      host.innerHTML = `
+        <div class="card" style="overflow:hidden;border-color:var(--border);">
+          <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <div class="muted mono" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;">Field Report · ${esc(chw.hardwareLabel || chw.server || "")}</div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px;">
+                <strong class="mono" style="font-size:16px;">${esc(cur.spec?.modelRef || "")}</strong>
+                <span class="tag mono" style="background:var(--surface-alt);border:1px solid var(--border);">${esc(cur.spec?.tag || chw.configLabel || cur.spec?.suite || "")}</span>
+                ${isDeployed(cur) ? `<span class="badge" style="background:var(--success-soft);color:var(--success);">DEPLOYED</span>` : ""}
+                ${cql.totalCount ? `<span class="badge mono" style="background:var(--teal-soft);color:var(--teal);">Quality ${cql.overallScore.toFixed(1)}%</span>` : ""}
+              </div>
+            </div>
+            <div class="muted mono" style="font-size:11px;">Click any row below to inspect in hero strip</div>
+          </div>
+          <div class="grid-2" style="gap:0;border-bottom:1px solid var(--border);">
+            <div style="padding:14px 16px;border-right:1px solid var(--border);">
+              <div class="muted mono" style="font-size:11px;text-transform:uppercase;"><strong style="color:var(--success);">01</strong> C${cp.peakConcurrency || 8} Concurrent Decode</div>
+              <div style="display:flex;align-items:baseline;gap:10px;margin:8px 0;">
+                <span class="mono" style="font-size:30px;font-weight:800;color:var(--success);">${cp.peakTokPerSec ? cp.peakTokPerSec.toFixed(2) : "—"}</span>
+                <div style="font-size:12px;"><div>tok/s aggregate</div><div class="mono" style="font-size:11px;color:var(--success);">${esc(peakDelta)}</div></div>
+              </div>
+              <div class="grid-3 mono" style="padding-top:8px;border-top:1px solid var(--border);font-size:11.5px;">
+                <div><strong>${cp.ttftP50Ms ? (cp.ttftP50Ms/1000).toFixed(3) + "s" : "—"}</strong><div class="muted" style="font-size:10.5px;">median TTFT</div></div>
+                <div><strong>${c8Lvl.completed || 0}/${(c8Lvl.completed||0)+(c8Lvl.errors||0)}</strong><div class="muted" style="font-size:10.5px;">completed</div></div>
+                <div><strong>${cp.mtp ? cp.mtp.acceptancePct.toFixed(1) + "%" : "—"}</strong><div class="muted" style="font-size:10.5px;">${cp.mtp ? cp.mtp.meanAcceptedLength.toFixed(3) + " mean len" : "MTP accept"}</div></div>
+              </div>
+            </div>
+            <div style="padding:14px 16px;">
+              <div class="muted mono" style="font-size:11px;text-transform:uppercase;"><strong style="color:var(--success);">02</strong> Long-Context Retrieval (Cold Prefill)</div>
+              ${clc.keysTotal ? `
+                <div style="display:flex;align-items:baseline;gap:10px;margin:8px 0;">
+                  <span class="mono" style="font-size:30px;font-weight:800;color:${clc.keysFound===clc.keysTotal?'var(--success)':'var(--orange)'};">${Math.round((clc.targetTokens||0)/1024)}K</span>
+                  <div style="font-size:12px;"><div><strong>${clc.keysFound}/${clc.keysTotal} exact keys</strong></div><div class="muted mono" style="font-size:11px;">${(clc.inputTokens||0).toLocaleString()} input tokens</div></div>
+                </div>
+                <div class="grid-3 mono" style="padding-top:8px;border-top:1px solid var(--border);font-size:11.5px;">
+                  <div><strong>${(clc.coldPrefillTokPerSec||0).toFixed(1)}</strong><div class="muted" style="font-size:10.5px;">cold prefill t/s</div></div>
+                  <div><strong>${(clc.decodeTokPerSec||0).toFixed(2)}</strong><div class="muted" style="font-size:10.5px;">decode @ ctx</div></div>
+                  <div><strong>${(clc.ttftSeconds||0).toFixed(2)}s</strong><div class="muted" style="font-size:10.5px;">TTFT</div></div>
+                </div>
+              ` : `<div class="muted" style="padding:18px 0;font-size:12px;">No Long-Context stage recorded for this run. Use the <strong>Field Report</strong> or <strong>Full Qualification</strong> preset to measure cold prefill &amp; exact-key retrieval.</div>`}
+            </div>
+          </div>
+          <div style="padding:12px 16px;" class="table-wrap">
+            <div class="muted mono" style="font-size:11px;text-transform:uppercase;margin-bottom:8px;"><strong style="color:var(--success);">03</strong> Config Tuning &amp; Qualification Matrix (tok/s)</div>
+            <table>
+              <thead>
+                <tr class="mono" style="font-size:11px;">
+                  <th>CONFIG / RUN</th><th style="text-align:right;">C1 CODE</th><th style="text-align:right;">C1 MATH</th><th style="text-align:right;">C1 PROSE</th><th style="text-align:right;">C1 MEAN</th><th style="text-align:right;">C1 LOW (T=1)</th><th style="text-align:right;">PEAK AGG</th><th style="text-align:right;">STREAM MED</th><th style="text-align:right;">QUALITY</th>
+                </tr>
+              </thead>
+              <tbody class="mono" style="font-size:12px;">
+                ${sel.map(b => {
+                  const bk = benchKey(b), isCur = bk === state.benchHero, bp2 = b.status?.performance || {}, d = bp2.domainC1 || {}, ql2 = b.status?.quality || {};
+                  const pkLvl = (bp2.levels || []).find(l => l.concurrency === bp2.peakConcurrency) || (bp2.levels || [])[(bp2.levels||[]).length - 1] || {};
+                  return `<tr onclick="state.benchHero='${esc(bk)}';renderBenchCompare()" style="cursor:pointer;${isCur?'background:var(--success-soft);font-weight:700;':''}">
+                    <td>${esc(b.spec?.modelRef || "")} <span class="muted">${esc(b.spec?.tag || b.status?.hardware?.configLabel || "")}</span>${isDeployed(b)?` <span class="badge" style="background:var(--success-soft);color:var(--success);font-size:10px;">DEPLOYED</span>`:""}${bk===state.benchBase?` <span class="badge" style="background:var(--surface-alt);border:1px solid var(--border);font-size:10px;">BASE</span>`:""}</td>
+                    <td style="text-align:right;">${d.codeTokPerSec ? d.codeTokPerSec.toFixed(2) : "—"}</td>
+                    <td style="text-align:right;">${d.mathTokPerSec ? d.mathTokPerSec.toFixed(2) : "—"}</td>
+                    <td style="text-align:right;">${d.proseTokPerSec ? d.proseTokPerSec.toFixed(2) : "—"}</td>
+                    <td style="text-align:right;font-weight:700;">${(d.meanTokPerSec || bp2.singleStreamTokPerSec) ? (d.meanTokPerSec || bp2.singleStreamTokPerSec).toFixed(2) : "—"}</td>
+                    <td style="text-align:right;">${d.reasoningLowTokPerSec ? d.reasoningLowTokPerSec.toFixed(2) : "—"}</td>
+                    <td style="text-align:right;font-weight:700;">${bp2.peakTokPerSec ? bp2.peakTokPerSec.toFixed(2) : "—"}</td>
+                    <td style="text-align:right;">${pkLvl.streamMedianTokPerSec ? pkLvl.streamMedianTokPerSec.toFixed(2) : "—"}</td>
+                    <td style="text-align:right;color:${ql2.totalCount?qColor(ql2.overallScore):'var(--muted)'};">${ql2.totalCount ? ql2.overallScore.toFixed(0) + "%" : "—"}</td>
+                  </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
     function syncBenchSuiteUI() {
-      const isLm = $("bmSuite").value === "lm-eval";
+      const s = $("bmSuite").value;
+      const isLm = s === "lm-eval";
+      const isField = s === "field-report" || s === "full-qualification";
       $("bmLmEvalBox").classList.toggle("hidden", !isLm);
+      if ($("bmFieldBox")) $("bmFieldBox").classList.toggle("hidden", !isField);
     }
     function openBenchModal(prefillNs = "", prefillModel = "") {
       const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
@@ -2293,6 +2416,8 @@
       const conc = $("bmConc").value.split(",").map(x => Number(x.trim())).filter(n => n > 0);
       const cats = Array.from(document.querySelectorAll(".bm-cat:checked")).map(c => c.value);
       const lmTasks = Array.from(document.querySelectorAll(".bm-lmtask:checked")).map(c => c.value);
+      const isField = suite === "field-report" || suite === "full-qualification";
+      const lcTokens = isField && $("bmLongCtx") ? Number($("bmLongCtx").value) || 0 : 0;
       try {
         await api("/api/v1/benchmarks", {
           method: "POST",
@@ -2300,7 +2425,11 @@
             namespace: ns, modelRef, serverRef: $("bmServer").value, suite, tag: $("bmTag").value.trim(),
             concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
             requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
-            depth: suite === "deep" ? "deep" : suite === "quick" ? "quick" : "standard",
+            domainSplitC1: isField ? ($("bmDomainC1")?.checked ?? true) : false,
+            includeReasoningC1: isField ? ($("bmReasonC1")?.checked ?? true) : false,
+            scrapeMTPMetrics: $("bmScrapeMTP") ? $("bmScrapeMTP").checked : true,
+            longContext: lcTokens > 0 ? { enabled: true, targetTokens: lcTokens, numKeys: Number($("bmLongKeys")?.value) || 3 } : undefined,
+            depth: (suite === "deep" || suite === "full-qualification") ? "deep" : suite === "quick" ? "quick" : "standard",
             categories: cats,
             lmEvalTasks: lmTasks,
             lmEvalLimit: Number($("bmLmLimit").value) || 0,
