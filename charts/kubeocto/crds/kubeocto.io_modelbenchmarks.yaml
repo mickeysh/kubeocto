@@ -59,6 +59,14 @@ spec:
                   type: string
                 serverRef:
                   type: string
+                cacheRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string}
+                    mountPath: {type: string}
+                    mountKernels: {type: boolean}
+                    injectHFToken: {type: boolean}
                 suite:
                   type: string
                   default: standard
@@ -102,6 +110,7 @@ spec:
                       type: array
                       items: {type: string}
                     limit: {type: integer}
+                    maxGenToks: {type: integer}
                     numFewshot: {type: integer}
                     image: {type: string}
                     cachePVC: {type: string}

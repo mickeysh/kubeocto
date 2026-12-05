@@ -450,15 +450,24 @@ func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1al
 		fewshotFlag = fmt.Sprintf("--num_fewshot %d", *cfg.NumFewshot)
 	}
 
+	maxGenToks := cfg.MaxGenToks
+	if maxGenToks <= 0 {
+		maxGenToks = 4096
+	}
+
 	script := fmt.Sprintf(`set -euo pipefail
 if ! command -v lm_eval >/dev/null 2>&1; then
-  pip install --no-cache-dir -q "lm-eval[api,ifeval,math]"
+  if [ -d /cache/pip/wheels ] && ls /cache/pip/wheels/*.whl >/dev/null 2>&1; then
+    pip install --no-cache-dir --no-index --find-links /cache/pip/wheels -q "lm-eval[api,ifeval,math]" || pip install --no-cache-dir -q "lm-eval[api,ifeval,math]"
+  else
+    pip install --no-cache-dir -q "lm-eval[api,ifeval,math]"
+  fi
 fi
 mkdir -p /tmp/out
 lm_eval --model local-chat-completions \
   --tasks "%s" \
   --model_args "%s" \
-  --gen_kwargs "max_gen_toks=2048" \
+  --gen_kwargs "max_gen_toks=%d,until=<|endoftext|>" \
   --apply_chat_template %s %s \
   --output_path /tmp/out
 RES_FILE=$(find /tmp/out -name "results_*.json" | head -n 1)
@@ -470,23 +479,51 @@ echo "%s"
 cat "$RES_FILE"
 echo ""
 echo "%s"
-`, strings.Join(tasks, ","), modelArgs, limitFlag, fewshotFlag, benchmark.LMEvalJSONStart, benchmark.LMEvalJSONEnd)
+`, strings.Join(tasks, ","), modelArgs, maxGenToks, limitFlag, fewshotFlag, benchmark.LMEvalJSONStart, benchmark.LMEvalJSONEnd)
 
 	apiKey := target.AuthToken
 	if apiKey == "" {
 		apiKey = "EMPTY"
 	}
+	cachePVC := cfg.CachePVC
+	cacheMountPath := "/cache/huggingface"
+	hfTokenRef := cfg.HFTokenSecretRef
+	if bench.Spec.CacheRef != nil && bench.Spec.CacheRef.Name != "" {
+		var mc v1alpha1.ModelCache
+		if err := r.Get(ctx, types.NamespacedName{Namespace: bench.Namespace, Name: bench.Spec.CacheRef.Name}, &mc); err == nil {
+			if mc.Status.PVCName != "" {
+				cachePVC = mc.Status.PVCName
+			} else if mc.Spec.Storage.ExistingPVC != "" {
+				cachePVC = mc.Spec.Storage.ExistingPVC
+			} else {
+				cachePVC = mc.Name
+			}
+			cacheMountPath = "/cache"
+			injectTok := bench.Spec.CacheRef.InjectHFToken == nil || *bench.Spec.CacheRef.InjectHFToken
+			if hfTokenRef == nil && injectTok && mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
+				hfTokenRef = mc.Spec.HFTokenSecretRef
+			}
+		}
+	}
+
 	envVars := []corev1.EnvVar{
 		{Name: "OPENAI_API_KEY", Value: apiKey},
 		{Name: "HF_HOME", Value: "/cache/huggingface"},
+		{Name: "HF_DATASETS_CACHE", Value: "/cache/huggingface/datasets"},
+		{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"},
+		{Name: "PIP_CACHE_DIR", Value: "/cache/pip"},
 	}
-	if cfg.HFTokenSecretRef != nil {
+	if hfTokenRef != nil && hfTokenRef.Name != "" {
+		key := hfTokenRef.Key
+		if key == "" {
+			key = "token"
+		}
 		envVars = append(envVars, corev1.EnvVar{
 			Name: "HF_TOKEN",
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: cfg.HFTokenSecretRef.Name},
-					Key:                  cfg.HFTokenSecretRef.Key,
+					LocalObjectReference: corev1.LocalObjectReference{Name: hfTokenRef.Name},
+					Key:                  key,
 				},
 			},
 		})
@@ -494,12 +531,12 @@ echo "%s"
 
 	var volumes []corev1.Volume
 	var mounts []corev1.VolumeMount
-	if cfg.CachePVC != "" {
+	if cachePVC != "" {
 		volumes = append(volumes, corev1.Volume{
 			Name:         "hf-cache",
-			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: cfg.CachePVC}},
+			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: cachePVC}},
 		})
-		mounts = append(mounts, corev1.VolumeMount{Name: "hf-cache", MountPath: "/cache/huggingface"})
+		mounts = append(mounts, corev1.VolumeMount{Name: "hf-cache", MountPath: cacheMountPath})
 	}
 
 	backoff := int32(0)

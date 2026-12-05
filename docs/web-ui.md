@@ -43,6 +43,12 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
   - **Prompt-by-Prompt Output Diff** showing deterministic `PASS` / `FAIL` grading and raw model outputs side-by-side.
   - **Export PDF:** One-click zero-CDN landscape PDF report containing the executive takeaway, **all 4 Pareto Frontier charts** in a 2×2 vector SVG grid, the full **Side-by-Side Comparison Matrix**, and every **Quality Prompt Output Diff** case.
 
+### 7. Managed Cache Volumes (`Cache Volumes` Tab)
+- **Allocate or Adopt PVCs:** Click **+ Allocate Cache Volume** to provision a new PVC (selecting `StorageClass` from `/api/v1/storageclasses`, Capacity, `RWX`/`RWO`, and optional delete-PVC reclaim policy — defaults to `Retain`) or adopt an existing PVC.
+- **Flexible HF Token Auth:** Choose an existing Kubernetes `Secret` (names/keys only) **or** paste an HF token once to have KubeOcto create a Secret securely without echoing the value.
+- **Auto-Detected Pre-Warming:** Pick existing `Model`s whose HuggingFace `org/repo` IDs are auto-detected from vLLM args / env / `sourceRepo`, add datasets, toggle offline `lm-eval` pip wheelhouse caching, and launch a fast Xet (`HF_XET_HIGH_PERFORMANCE`) Pre-Warm Job.
+- **1-Click Connectors:** Select any `ModelCache` in the **Deploy Model** or **Run Benchmark** modals (with automatic `RWO` multi-node warnings).
+
 ---
 
 ## REST API Reference

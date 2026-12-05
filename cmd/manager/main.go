@@ -89,10 +89,19 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := (&controller.ModelCacheReconciler{
+		Client:     mgr.GetClient(),
+		Scheme:     mgr.GetScheme(),
+		KubeClient: kubeClient,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "ModelCache")
+		os.Exit(1)
+	}
+
 	if uiAddr != "" && uiAddr != "0" {
 		if err := mgr.Add(&ui.Server{
 			Addr:       uiAddr,
-			Version:    "v0.3.0",
+			Version:    "v0.3.1",
 			Client:     mgr.GetClient(),
 			KubeClient: kubeClient,
 		}); err != nil {

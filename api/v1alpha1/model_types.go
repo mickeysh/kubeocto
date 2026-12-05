@@ -160,6 +160,15 @@ type ModelSpec struct {
 	// ModelID is the served model identifier (e.g., "Qwen3.8-Flash-Next", "gemma-4-26b-a4b-it-nvfp4").
 	ModelID string `json:"modelId"`
 
+	// SourceRepo optionally specifies the HuggingFace "org/repo" ID for pre-warming cache volumes
+	// when the container args use a local path or alias.
+	// +optional
+	SourceRepo string `json:"sourceRepo,omitempty"`
+
+	// CacheRef optionally attaches a managed ModelCache PVC (HF weights, kernel caches, HF_TOKEN) to this Model.
+	// +optional
+	CacheRef *CacheRefSpec `json:"cacheRef,omitempty"`
+
 	// ServerRef references a single ModelServer in the same namespace.
 	// +optional
 	ServerRef string `json:"serverRef,omitempty"`

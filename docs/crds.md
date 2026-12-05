@@ -138,8 +138,9 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 | `spec.quality.depth` | `quick` \| `standard` \| `deep` | No | Built-in quality depth (~11 / ~26 / ~50 cases); enforces a `>= 2048`-token output floor so reasoning/thinking models finish before emitting their final answer |
 | `spec.quality.categories` | `[]string` | No | Subset of `reasoning`, `coding`, `json`, `instruction`, `rag`, `knowledge`, `needle` (default: all 7) |
 | `spec.quality.contextLengths` | `[]int` | No | Context lengths for Needle-in-Haystack tests (default: `[4096, 16384]`) |
-| `spec.lmEval.tasks` | `[]string` | No | Official generative `lm-eval` tasks (`gsm8k`, `ifeval`, `bbh_cot_zeroshot`, `mmlu_flan_cot_zeroshot`, `minerva_math`, `gpqa_diamond_cot_zeroshot`); runs with `num_concurrent=8`, `max_retries=3`, and `--gen_kwargs "max_gen_toks=2048"` |
+| `spec.lmEval.tasks` | `[]string` | No | Official generative `lm-eval` tasks (`gsm8k`, `ifeval`, `bbh_cot_zeroshot`, `mmlu_flan_cot_zeroshot`, `minerva_math`, `gpqa_diamond_cot_zeroshot`); runs with `num_concurrent=8`, `max_retries=3`, and `--gen_kwargs "max_gen_toks=<maxGenToks>"` |
 | `spec.lmEval.limit` | int | No | Samples per task/subtask (default: `50`; `0` = full dataset) |
+| `spec.lmEval.maxGenToks` | int | No | `--gen_kwargs max_gen_toks` generation budget (default: `4096` for verbose reasoning models) |
 | `spec.lmEval.image` | string | No | Runner image for `lm-eval` Job (default: `python:3.11-slim`) |
 | `spec.lmEval.cachePVC` | string | No | Optional PVC mounted at `/cache/huggingface` to cache HuggingFace datasets |
 | `spec.lmEval.includePerf` | `*bool` | No | Also run KubeOcto's streaming perf sweep alongside `lm-eval` (default: `true`) |
@@ -151,3 +152,30 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 `ModelBenchmark.status` persists `hardware` snapshot (server, engine, hardware label, memory GiB, endpoint, auth source), `performance` (`singleStreamTokPerSec`, `peakTokPerSec`, `ttftP50Ms`, `ttftP95Ms`, `tpotP50Ms`, `efficiencyTokPerSecPerGiB`, per-concurrency `levels`), and `quality` (`overallScore`, per-category scores, and per-case prompt/response outputs).
 
 `kubectl get modelbenchmarks` (`mbench`) displays `MODEL`, `SERVER`, `SUITE`, `PHASE`, `QUALITY`, `DECODE(T/S)`, `PEAK(T/S)`, `TTFT(MS)`, `AGE`.
+
+---
+
+## `ModelCache` (`modelcaches.kubeocto.io`)
+
+Allocates or adopts a PersistentVolumeClaim (`kubectl get mcache`) for caching HuggingFace model weights, `lm-eval` datasets & offline pip wheelhouses, and GPU kernel caches (`TRITON_CACHE_DIR`, `VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_BASE`).
+
+### Spec Fields
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `spec.storage.size` | quantity string | Conditional | PVC size to allocate (e.g., `200Gi`, `500Gi`); required unless `existingPVC` is set |
+| `spec.storage.storageClassName` | string | No | Kubernetes `StorageClass` name (uses cluster default when omitted) |
+| `spec.storage.accessModes` | `[]string` | No | PVC access modes (default: `["ReadWriteMany"]`; use `ReadWriteOnce` for single-node NVMe) |
+| `spec.storage.existingPVC` | string | No | Adopt an existing PVC in the same namespace instead of creating one (adopted PVCs are never deleted) |
+| `spec.storage.reclaimPolicy` | `Retain` \| `Delete` | No | Whether a KubeOcto-created PVC is kept (`Retain`, **default**) or deleted (`Delete`) when this `ModelCache` CR is deleted |
+| `spec.hfTokenSecretRef` | `{name, key}` | No | Optional Secret containing `HF_TOKEN` for gated repos and faster Xet (`HF_XET_HIGH_PERFORMANCE`) pulls |
+| `spec.contents.models` | `[]string` | No | HuggingFace `org/repo` model IDs to pre-warm into `/cache/huggingface/hub` |
+| `spec.contents.datasets` | `[]string` | No | HuggingFace / `lm-eval` dataset IDs to pre-warm into `/cache/huggingface/datasets` |
+| `spec.contents.cacheLmEvalWheels` | bool | No | Pre-download `lm-eval[api,ifeval,math]` wheels into `/cache/pip/wheels` for fast offline benchmark startup |
+| `spec.contents.includeKernels` | `*bool` | No | Prepare `/cache/kernels` subdirectories for Triton, vLLM, FlashInfer, TorchInductor, and CUDA (default: `true`) |
+| `spec.prewarm.auto` | bool | No | Automatically run a pre-warm `batch/v1 Job` once the PVC binds (default: `false`) |
+| `spec.prewarm.triggerNonce` | string | No | Bump to trigger an on-demand pre-warm Job |
+
+### Attaching to `Model` & `ModelBenchmark` (`spec.cacheRef`)
+
+Set `spec.cacheRef.name` on any Kubernetes `Model` or `ModelBenchmark` to mount the `ModelCache` PVC, inject `HF_HOME` / kernel cache env vars, and inject `HF_TOKEN` via `secretKeyRef`. `Model.spec.sourceRepo` can optionally be set when container args use a local path so the UI can auto-detect the HuggingFace repo ID for pre-warming.

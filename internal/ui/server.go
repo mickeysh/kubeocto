@@ -105,6 +105,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/benchmarks", s.handleCreateBenchmark)
 	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)
 
+	mux.HandleFunc("GET /api/v1/storageclasses", s.handleListStorageClasses)
+	mux.HandleFunc("GET /api/v1/caches", s.handleListCaches)
+	mux.HandleFunc("GET /api/v1/caches/model-repos", s.handleCacheModelRepos)
+	mux.HandleFunc("POST /api/v1/caches", s.handleCreateCache)
+	mux.HandleFunc("PATCH /api/v1/caches/{ns}/{name}", s.handlePatchCache)
+	mux.HandleFunc("POST /api/v1/caches/{ns}/{name}/warm", s.handleWarmCache)
+	mux.HandleFunc("DELETE /api/v1/caches/{ns}/{name}", s.handleDeleteCache)
+
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
@@ -573,13 +581,16 @@ type serviceParams struct {
 }
 
 type patchModelRequest struct {
-	State      *v1alpha1.ModelState `json:"state,omitempty"`
-	ServerRefs []string             `json:"serverRefs,omitempty"`
-	Pinned     *bool                `json:"pinned,omitempty"`
-	Settings   map[string]any       `json:"settings,omitempty"`
-	VLLM       *vllmParams          `json:"vllm,omitempty"`
-	SmokeTest  *smokeTestParams     `json:"smokeTest,omitempty"`
-	Service    *serviceParams       `json:"service,omitempty"`
+	State      *v1alpha1.ModelState   `json:"state,omitempty"`
+	ServerRefs []string               `json:"serverRefs,omitempty"`
+	Pinned     *bool                  `json:"pinned,omitempty"`
+	Settings   map[string]any         `json:"settings,omitempty"`
+	VLLM       *vllmParams            `json:"vllm,omitempty"`
+	SmokeTest  *smokeTestParams       `json:"smokeTest,omitempty"`
+	Service    *serviceParams         `json:"service,omitempty"`
+	SourceRepo *string                `json:"sourceRepo,omitempty"`
+	CacheRef   *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
+	ClearCache bool                   `json:"clearCache,omitempty"`
 }
 
 func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
@@ -696,6 +707,15 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.SourceRepo != nil {
+		m.Spec.SourceRepo = strings.TrimSpace(*req.SourceRepo)
+	}
+	if req.ClearCache {
+		m.Spec.CacheRef = nil
+	} else if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
+		m.Spec.CacheRef = req.CacheRef
+	}
+
 	if err := s.Client.Update(r.Context(), &m); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -721,8 +741,10 @@ type createModelRequest struct {
 	SmokeType              string         `json:"smokeType,omitempty"`
 	SmokePath              string         `json:"smokePath,omitempty"`
 	SmokeExpect            string         `json:"smokeExpect,omitempty"`
-	Service                *serviceParams `json:"service,omitempty"`
-	VLLM                   *vllmParams    `json:"vllm,omitempty"`
+	Service                *serviceParams         `json:"service,omitempty"`
+	VLLM                   *vllmParams            `json:"vllm,omitempty"`
+	SourceRepo             string                 `json:"sourceRepo,omitempty"`
+	CacheRef               *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
 }
 
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
@@ -821,10 +843,14 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 		Spec: v1alpha1.ModelSpec{
 			Engine:     req.Engine,
 			ModelID:    req.ModelID,
+			SourceRepo: strings.TrimSpace(req.SourceRepo),
 			ServerRefs: req.ServerRefs,
 			State:      state,
 			Port:       req.Port,
 		},
+	}
+	if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
+		m.Spec.CacheRef = req.CacheRef
 	}
 
 	if req.Engine == "omlx" {
@@ -1196,6 +1222,45 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var mcs v1alpha1.ModelCacheList
+	if err := s.Client.List(r.Context(), &mcs, opts...); err == nil {
+		for _, mc := range mcs.Items {
+			phase := mc.Status.Phase
+			if phase == "" {
+				phase = "Pending"
+			}
+			kind := "teal"
+			if phase == "Ready" || phase == "Bound" {
+				kind = "success"
+			} else if phase == "Failed" {
+				kind = "orange"
+			}
+			ts := mc.CreationTimestamp.Time
+			if mc.Status.LastWarmTime != nil && !mc.Status.LastWarmTime.IsZero() {
+				ts = mc.Status.LastWarmTime.Time
+			}
+			detail := mc.Status.Message
+			if detail == "" {
+				detail = fmt.Sprintf("pvc/%s (%s)", mc.Status.PVCName, mc.Status.Capacity)
+			}
+			if mc.Status.LastWarmJobName != "" {
+				detail = fmt.Sprintf("Job/%s (%s) · %s", mc.Status.LastWarmJobName, mc.Status.LastWarmStatus, detail)
+			}
+			items = append(items, activityEntry{
+				Time:      ts.UTC().Format(time.RFC3339),
+				Type:      kind,
+				Kind:      "ModelCache",
+				Namespace: mc.Namespace,
+				Name:      mc.Name,
+				Reason:    "Cache" + phase,
+				Phase:     phase,
+				Title:     fmt.Sprintf("Cache %s · %s", phase, mc.Name),
+				Detail:    detail,
+				sortTime:  ts,
+			})
+		}
+	}
+
 	sort.Slice(items, func(i, j int) bool { return items[i].sortTime.After(items[j].sortTime) })
 	if len(items) > 40 {
 		items = items[:40]
@@ -1305,6 +1370,9 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 		var bPods corev1.PodList
 		var bPodLogs []activityPodLog
 		if err := s.Client.List(ctx, &bPods, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/benchmark": b.Name}); err == nil {
+			sort.Slice(bPods.Items, func(i, j int) bool {
+				return bPods.Items[i].CreationTimestamp.Time.After(bPods.Items[j].CreationTimestamp.Time)
+			})
 			for _, p := range bPods.Items {
 				involvedNames[p.Name] = true
 				var restarts int32
@@ -1376,6 +1444,59 @@ func (s *Server) handleActivityLogs(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		resp["pods"] = bPodLogs
+	case "ModelCache":
+		var mc v1alpha1.ModelCache
+		if err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &mc); err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		resp["phase"] = mc.Status.Phase
+		resp["engine"] = "pvc"
+		if mc.Status.PVCName != "" {
+			involvedNames[mc.Status.PVCName] = true
+		}
+		if mc.Status.LastWarmJobName != "" {
+			involvedNames[mc.Status.LastWarmJobName] = true
+			deployNames = append(deployNames, mc.Status.LastWarmJobName)
+		}
+		var cPods corev1.PodList
+		var cPodLogs []activityPodLog
+		if err := s.Client.List(ctx, &cPods, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/cache": mc.Name}); err == nil {
+			sort.Slice(cPods.Items, func(i, j int) bool {
+				return cPods.Items[i].CreationTimestamp.Time.After(cPods.Items[j].CreationTimestamp.Time)
+			})
+			for _, p := range cPods.Items {
+				involvedNames[p.Name] = true
+				var restarts int32
+				for _, cs := range p.Status.ContainerStatuses {
+					restarts += cs.RestartCount
+				}
+				pl := activityPodLog{
+					Pod:        p.Name,
+					Deployment: mc.Status.LastWarmJobName,
+					Node:       p.Spec.NodeName,
+					Phase:      string(p.Status.Phase),
+					Restarts:   restarts,
+					Previous:   previous && restarts > 0,
+				}
+				if s.KubeClient != nil {
+					opts := &corev1.PodLogOptions{TailLines: &tailLines, Previous: pl.Previous}
+					if len(p.Spec.Containers) > 0 {
+						opts.Container = p.Spec.Containers[0].Name
+					}
+					stream, err := s.KubeClient.CoreV1().Pods(ns).GetLogs(p.Name, opts).Stream(ctx)
+					if err != nil {
+						pl.Error = err.Error()
+					} else {
+						raw, _ := io.ReadAll(io.LimitReader(stream, 128*1024))
+						_ = stream.Close()
+						pl.Logs = string(raw)
+					}
+				}
+				cPodLogs = append(cPodLogs, pl)
+			}
+		}
+		resp["pods"] = cPodLogs
 	default:
 		writeErr(w, http.StatusBadRequest, "unsupported kind")
 		return
@@ -1527,11 +1648,13 @@ type createBenchmarkRequest struct {
 	Depth          string   `json:"depth,omitempty"`
 	Categories     []string `json:"categories,omitempty"`
 	ContextLengths []int    `json:"contextLengths,omitempty"`
-	LMEvalTasks    []string `json:"lmEvalTasks,omitempty"`
-	LMEvalLimit    int      `json:"lmEvalLimit,omitempty"`
-	LMEvalImage    string   `json:"lmEvalImage,omitempty"`
-	LMEvalCachePVC string   `json:"lmEvalCachePVC,omitempty"`
-	IncludePerf    *bool    `json:"includePerf,omitempty"`
+	LMEvalTasks      []string               `json:"lmEvalTasks,omitempty"`
+	LMEvalLimit      int                    `json:"lmEvalLimit,omitempty"`
+	LMEvalMaxGenToks int                    `json:"lmEvalMaxGenToks,omitempty"`
+	LMEvalImage      string                 `json:"lmEvalImage,omitempty"`
+	LMEvalCachePVC string                 `json:"lmEvalCachePVC,omitempty"`
+	CacheRef       *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
+	IncludePerf    *bool                  `json:"includePerf,omitempty"`
 }
 
 func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
@@ -1589,10 +1712,14 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			ContextLengths: req.ContextLengths,
 		}
 	}
+	if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
+		b.Spec.CacheRef = req.CacheRef
+	}
 	if suite == "lm-eval" {
 		b.Spec.LMEval = &v1alpha1.BenchmarkLMEvalSpec{
 			Tasks:       req.LMEvalTasks,
 			Limit:       req.LMEvalLimit,
+			MaxGenToks:  req.LMEvalMaxGenToks,
 			Image:       req.LMEvalImage,
 			CachePVC:    req.LMEvalCachePVC,
 			IncludePerf: req.IncludePerf,

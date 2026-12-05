@@ -26,6 +26,7 @@
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; font-size: 14px; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; transition: background 0.15s, color 0.15s; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
     .container { max-width: 1280px; margin: 0 auto; padding: 0 20px; }
+    main.container { padding-top: 20px; padding-bottom: 40px; }
     header { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--border); }
     .topbar { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -37,6 +38,8 @@
     .actions { display: flex; align-items: center; gap: 8px; }
     button, select, input, textarea { font: inherit; color: var(--text); }
     .input { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+    input.input, select.input { height: 34px; line-height: 1.2; box-sizing: border-box; }
+    textarea.input { height: auto; }
     .input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; font-size: 12px; font-weight: 600; padding: 7px 12px; cursor: pointer; border: 1px solid transparent; transition: all 0.12s; }
     .btn-teal { background: var(--teal); color: #fff; }
@@ -162,6 +165,7 @@
         <button class="tab active" data-tab="models">Models <span class="count-pill mono" id="cntModels">0</span></button>
         <button class="tab" data-tab="servers">Servers <span class="count-pill mono" id="cntServers">0</span></button>
         <button class="tab" data-tab="benchmarks">Benchmarks <span class="count-pill mono" id="cntBench">0</span></button>
+        <button class="tab" data-tab="caches">Cache Volumes <span class="count-pill mono" id="cntCaches">0</span></button>
         <button class="tab" data-tab="activity">Activity &amp; Rollbacks <span class="count-pill mono" id="cntActivity">0</span></button>
       </nav>
       <div class="muted" style="font-size:12px;">Auto-refresh: <span class="mono">10s</span></div>
@@ -282,6 +286,31 @@
           </div>
           <div id="benchPromptMeta" style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;"></div>
           <div id="benchPromptDiffGrid" class="diff-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-caches" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div>
+          <strong style="font-size:14px;">Managed Cache Volumes (<span class="mono">ModelCache</span>)</strong>
+          <div class="muted" style="font-size:12px;">Allocate or adopt PVCs for HuggingFace model weights, lm-eval datasets &amp; wheelhouses, and GPU kernel caches.</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input id="cacheSearch" class="input" type="text" placeholder="Filter cache name, StorageClass, repo..." style="width:230px;" oninput="renderCaches()" />
+          <button class="btn btn-teal" onclick="openCacheModal()">+ Allocate Cache Volume</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Cache Volume / PVC</th><th>StorageClass &amp; Mode</th><th>Capacity / Used</th><th>Cached Contents</th><th>HF Auth</th><th>Attached To</th><th>Status</th><th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="cachesBody"></tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -445,7 +474,16 @@
               <div class="field" style="margin-top:8px;"><label>Extra CLI args (one per line)</label><textarea id="k8sExtraArgs" rows="2" class="input mono" style="width:100%;" placeholder="--enable-prefix-caching"></textarea></div>
             </details>
             <details class="acc">
-              <summary><span>▸ Memory Guard &amp; Volumes</span><span class="mono muted">optional</span></summary>
+              <summary><span>▸ Memory Guard, Cache Volume &amp; Host Volumes</span><span class="mono muted">optional</span></summary>
+              <div class="grid-2" style="margin-top:10px;">
+                <div class="field"><label>Cache Volume (<span class="mono">ModelCache</span>)</label><select id="k8sCacheRef" class="input mono" onchange="syncK8sCacheHint()"><option value="">None</option></select></div>
+                <div class="field"><label>Cache Mount Path</label><input id="k8sCachePath" class="input mono" value="/cache" /></div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:14px; margin-top:8px; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="k8sCacheKernels" type="checkbox" checked /> Mount Triton / vLLM / FlashInfer kernel caches</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="k8sCacheHFToken" type="checkbox" checked /> Inject <span class="mono">HF_TOKEN</span> + <span class="mono">HF_XET_HIGH_PERFORMANCE</span></label>
+              </div>
+              <div id="k8sCacheHint" style="margin-top:6px; font-size:11.5px;"></div>
               <div class="grid-2" style="margin-top:10px;">
                 <div class="field"><label>mem-guard Min Free GiB (0=off)</label><input id="k8sMemGuard" class="input mono" type="number" value="0" /></div>
                 <div class="field"><label>Models hostPath → /models</label><input id="k8sHostDir" class="input mono" placeholder="/mnt/models/my-model" /></div>
@@ -536,9 +574,13 @@
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-lmtask" value="minerva_math" /> minerva_math</label>
             <label style="display:flex;align-items:center;gap:5px;" title="Gated HF dataset (requires HF token)"><input type="checkbox" class="bm-lmtask" value="gpqa_diamond_cot_zeroshot" /> gpqa_diamond_cot (HF token)</label>
           </div>
+          <div class="grid-2">
+            <div class="field"><label>Cache Volume (<span class="mono">ModelCache</span>, recommended)</label><select id="bmCacheRef" class="input mono"><option value="">None (download fresh)</option></select></div>
+            <div class="field"><label>Or Raw HF Cache PVC Name</label><input id="bmLmPvc" class="input mono" placeholder="optional raw PVC override" /></div>
+          </div>
           <div class="grid-3">
             <div class="field"><label>Samples / Task (0=full)</label><input id="bmLmLimit" class="input mono" type="number" value="50" /></div>
-            <div class="field"><label>HF Cache PVC (optional)</label><input id="bmLmPvc" class="input mono" placeholder="hf-cache-pvc" /></div>
+            <div class="field"><label>Max Gen Tokens</label><input id="bmLmMaxToks" class="input mono" type="number" value="4096" /></div>
             <div class="field"><label>Runner Image</label><input id="bmLmImg" class="input mono" value="python:3.11-slim" /></div>
           </div>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="bmLmPerf" type="checkbox" checked /> Also run streaming performance sweep (TTFT / tok/s)</label>
@@ -571,11 +613,114 @@
     </div>
   </div>
 
+  <!-- Allocate Cache Volume Slide-Over Sidebar -->
+  <div id="cacheDrawerBackdrop" class="backdrop" onclick="closeCacheModal()"></div>
+  <aside id="cacheDrawerForm" class="drawer" style="max-width:600px; z-index:62;">
+    <div class="drawer-head">
+      <div>
+        <div style="font-weight:700; font-size:15px;">Allocate Cache Volume (<span class="mono">ModelCache</span>)</div>
+        <div class="muted" style="font-size:12px;">Provision a PVC (or adopt an existing one) for HF weights, datasets, lm-eval wheels, and GPU kernels.</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeCacheModal()">✕</button>
+    </div>
+    <div class="drawer-body" style="gap:12px;">
+      <div class="grid-2">
+        <div class="field"><label>Cache Name</label><input id="cmName" class="input mono" placeholder="hf-shared-cache" /></div>
+        <div class="field"><label>PVC Mode</label>
+          <select id="cmMode" class="input" onchange="syncCacheModalUI()">
+            <option value="create">Allocate New PVC</option>
+            <option value="adopt">Adopt Existing PVC</option>
+          </select>
+        </div>
+      </div>
+      <div id="cmCreateBox" class="grid-3">
+        <div class="field"><label>Capacity</label><input id="cmSize" class="input mono" value="200Gi" /></div>
+        <div class="field"><label>StorageClass</label><select id="cmSC" class="input mono"><option value="">(cluster default)</option></select></div>
+        <div class="field"><label>Access Mode</label>
+          <select id="cmAccess" class="input mono">
+            <option value="ReadWriteMany">ReadWriteMany (RWX)</option>
+            <option value="ReadWriteOnce">ReadWriteOnce (RWO)</option>
+          </select>
+        </div>
+      </div>
+      <div id="cmAdoptBox" class="field hidden">
+        <label>Existing PVC Name (in target namespace)</label>
+        <input id="cmExistingPVC" class="input mono" placeholder="my-existing-hf-pvc" />
+      </div>
+      <label id="cmReclaimWrap" style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+        <input id="cmDeleteOnRemove" type="checkbox" />
+        <span>Delete underlying PVC when this <span class="mono">ModelCache</span> is deleted <span class="muted">(default: Retain PVC safely)</span></span>
+      </label>
+
+      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px; background:var(--surface-alt);">
+        <strong style="font-size:12px;">HuggingFace Token Authentication (optional — faster pulls &amp; gated repos)</strong>
+        <div class="field">
+          <select id="cmHFMode" class="input" onchange="syncCacheModalUI()">
+            <option value="none">None (anonymous public HuggingFace Hub)</option>
+            <option value="existing">Use Existing Kubernetes Secret</option>
+            <option value="create">Paste HF Token (create Kubernetes Secret)</option>
+          </select>
+        </div>
+        <div id="cmHFExistingBox" class="grid-2 hidden">
+          <div class="field"><label>Secret Name</label><select id="cmHFSec" class="input mono" onchange="syncCacheSecKeys()"></select></div>
+          <div class="field"><label>Secret Key</label><select id="cmHFKey" class="input mono"></select></div>
+        </div>
+        <div id="cmHFCreateBox" class="grid-2 hidden">
+          <div class="field"><label>HF Token (<span class="mono">hf_...</span>)</label><input id="cmHFRaw" class="input mono" type="password" placeholder="hf_xxxxxxxxxxxxxxxxxxxx" autocomplete="off" /></div>
+          <div class="field"><label>New Secret Name</label><input id="cmHFNewSec" class="input mono" placeholder="auto: <cache>-hf-token" /></div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+        <strong style="font-size:12px; color:var(--teal);">HF Models &amp; GPU Kernel Caches</strong>
+        <div class="field">
+          <label>Pick from Existing Kubernetes Models (auto-detected HF repo IDs)</label>
+          <div id="cmModelChips" style="display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto;"></div>
+        </div>
+        <div class="field">
+          <label>Added HF Model Repos</label>
+          <div id="cmModelPills" style="display:flex; flex-wrap:wrap; gap:6px; min-height:24px; margin-bottom:6px;"></div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input id="cmModelInput" class="input mono" style="flex:1; height:34px;" placeholder="Add HuggingFace repo ID (e.g. Qwen/Qwen4-35B-A3B-FP8)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('cm');}" />
+            <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('cm')">+ Add</button>
+          </div>
+        </div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmKernels" type="checkbox" checked /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
+      </div>
+
+      <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+        <strong style="font-size:12px; color:var(--orange);">lm-eval Benchmark Datasets &amp; Wheelhouse</strong>
+        <div class="field">
+          <label>lm-eval Benchmark Datasets to Pre-Warm</label>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="openai/gsm8k" checked /> gsm8k</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="google/IFEval" checked /> ifeval</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="lukaemon/bbh" /> bbh_cot_zeroshot</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="hails/mmlu_no_train" /> mmlu_flan_cot_zeroshot</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="cm-ds-cb" value="EleutherAI/hendrycks_math" /> minerva_math</label>
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;" title="Gated HF dataset (requires HF token)"><input type="checkbox" class="cm-ds-cb" value="Idavidrein/gpqa" /> gpqa_diamond_cot (HF token)</label>
+          </div>
+          <input id="cmDatasets" class="input mono" style="margin-top:6px;" placeholder="Extra HF datasets (optional, comma-separated)" />
+        </div>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmWheels" type="checkbox" checked /> Cache <span class="mono">lm-eval[api,ifeval,math]</span> pip wheelhouse for fast offline startup</label>
+      </div>
+
+      <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="cmWarmNow" type="checkbox" checked /> Pre-warm selected models, datasets &amp; wheels immediately after PVC binds</label>
+    </div>
+    <div class="modal-foot">
+      <span class="muted mono" style="font-size:11px;" id="cmTargetNs"></span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-ghost" onclick="closeCacheModal()">Cancel</button>
+        <button class="btn btn-teal" onclick="submitCache()">Allocate Cache Volume</button>
+      </div>
+    </div>
+  </aside>
+
   <div id="toast" class="toast"><span class="dot" style="background:var(--orange);"></span><span id="toastMsg"></span></div>
 
   <script>
     const state = {
-      ns: "all", namespaces: [], servers: [], models: [], activity: [], benchmarks: [], nodes: [], secrets: [],
+      ns: "all", namespaces: [], servers: [], models: [], activity: [], benchmarks: [], caches: [], storageClasses: [], modelRepos: [], nodes: [], secrets: [],
       tab: "models", engine: "all", server: "all", search: "",
       drawerKind: null, selected: null, dtab: "placement",
       srvMode: "omlx", deployMode: "omlx", deployView: "form",
@@ -656,8 +801,8 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act, bms] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q), api("/api/v1/benchmarks" + q)]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || [];
+        const [srvs, mdls, act, bms, ccs] = await Promise.all([api("/api/v1/servers" + q), api("/api/v1/models" + q), api("/api/v1/activity" + q), api("/api/v1/benchmarks" + q), api("/api/v1/caches" + q)]);
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || [];
         render(refreshDrawer);
       } catch (e) { toast("Sync error: " + e.message); }
     }
@@ -680,13 +825,14 @@
       $("cntModels").textContent = state.models.length;
       $("cntServers").textContent = state.servers.length;
       $("cntBench").textContent = state.benchmarks.length;
+      $("cntCaches").textContent = state.caches.length;
       $("cntActivity").textContent = state.activity.length;
 
       const cur = $("serverFilter").value || "all";
       $("serverFilter").innerHTML = `<option value="all">All Servers</option>` + state.servers.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)} (${esc(s.spec.type)})</option>`).join("");
       $("serverFilter").value = cur;
 
-      renderModels(); renderServers(); renderBenchmarks(); renderActivity();
+      renderModels(); renderServers(); renderBenchmarks(); renderCaches(); renderActivity();
       if (refreshDrawer && state.drawerKind) renderDrawer();
     }
 
@@ -922,6 +1068,10 @@
         renderBenchmarkDrawer(body, tabsBar);
         return;
       }
+      if (state.drawerKind === "cache") {
+        renderCacheDrawer(body, tabsBar);
+        return;
+      }
 
       if (state.drawerKind === "server") {
         const s = state.servers.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
@@ -1080,6 +1230,25 @@
               <div class="field"><label>Service Name</label><input id="epSvcName" class="input mono" value="${esc(m.spec?.service?.name || '')}" placeholder="${esc(m.metadata.name)}" /></div>
               <div class="field"><label>Service Port</label><input id="epSvcPort" class="input mono" type="number" value="${m.spec?.service?.port || ''}" placeholder="${m.spec?.port || 8000}" /></div>
             </div>
+            <div style="padding-top:8px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+              <div class="grid-2">
+                <div class="field"><label>Cache Volume (<span class="mono">ModelCache</span>)</label>
+                  <select id="epCacheRef" class="input mono">
+                    <option value="">None</option>
+                    ${state.caches.filter(cc => cc.metadata.namespace === m.metadata.namespace).map(cc => {
+                      const cst = cc.status || {};
+                      const mode = (cst.accessModes || cc.spec?.storage?.accessModes || []).some(x => x.includes("Many") || x === "RWX") ? "RWX" : "RWO";
+                      return `<option value="${esc(cc.metadata.name)}" ${m.spec?.cacheRef?.name===cc.metadata.name?'selected':''}>${esc(cc.metadata.name)} (${esc(cst.capacity || cc.spec?.storage?.size || "")} · ${mode}${cst.hfTokenConfigured?" · HF Token ✓":""})</option>`;
+                    }).join("")}
+                  </select>
+                </div>
+                <div class="field"><label>Cache Mount Path</label><input id="epCachePath" class="input mono" value="${esc(m.spec?.cacheRef?.mountPath || '/cache')}" placeholder="/cache" /></div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epCacheKernels" type="checkbox" ${m.spec?.cacheRef?.mountKernels !== false ? 'checked' : ''} /> Mount Triton / vLLM / FlashInfer kernel caches</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="epCacheHFToken" type="checkbox" ${m.spec?.cacheRef?.injectHFToken !== false ? 'checked' : ''} /> Inject <span class="mono">HF_TOKEN</span></label>
+              </div>
+            </div>
             <div style="padding:10px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-size:12px; display:flex; gap:8px; align-items:flex-start;">
               ${ICO.shield} <span>Saving triggers a rollout on <strong>${esc(curSrvs.join(', '))}</strong> with smoke-test auto-rollback protection.</span>
             </div>
@@ -1149,6 +1318,13 @@
           name: $("epSvcName") ? $("epSvcName").value.trim() : "",
           port: $("epSvcPort") && $("epSvcPort").value ? Number($("epSvcPort").value) : 0,
         },
+        clearCache: $("epCacheRef") ? !$("epCacheRef").value : false,
+        cacheRef: ($("epCacheRef") && $("epCacheRef").value) ? {
+          name: $("epCacheRef").value,
+          mountPath: ($("epCachePath") && $("epCachePath").value.trim()) || "/cache",
+          mountKernels: $("epCacheKernels") ? $("epCacheKernels").checked : true,
+          injectHFToken: $("epCacheHFToken") ? $("epCacheHFToken").checked : true,
+        } : undefined,
       });
     }
 
@@ -1322,6 +1498,12 @@
           extraArgs: $("k8sExtraArgs").value, memGuardGiB: Number($("k8sMemGuard").value) || 0,
           modelsHostDir: $("k8sHostDir").value.trim(),
         },
+        cacheRef: $("k8sCacheRef").value ? {
+          name: $("k8sCacheRef").value,
+          mountPath: $("k8sCachePath").value.trim() || "/cache",
+          mountKernels: $("k8sCacheKernels").checked,
+          injectHFToken: $("k8sCacheHFToken").checked,
+        } : undefined,
       };
     }
 
@@ -1964,7 +2146,9 @@
             categories: cats,
             lmEvalTasks: lmTasks,
             lmEvalLimit: Number($("bmLmLimit").value) || 0,
+            lmEvalMaxGenToks: Number($("bmLmMaxToks").value) || 4096,
             lmEvalCachePVC: $("bmLmPvc").value.trim(),
+            cacheRef: $("bmCacheRef").value ? { name: $("bmCacheRef").value } : undefined,
             lmEvalImage: $("bmLmImg").value.trim(),
             includePerf: $("bmLmPerf").checked,
           }),
@@ -1982,10 +2166,338 @@
       } catch (e) { toast("Delete failed: " + e.message); }
     }
 
+    function populateCacheDropdowns(ns) {
+      const list = state.caches.filter(c => !ns || ns === "all" || c.metadata.namespace === ns);
+      const opts = `<option value="">None</option>` + list.map(c => {
+        const st = c.status || {};
+        const mode = (st.accessModes || []).some(m => m.includes("Many")) ? "RWX" : "RWO";
+        return `<option value="${esc(c.metadata.name)}">${esc(c.metadata.name)} (${esc(st.capacity || c.spec?.storage?.size || "")} · ${mode}${st.hfTokenConfigured ? " · HF Token ✓" : ""})</option>`;
+      }).join("");
+      if ($("k8sCacheRef")) {
+        const prev = $("k8sCacheRef").value;
+        $("k8sCacheRef").innerHTML = opts;
+        if (prev && list.some(c => c.metadata.name === prev)) $("k8sCacheRef").value = prev;
+      }
+      if ($("bmCacheRef")) {
+        const prev = $("bmCacheRef").value;
+        $("bmCacheRef").innerHTML = `<option value="">None (download fresh)</option>` + list.map(c => `<option value="${esc(c.metadata.name)}">${esc(c.metadata.name)} (${esc(c.status?.capacity || c.spec?.storage?.size || "")})</option>`).join("");
+        if (prev && list.some(c => c.metadata.name === prev)) $("bmCacheRef").value = prev;
+      }
+    }
+    function syncK8sCacheHint() {
+      const name = $("k8sCacheRef")?.value || "";
+      const el = $("k8sCacheHint");
+      if (!el) return;
+      if (!name) { el.innerHTML = ""; return; }
+      const mc = state.caches.find(c => c.metadata.name === name);
+      const modes = mc?.status?.accessModes || mc?.spec?.storage?.accessModes || [];
+      const isRWX = modes.some(m => m.includes("Many") || m === "RWX");
+      const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).length;
+      if (!isRWX && srvs > 1) {
+        el.innerHTML = `<span style="color:var(--warn);">⚠ ${esc(name)} is ReadWriteOnce (RWO), but ${srvs} servers are selected. Use an RWX cache for multi-node models.</span>`;
+      } else {
+        el.innerHTML = `<span class="muted">Mounts PVC <span class="mono">${esc(mc?.status?.pvcName || name)}</span> + HF_HOME &amp; kernel caches${mc?.status?.hfTokenConfigured ? " + HF_TOKEN" : ""}.</span>`;
+      }
+    }
+
+    function renderCaches() {
+      const q = ($("cacheSearch")?.value || "").toLowerCase().trim();
+      const list = state.caches.filter(c => {
+        if (!q) return true;
+        const hay = `${c.metadata.name} ${c.status?.pvcName||""} ${c.status?.storageClassName||""} ${(c.spec?.contents?.models||[]).join(" ")} ${(c.spec?.contents?.datasets||[]).join(" ")}`.toLowerCase();
+        return hay.includes(q);
+      });
+      populateCacheDropdowns(state.ns);
+      $("cachesBody").innerHTML = !list.length
+        ? `<tr><td colspan="8" style="text-align:center; padding:32px;" class="muted">No cache volumes yet. Click <strong>+ Allocate Cache Volume</strong> to provision or adopt a PVC.</td></tr>`
+        : list.map(c => {
+          const ns = c.metadata.namespace, name = c.metadata.name, st = c.status || {};
+          const modes = st.accessModes || c.spec?.storage?.accessModes || [];
+          const isRWX = modes.some(m => m.includes("Many") || m === "RWX");
+          const phase = st.phase || "Pending";
+          const pCol = phase === "Ready" || phase === "Bound" ? "var(--success)" : phase === "Warming" ? "var(--teal)" : phase === "Failed" ? "var(--err)" : "var(--muted)";
+          const pBg = phase === "Ready" || phase === "Bound" ? "var(--success-soft)" : phase === "Warming" ? "var(--teal-soft)" : phase === "Failed" ? "var(--err-soft)" : "var(--surface-alt)";
+          const items = st.cachedItems || [];
+          const modelsN = items.filter(x => x.kind === "model").length || (c.spec?.contents?.models?.length || 0);
+          const dsN = items.filter(x => x.kind === "dataset").length || (c.spec?.contents?.datasets?.length || 0);
+          const attached = [...(st.attachedModels || []), ...(st.attachedBenchmarks || [])];
+          return `<tr style="cursor:pointer;" onclick="openCacheDrawer('${esc(ns)}','${esc(name)}')">
+            <td><div style="font-weight:700;">${esc(name)}</div><div class="muted mono" style="font-size:11px;">pvc/${esc(st.pvcName || name)}${st.adopted ? " (adopted)" : ""} · ${esc(ns)}</div></td>
+            <td><div class="mono" style="font-size:12px;">${esc(st.storageClassName || c.spec?.storage?.storageClassName || "default")}</div><span class="badge" style="margin-top:3px;background:${isRWX?'var(--teal-soft)':'var(--orange-soft)'};color:${isRWX?'var(--teal)':'var(--orange)'};">${isRWX?'RWX':'RWO'}</span></td>
+            <td class="mono"><div style="font-weight:600;">${esc(st.capacity || c.spec?.storage?.size || "—")}</div><div class="muted" style="font-size:11px;">${st.usedHuman ? `used: ${esc(st.usedHuman)}` : `reclaim: ${esc(c.spec?.storage?.reclaimPolicy || "Retain")}`}</div></td>
+            <td><div style="display:flex;gap:4px;flex-wrap:wrap;font-size:11px;">${modelsN ? `<span class="tag" style="background:var(--teal-soft);color:var(--teal);">${modelsN} models</span>` : ""}${dsN ? `<span class="tag" style="background:var(--orange-soft);color:var(--orange);">${dsN} datasets</span>` : ""}${c.spec?.contents?.cacheLmEvalWheels ? `<span class="tag" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">lm-eval wheels</span>` : ""}${!modelsN && !dsN && !c.spec?.contents?.cacheLmEvalWheels ? `<span class="muted">empty</span>` : ""}</div></td>
+            <td>${st.hfTokenConfigured ? `<span class="badge" style="background:var(--success-soft);color:var(--success);">${esc(st.hfTokenSource || "HF Token")}</span>` : `<span class="muted" style="font-size:11px;">Anonymous</span>`}</td>
+            <td>${attached.length ? attached.slice(0,3).map(a => `<span class="tag mono" style="margin-right:4px;background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">${esc(a)}</span>`).join("") + (attached.length > 3 ? `<span class="muted">+${attached.length-3}</span>` : "") : `<span class="muted">—</span>`}</td>
+            <td><span class="badge" style="background:${pBg};color:${pCol};">${esc(phase)}</span></td>
+            <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation();">
+              <div style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end;">
+                <button class="btn btn-teal btn-sm" onclick="warmCache('${esc(ns)}','${esc(name)}')">Pre-Warm</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteCache('${esc(ns)}','${esc(name)}',${!!st.adopted})">Delete</button>
+              </div>
+            </td>
+          </tr>`;
+        }).join("");
+    }
+
+    async function openCacheModal() {
+      const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+      $("cmTargetNs").textContent = `target namespace: ${targetNs}`;
+      $("cmName").value = ""; $("cmMode").value = "create"; $("cmSize").value = "200Gi"; $("cmExistingPVC").value = "";
+      $("cmDeleteOnRemove").checked = false; $("cmHFMode").value = "none"; $("cmHFRaw").value = ""; $("cmHFNewSec").value = "";
+      state.cmModels = [];
+      renderCacheModelPills("cm");
+      $("cmModelInput").value = ""; $("cmDatasets").value = "";
+      document.querySelectorAll(".cm-ds-cb").forEach(cb => { cb.checked = (cb.value === "openai/gsm8k" || cb.value === "google/IFEval"); });
+      syncCacheModalUI();
+      $("cacheDrawerBackdrop").classList.add("open");
+      $("cacheDrawerForm").classList.add("open");
+      try {
+        const [scResp, secResp, repoResp] = await Promise.all([
+          api("/api/v1/storageclasses").catch(() => ({ items: [] })),
+          api(`/api/v1/secrets?namespace=${encodeURIComponent(targetNs)}`).catch(() => ({ items: [] })),
+          api(`/api/v1/caches/model-repos?namespace=${encodeURIComponent(targetNs)}`).catch(() => ({ items: [] })),
+        ]);
+        state.storageClasses = scResp.items || [];
+        state.secrets = secResp.items || [];
+        state.modelRepos = repoResp.items || [];
+        $("cmSC").innerHTML = `<option value="">(cluster default)</option>` + state.storageClasses.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${s.isDefault ? " (default)" : ""}</option>`).join("");
+        $("cmHFSec").innerHTML = state.secrets.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("") || `<option value="">No secrets in namespace</option>`;
+        syncCacheSecKeys();
+        $("cmModelChips").innerHTML = state.modelRepos.length
+          ? state.modelRepos.map(m => `<button type="button" onclick="appendCacheModelRepo('${esc(m.hfRepo)}')" title="Add ${esc(m.hfRepo)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--teal-soft);color:var(--teal);border:1px solid rgba(20,184,166,0.35);">+ ${esc(m.modelName)} <span class="mono" style="opacity:0.8;font-weight:400;">(${esc(m.hfRepo)})</span></button>`).join("")
+          : `<span class="muted" style="font-size:11.5px;">No Kubernetes models with auto-detected HF repos in this namespace — enter repo IDs below.</span>`;
+      } catch (e) { toast("Cache metadata load warning: " + e.message); }
+    }
+    function closeCacheModal() {
+      $("cacheDrawerBackdrop").classList.remove("open");
+      $("cacheDrawerForm").classList.remove("open");
+    }
+    function syncCacheModalUI() {
+      const adopt = $("cmMode").value === "adopt";
+      $("cmCreateBox").classList.toggle("hidden", adopt);
+      $("cmAdoptBox").classList.toggle("hidden", !adopt);
+      $("cmReclaimWrap").classList.toggle("hidden", adopt);
+      const hm = $("cmHFMode").value;
+      $("cmHFExistingBox").classList.toggle("hidden", hm !== "existing");
+      $("cmHFCreateBox").classList.toggle("hidden", hm !== "create");
+    }
+    function syncCacheSecKeys() {
+      const sec = state.secrets.find(s => s.name === $("cmHFSec").value);
+      const keys = sec?.keys || ["token"];
+      $("cmHFKey").innerHTML = keys.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
+    }
+    function renderCacheModelPills(prefix) {
+      const list = prefix === "cm" ? (state.cmModels || []) : (state.dcModels || []);
+      const el = $(prefix === "cm" ? "cmModelPills" : "dcModelPills");
+      if (!el) return;
+      if (!list.length) {
+        el.innerHTML = `<span class="muted" style="font-size:11.5px;">No models added yet — pick one above or enter a repo ID below.</span>`;
+        return;
+      }
+      el.innerHTML = list.map((repo, idx) => `
+        <span class="mono" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 10px;border-radius:999px;font-size:11.5px;background:var(--surface);border:1px solid var(--border);color:var(--text);">
+          <span>${esc(repo)}</span>
+          <button type="button" onclick="removeCacheModelPill('${prefix}',${idx})" title="Remove ${esc(repo)}" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:0 2px;">&times;</button>
+        </span>`).join("");
+    }
+    function addCacheModelPill(prefix, repo) {
+      const clean = String(repo || "").trim();
+      if (!clean) return;
+      const key = prefix === "cm" ? "cmModels" : "dcModels";
+      if (!Array.isArray(state[key])) state[key] = [];
+      if (!state[key].includes(clean)) state[key].push(clean);
+      renderCacheModelPills(prefix);
+    }
+    function addCacheModelFromInput(prefix) {
+      const inp = $(prefix === "cm" ? "cmModelInput" : "dcModelInput");
+      if (!inp) return;
+      const parts = inp.value.split(",").map(s => s.trim()).filter(Boolean);
+      parts.forEach(p => addCacheModelPill(prefix, p));
+      inp.value = "";
+    }
+    function removeCacheModelPill(prefix, idx) {
+      const key = prefix === "cm" ? "cmModels" : "dcModels";
+      if (!Array.isArray(state[key])) return;
+      state[key].splice(idx, 1);
+      renderCacheModelPills(prefix);
+    }
+    function appendCacheModelRepo(repo) {
+      addCacheModelPill("cm", repo);
+    }
+    async function submitCache() {
+      const ns = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
+      const name = $("cmName").value.trim();
+      if (!name) return toast("Cache name is required");
+      const adopt = $("cmMode").value === "adopt";
+      const hm = $("cmHFMode").value;
+      addCacheModelFromInput("cm");
+      const body = {
+        namespace: ns, name,
+        size: adopt ? "" : ($("cmSize").value.trim() || "200Gi"),
+        storageClassName: adopt ? "" : $("cmSC").value,
+        accessModes: adopt ? [] : [$("cmAccess").value],
+        existingPVC: adopt ? $("cmExistingPVC").value.trim() : "",
+        reclaimPolicy: (!adopt && $("cmDeleteOnRemove").checked) ? "Delete" : "Retain",
+        hfTokenSecretName: hm === "existing" ? $("cmHFSec").value : "",
+        hfTokenSecretKey: hm === "existing" ? $("cmHFKey").value : "token",
+        hfTokenRaw: hm === "create" ? $("cmHFRaw").value.trim() : "",
+        hfTokenNewSecretName: hm === "create" ? $("cmHFNewSec").value.trim() : "",
+        models: [...(state.cmModels || [])],
+        datasets: [
+          ...Array.from(document.querySelectorAll(".cm-ds-cb:checked")).map(cb => cb.value),
+          ...$("cmDatasets").value.split(",").map(s => s.trim()).filter(Boolean),
+        ],
+        cacheLmEvalWheels: $("cmWheels").checked,
+        includeKernels: $("cmKernels").checked,
+        prewarmNow: $("cmWarmNow").checked,
+      };
+      try {
+        await api("/api/v1/caches", { method: "POST", body: JSON.stringify(body) });
+        closeCacheModal(); switchTab("caches"); await loadAll();
+        toast(`Allocated ModelCache/${name}`);
+      } catch (e) { toast("Allocate cache failed: " + e.message); }
+    }
+    function openCacheDrawer(ns, name) {
+      state.drawerKind = "cache"; state.selected = { ns, name };
+      const c = state.caches.find(x => x.metadata.namespace === ns && x.metadata.name === name);
+      state.dcModelsKey = `${ns}/${name}`;
+      state.dcModels = [...(c?.spec?.contents?.models || [])];
+      $("drawerCloneBtn").classList.add("hidden");
+      $("backdrop").classList.add("open"); $("drawer").classList.add("open");
+      renderDrawer();
+    }
+    function renderCacheDrawer(body, tabsBar) {
+      const c = state.caches.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
+      if (!c) return;
+      const ns = c.metadata.namespace, name = c.metadata.name, st = c.status || {};
+      $("drawerTitle").textContent = name;
+      $("drawerSub").textContent = `ModelCache/${name} · pvc/${st.pvcName || name} · ${st.storageClassName || "default"}`;
+      tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Cache Volume</button></nav>`;
+      const items = st.cachedItems || [];
+      const knownDS = ["openai/gsm8k", "google/IFEval", "lukaemon/bbh", "hails/mmlu_no_train", "EleutherAI/hendrycks_math", "Idavidrein/gpqa"];
+      const dsLabels = { "openai/gsm8k": "gsm8k", "google/IFEval": "ifeval", "lukaemon/bbh": "bbh_cot_zeroshot", "hails/mmlu_no_train": "mmlu_flan_cot_zeroshot", "EleutherAI/hendrycks_math": "minerva_math", "Idavidrein/gpqa": "gpqa_diamond_cot" };
+      const curDS = c.spec?.contents?.datasets || [];
+      const extraDS = curDS.filter(d => !knownDS.includes(d));
+      const incKernels = c.spec?.contents?.includeKernels !== false;
+      const isDeletePolicy = (c.spec?.storage?.reclaimPolicy || "Retain") === "Delete";
+      if (state.dcModelsKey !== `${ns}/${name}`) {
+        state.dcModelsKey = `${ns}/${name}`;
+        state.dcModels = [...(c.spec?.contents?.models || [])];
+      }
+      body.innerHTML = `
+        <div class="grid-3">
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Capacity</div><div class="mono" style="font-size:16px;font-weight:700;">${esc(st.capacity || c.spec?.storage?.size || "—")}</div><div class="muted" style="font-size:11px;">${st.usedHuman ? `Used: ${esc(st.usedHuman)}` : "—"}</div></div>
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Reclaim Policy</div><div class="mono" style="font-size:16px;font-weight:700;">${esc(c.spec?.storage?.reclaimPolicy || "Retain")}</div><div class="muted" style="font-size:11px;">${st.adopted ? "Adopted PVC" : "Managed PVC"}</div></div>
+          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">HF Auth</div><div style="font-size:13px;font-weight:700;color:${st.hfTokenConfigured?'var(--success)':'var(--muted)'};">${esc(st.hfTokenSource || "Anonymous")}</div></div>
+        </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+          <strong style="font-size:12px; color:var(--teal);">HF Models &amp; GPU Kernel Caches</strong>
+          <div class="field">
+            <label>HF Model Repos</label>
+            <div id="dcModelPills" style="display:flex; flex-wrap:wrap; gap:6px; min-height:24px; margin-bottom:6px;"></div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="dcModelInput" class="input mono" style="flex:1; height:34px;" placeholder="Add HuggingFace repo ID (e.g. RedHatAI/gemma-4-26B-A4B-it-NVFP4)" onkeydown="if(event.key==='Enter'){event.preventDefault();addCacheModelFromInput('dc');}" />
+              <button type="button" class="btn btn-ghost btn-sm" style="height:34px; white-space:nowrap;" onclick="addCacheModelFromInput('dc')">+ Add</button>
+            </div>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcKernels" type="checkbox" ${incKernels ? "checked" : ""} /> Prepare Triton / vLLM / FlashInfer kernel cache directories</label>
+        </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+          <strong style="font-size:12px; color:var(--orange);">lm-eval Benchmark Datasets &amp; Wheelhouse</strong>
+          <div class="field">
+            <label>lm-eval Benchmark Datasets</label>
+            <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px;">
+              ${knownDS.map(d => `<label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" class="dc-ds-cb" value="${esc(d)}" ${curDS.includes(d) ? "checked" : ""} /> ${esc(dsLabels[d])}</label>`).join("")}
+            </div>
+            <input id="dcExtraDS" class="input mono" style="margin-top:6px;" value="${esc(extraDS.join(", "))}" placeholder="Extra HF datasets (optional, comma-separated)" />
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcWheels" type="checkbox" ${c.spec?.contents?.cacheLmEvalWheels ? "checked" : ""} /> Cache <span class="mono">lm-eval[api,ifeval,math]</span> pip wheelhouse</label>
+        </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--surface-alt);">
+          <strong style="font-size:12px;">Volume Capacity, Lifecycle &amp; Reclaim</strong>
+          <div class="field">
+            <label>Volume Size (Expand Only)</label>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input id="dcSize" class="input mono" style="height:34px; width:140px;" value="${esc(c.spec?.storage?.size || st.capacity || "")}" data-orig="${esc(c.spec?.storage?.size || st.capacity || "")}" placeholder="500Gi" />
+              <span class="muted" style="font-size:11px;">PVCs can only grow (e.g. <span class="mono">500Gi</span>, <span class="mono">1Ti</span>) — requires CSI <span class="mono">allowVolumeExpansion</span>.</span>
+            </div>
+          </div>
+          ${st.adopted
+            ? `<div class="muted" style="font-size:11.5px;">Adopted PVC — reclaim policy is locked to <strong>Retain</strong> (never deleted by KubeOcto).</div>`
+            : `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="dcDeleteOnRemove" type="checkbox" ${isDeletePolicy ? "checked" : ""} /> <span>Delete underlying PVC when this <span class="mono">ModelCache</span> is deleted</span></label>`
+          }
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;"><input id="dcAutoWarm" type="checkbox" ${c.spec?.prewarm?.auto ? "checked" : ""} /> Auto pre-warm on spec change</label>
+          <div style="display:flex; gap:8px; justify-content:flex-end; padding-top:4px;">
+            <button class="btn btn-ghost btn-sm" onclick="saveCacheSettings('${esc(ns)}','${esc(name)}',${!!st.adopted},false)">Save Settings</button>
+            <button class="btn btn-teal btn-sm" onclick="saveCacheSettings('${esc(ns)}','${esc(name)}',${!!st.adopted},true)">Save &amp; Pre-Warm Now</button>
+          </div>
+        </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
+          <strong style="font-size:12px;">Cached Artifacts (${items.length})</strong>
+          ${items.length ? items.map(it => `<div style="display:flex;justify-content:space-between;font-size:12px;"><span class="mono">[${esc(it.kind)}] ${esc(it.id)}</span><span class="mono muted">${esc(it.sizeHuman || "")}</span></div>`).join("") : `<div class="muted" style="font-size:12px;">No pre-warm inventory recorded yet.</div>`}
+        </div>
+        <div class="card" style="padding:12px;">
+          <strong style="font-size:12px;">Attached Workloads</strong>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+            ${(st.attachedModels || []).map(m => `<span class="tag mono" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">Model/${esc(m)}</span>`).join("")}
+            ${(st.attachedBenchmarks || []).map(b => `<span class="tag mono" style="background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">Bench/${esc(b)}</span>`).join("")}
+            ${!(st.attachedModels?.length || st.attachedBenchmarks?.length) ? `<span class="muted" style="font-size:12px;">Not attached to any Model or ModelBenchmark yet.</span>` : ""}
+          </div>
+        </div>
+        <div class="muted mono" style="font-size:11px;">Status: ${esc(st.message || st.phase || "—")}${st.lastWarmJobName ? `<br/>Last Warm Job: ${esc(st.lastWarmJobName)} (${esc(st.lastWarmStatus || "")})` : ""}</div>`;
+      renderCacheModelPills("dc");
+    }
+    async function saveCacheSettings(ns, name, adopted, prewarmNow) {
+      addCacheModelFromInput("dc");
+      const models = [...(state.dcModels || [])];
+      const datasets = [
+        ...Array.from(document.querySelectorAll(".dc-ds-cb:checked")).map(cb => cb.value),
+        ...$("dcExtraDS").value.split(",").map(s => s.trim()).filter(Boolean),
+      ];
+      const body = {
+        setModels: true, models,
+        setDatasets: true, datasets,
+        cacheLmEvalWheels: $("dcWheels").checked,
+        includeKernels: $("dcKernels").checked,
+        prewarmAuto: $("dcAutoWarm").checked,
+        prewarmNow,
+      };
+      const sizeEl = $("dcSize");
+      if (sizeEl) {
+        const newSize = sizeEl.value.trim();
+        const origSize = (sizeEl.dataset.orig || "").trim();
+        if (newSize && newSize !== origSize) body.size = newSize;
+      }
+      if (!adopted && $("dcDeleteOnRemove")) {
+        body.reclaimPolicy = $("dcDeleteOnRemove").checked ? "Delete" : "Retain";
+      }
+      try {
+        await api(`/api/v1/caches/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify(body) });
+        toast(prewarmNow ? `Saved settings & triggered Pre-Warm for ${name}` : `Updated settings for ModelCache/${name}`);
+        await loadAll(true);
+      } catch (e) { toast("Update cache failed: " + e.message); }
+    }
+    async function warmCache(ns, name, addRepo = "") {
+      const addModels = addRepo ? addRepo.split(",").map(s => s.trim()).filter(Boolean) : [];
+      try {
+        await api(`/api/v1/caches/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/warm`, { method: "POST", body: JSON.stringify({ addModels }) });
+        toast(`Triggered Pre-Warm Job for ${name}`); await loadAll(true);
+      } catch (e) { toast("Pre-warm failed: " + e.message); }
+    }
+    async function deleteCache(ns, name, adopted = false) {
+      const delPVC = !adopted && confirm(`Also DELETE the underlying PVC for ${name}?\n\nClick OK to delete BOTH ModelCache and PVC.\nClick Cancel to keep (Retain) the PVC and delete only the ModelCache CR.`);
+      if (!confirm(`Confirm deleting ModelCache ${ns}/${name}${delPVC ? " AND its PVC" : " (PVC retained)"}?`)) return;
+      try {
+        await api(`/api/v1/caches/${encodeURIComponent(ns)}/${encodeURIComponent(name)}?deletePVC=${delPVC}`, { method: "DELETE" });
+        if (state.drawerKind === "cache" && state.selected?.name === name) closeDrawer();
+        toast(`Deleted ModelCache/${name}`); await loadAll();
+      } catch (e) { toast("Delete failed: " + e.message); }
+    }
+
     function switchTab(tab) {
       state.tab = tab;
       document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "benchmarks", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
+      ["models", "servers", "benchmarks", "caches", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
     }
     function filterServer(name) { state.server = name; $("serverFilter").value = name; switchTab("models"); renderModels(); }
 

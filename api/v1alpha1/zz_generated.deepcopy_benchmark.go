@@ -100,6 +100,11 @@ func (in *ModelBenchmarkSpec) DeepCopyInto(out *ModelBenchmarkSpec) {
 		*out = new(SecretKeyRef)
 		**out = **in
 	}
+	if in.CacheRef != nil {
+		in, out := &in.CacheRef, &out.CacheRef
+		*out = new(CacheRefSpec)
+		(*in).DeepCopyInto(*out)
+	}
 }
 
 func (in *ModelBenchmarkSpec) DeepCopy() *ModelBenchmarkSpec {
