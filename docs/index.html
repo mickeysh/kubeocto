@@ -147,14 +147,21 @@
         <div class="nav-title">Core Operations</div>
         <a class="nav-link" href="#servers">ModelServers (oMLX &amp; GPU)</a>
         <a class="nav-link" href="#models">Models &amp; Placement</a>
-        <a class="nav-link" href="#services">Managed ClusterIP Services</a>
-        <a class="nav-link" href="#smoketests">Smoke Tests &amp; Rollback</a>
+        <a class="nav-link" href="#services" data-since="v0.2.4">Managed ClusterIP Services</a>
+        <a class="nav-link" href="#smoketests" data-since="v0.2.4">Smoke Tests &amp; Rollback</a>
       </div>
       <div class="nav-group">
-        <div class="nav-title">v0.3.x Eval, Cache &amp; Ops</div>
-        <a class="nav-link" href="#caches">Cache Volumes (ModelCache)</a>
-        <a class="nav-link" href="#benchmarks">Benchmarking &amp; Compare</a>
-        <a class="nav-link" href="#activity">Activity &amp; Log Sidebar</a>
+        <div class="nav-title">Eval, Cache &amp; Ops</div>
+        <a class="nav-link" href="#benchmarks" data-since="v0.3.0">Benchmarking &amp; Compare</a>
+        <a class="nav-link" href="#caches" data-since="v0.3.1">Cache Volumes (ModelCache)</a>
+        <a class="nav-link" href="#qualification-schedule" data-since="v0.3.3">Qualification, Cron &amp; Jobs</a>
+        <a class="nav-link" href="#observability-auth" data-since="v0.3.3">Prometheus, Split Mode &amp; Auth</a>
+        <a class="nav-link" href="#kvcache-workloads" data-since="v0.3.4">KV-Cache Tiers &amp; Workloads</a>
+        <a class="nav-link" href="#sglang-scale" data-since="v0.3.4">Native SGLang &amp; /scale</a>
+        <a class="nav-link" href="#optimization" data-since="v0.3.5">Auto-Tuning (ModelOptimization)</a>
+        <a class="nav-link" href="#endpoints" data-since="v0.3.5">Routing (ModelEndpoint)</a>
+        <a class="nav-link" href="#cosi-overview" data-since="v0.3.5">COSI Reports &amp; Overview UI</a>
+        <a class="nav-link" href="#activity" data-since="v0.2.4">Activity &amp; Log Sidebar</a>
         <a class="nav-link" href="#api">REST API &amp; RBAC Reference</a>
       </div>
     </aside>
@@ -396,7 +403,7 @@ kubectl -n models patch model qwen3-8b --type=merge -p '{"spec":{"serverRefs":["
       </section>
 
       <!-- 6. SERVICES -->
-      <section id="services">
+      <section id="services" data-since="v0.2.4">
         <h2>Managed <code>ClusterIP</code> Services</h2>
         <p>Enable <code>spec.service.enabled: true</code> on any Kubernetes model to expose a stable in-cluster DNS endpoint (<code>http://&lt;service&gt;.&lt;ns&gt;.svc.cluster.local:&lt;port&gt;</code>) that load-balances across all servers in <code>spec.serverRefs</code>.</p>
 
@@ -433,7 +440,7 @@ kubectl -n models get svc,endpoints qwen3-8b</code></pre></div>
       </section>
 
       <!-- 7. SMOKE TESTS -->
-      <section id="smoketests">
+      <section id="smoketests" data-since="v0.2.4">
         <h2>Smoke Tests &amp; Automatic Rollback</h2>
         <p>KubeOcto runs native Go HTTP smoke tests across <strong>7 inference protocols</strong> on both <strong>Kubernetes</strong> and <strong>oMLX</strong> models:</p>
 
@@ -465,7 +472,7 @@ kubectl -n models get svc,endpoints qwen3-8b</code></pre></div>
       </section>
 
       <!-- 8. BENCHMARKS -->
-      <section id="benchmarks">
+      <section id="benchmarks" data-since="v0.3.0">
         <h2>Model Benchmarking &amp; Comparison <span class="badge badge-teal">New in v0.3.0</span></h2>
         <p>Evaluate both <strong>performance</strong> (TTFT p50/p95, TPOT, <code>c=1/4/8</code> throughput, <code>tok/s per GiB</code>) and <strong>quality</strong> across Apple Silicon oMLX and Kubernetes GPU models, persist results as <code>ModelBenchmark</code> CRs (<code>mbench</code>), and compare them side-by-side.</p>
 
@@ -539,7 +546,7 @@ kubectl -n models get mbench</code></pre></div>
       </section>
 
       <!-- 8b. CACHE VOLUMES -->
-      <section id="caches">
+      <section id="caches" data-since="v0.3.1">
         <h2>Managed Cache Volumes (<span class="mono">ModelCache</span>) &amp; Local NVMe KV Offload</h2>
         <p>Allocate or adopt PersistentVolumeClaims (<code>RWX</code> for multi-node sharing or <code>RWO</code> for node-local NVMe) to cache HuggingFace model weights, <code>lm-eval</code> datasets &amp; offline pip wheelhouses, and Triton/vLLM/FlashInfer kernel caches — with optional <code>HF_TOKEN</code> authentication, live disk usage scanning &amp; per-model pruning, and safe <code>Retain</code> reclaim policy by default.</p>
         <div class="card" style="margin-bottom:14px;">
@@ -615,8 +622,145 @@ spec:
         </div>
       </section>
 
+      <!-- v0.3.3: QUALIFICATION, CRON, JOBS & A/B PLAYGROUND -->
+      <section id="qualification-schedule" data-since="v0.3.3">
+        <h2>Continuous Qualification Gates, Scheduled Benchmarks &amp; Jobs Console</h2>
+        <p>Automate regression gating on every Kubernetes <code>Model</code> rollout, schedule recurring UTC benchmark sweeps, stream side-by-side A/B prompts in the full-width <strong>Playground</strong>, and monitor every Kubernetes Job and in-process benchmark from the unified <strong>Jobs Console</strong>.</p>
+        <div class="grid-2">
+          <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Model.spec.qualification (auto-rollback on regression)
+spec:
+  qualification:
+    enabled: true
+    suite: quick
+    baselineBenchmarkRef: qwen-baseline
+    rollbackOnFailure: true
+    thresholds:
+      maxTTFTRegressionPercent: 15
+      maxThroughputRegressionPercent: 10
+      maxQualityRegressionPercent: 2</code></pre></div>
+          <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># ModelBenchmark.spec.schedule (UTC cron + history pruning)
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelBenchmark
+metadata:
+  name: qwen-nightly
+  namespace: models
+spec:
+  modelRef: qwen4-35b-a3b
+  suite: field-report
+  schedule: "0 3 * * *"
+  historyLimit: 5</code></pre></div>
+        </div>
+      </section>
+
+      <!-- v0.3.3: OBSERVABILITY, SPLIT MODE & UI AUTH -->
+      <section id="observability-auth" data-since="v0.3.3">
+        <h2>Prometheus Metrics, Split Mode, UI Auth &amp; Support Bundle</h2>
+        <p>Run KubeOcto as a single binary (<code>--mode=all</code>) or split the stateless UI/API from the operator (<code>--mode=operator</code> + <code>--mode=api</code> via Helm <code>deploymentMode: split</code>), export 9 <code>kubeocto_*</code> Prometheus gauges on <code>:8080/metrics</code> (with included <code>ServiceMonitor</code> and Grafana dashboard), protect the UI with optional RBAC (<code>--ui-auth-mode=none|token|proxy</code>), and download sanitized <code>.tar.gz</code> diagnostics bundles (<code>GET /api/v1/support-bundle</code>).</p>
+      </section>
+
+      <!-- v0.3.4: KV-CACHE TIERS, WORKLOADS & ADAPTIVE BENCHMARKS -->
+      <section id="kvcache-workloads" data-since="v0.3.4">
+        <h2>KV-Cache Tier Benchmarks, Realistic Workloads &amp; Adaptive Table</h2>
+        <p>Measure cold prefill vs. warm shared-prefix retrieval across GPU HBM, CPU RAM, local NVMe, and shared NFS cache tiers (<code>suite: kv-cache</code>), simulate realistic RAG/Agent/Coding/Doc/Chat traffic with <strong>SLO Goodput</strong>, custom <code>ConfigMap</code> JSONL datasets, and energy/cost estimates (<code>suite: workload</code>), or launch external harnesses via the pluggable runner Job contract (<code>suite: custom-runner</code>). The <strong>Benchmarks</strong> UI adapts its columns and Compare views automatically per suite (<code>All</code> / <code>Perf &amp; Quality</code> / <code>KV-Cache Tiers</code> / <code>Workloads / SLO</code> / <code>Scheduled</code>).</p>
+        <div class="grid-2">
+          <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># KV-Cache Tier Benchmark
+spec:
+  modelRef: gemma4-26b
+  suite: kv-cache
+  kvCache:
+    tierLabel: local-nvme
+    contextLengths: [8192, 16384, 32768]
+    warmIterations: 2</code></pre></div>
+          <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Realistic Workload &amp; SLO Goodput
+spec:
+  modelRef: qwen4-35b-a3b
+  suite: workload
+  workload:
+    profile: rag
+    arrivalRateRPS: 1.5
+    totalRequests: 24
+    ttftSLOMs: 2000
+    tpotSLOMs: 50</code></pre></div>
+        </div>
+      </section>
+
+      <!-- v0.3.4: NATIVE SGLANG & /SCALE -->
+      <section id="sglang-scale" data-since="v0.3.4">
+        <h2>Capability-Based Engine Drivers, Native SGLang &amp; <code>/scale</code></h2>
+        <p>KubeOcto decouples engine integrations behind capability drivers (<code>vllm</code>, <code>sglang</code>, <code>omlx</code>, <code>nim</code> — discoverable at <code>GET /api/v1/drivers</code>), adds native <strong>SGLang</strong> deployment &amp; Prometheus metrics scraping, and exposes the standard Kubernetes <code>/scale</code> subresource on <code>Model</code> so <code>kubectl scale</code>, HPA, and KEDA work out of the box.</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Scale any Kubernetes Model directly with kubectl or attach a standard HPA:
+kubectl -n models scale model qwen3-8b-vllm --replicas=2</code></pre></div>
+      </section>
+
+      <!-- v0.3.5: MODEL OPTIMIZATION -->
+      <section id="optimization" data-since="v0.3.5">
+        <h2>Automated Parameter Tuning (<code>ModelOptimization</code>)</h2>
+        <p>Run bounded parameter sweeps across <strong>Kubernetes GPU models</strong> (using sequential isolated trial Deployments with auto-tolerated Node taints, isolated <code>18000+</code> ports, and fail-fast on <code>CrashLoopBackOff</code>/<code>OOMKilled</code>) or <strong>Apple Silicon oMLX models</strong> (snapshotting and automatically restoring <code>spec.omlx.settings</code> after the sweep). KubeOcto scores constraints, marks Pareto-optimal trials, and lets you promote the winner as a tracked <code>Model</code> revision with one click.</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>apiVersion: kubeocto.io/v1alpha1
+kind: ModelOptimization
+metadata:
+  name: opt-qwen4
+  namespace: models
+spec:
+  modelRef: qwen4-35b-a3b
+  objective: maximize-throughput   # maximize-throughput | minimize-ttft | maximize-goodput
+  benchmarkSuite: quick
+  autoApply: false
+  constraints:
+    maxTTFTP95Ms: 1500
+    minQualityScore: 85
+  searchSpace:
+    gpuMemoryUtilization: ["0.85", "0.92"]
+    maxNumSeqs: [32, 64]
+    kvCacheDtype: ["fp8"]
+    # For Apple Silicon oMLX models:
+    # maxContextWindow: [16384, 32768]
+    # enableThinking: [true, false]
+    # qwen4PleSSDOffload: [false, true]
+    maxTrials: 4</code></pre></div>
+      </section>
+
+      <!-- v0.3.5: MODEL ENDPOINT -->
+      <section id="endpoints" data-since="v0.3.5">
+        <h2>Declarative Routing (<code>ModelEndpoint</code>)</h2>
+        <p>Map logical model aliases (e.g. <code>octo/chat-large</code>) to weighted healthy <code>Model</code> backends and failover chains, reconciling <strong>LiteLLM router ConfigMaps</strong> and/or <strong>Gateway API <code>HTTPRoute</code>s</strong> while keeping KubeOcto strictly in the control plane (never in the inference token path).</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>apiVersion: kubeocto.io/v1alpha1
+kind: ModelEndpoint
+metadata:
+  name: chat-large
+  namespace: models
+spec:
+  logicalName: octo/chat-large
+  adapter: litellm                 # litellm | gateway-api | both
+  backends:
+    - modelRef: qwen4-35b-a3b
+      weight: 70
+      priority: 1
+    - modelRef: mac-qwen3-8b
+      weight: 100
+      priority: 2
+      fallback: true
+  litellm:
+    routerStrategy: latency-based-routing</code></pre></div>
+      </section>
+
+      <!-- v0.3.5: COSI S3 REPORTS & OVERVIEW HOMEPAGE -->
+      <section id="cosi-overview" data-since="v0.3.5">
+        <h2>Kubernetes COSI / S3 HTML Reports &amp; Overview Homepage</h2>
+        <p>Enable Helm <code>artifacts.cosi.enabled: true</code> to provision a standard Kubernetes COSI <code>BucketClaim</code> + <code>BucketAccess</code> (<code>objectstorage.k8s.io/v1alpha1</code>) — KubeOcto automatically parses the COSI <code>BucketInfo</code> Secret, uploads both <code>results.json</code> and a self-contained zero-CDN <code>report.html</code> via AWS SigV4, and adds one-click <strong>Open HTML Report</strong> / <strong>Download JSON</strong> links in the UI. A new <strong>Overview (Home)</strong> dashboard centralizes Fleet KPIs, Quick Actions, Active &amp; Latest Jobs, Fleet Server tiles, and Recent Activity under a full-width static top bar, keeping all sub-pages clean and KPI-free.</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Helm values.yaml — Kubernetes COSI automatic benchmark report offload
+artifacts:
+  cosi:
+    enabled: true
+    bucketClassName: my-s3-bucketclass
+    bucketAccessClassName: my-s3-accessclass
+    secretName: kubeocto-benchmarks-cosi
+    prefix: benchmarks
+    autoUpload: true</code></pre></div>
+      </section>
+
       <!-- 9. ACTIVITY & LOGS -->
-      <section id="activity">
+      <section id="activity" data-since="v0.2.4">
         <h2>Activity, Rollbacks &amp; Live Log Sidebar</h2>
         <p>The <strong>Activity &amp; Rollbacks</strong> tab unifies reconciliation events, smoke-test rollbacks, and <code>ModelBenchmark</code> jobs into one chronological feed.</p>
         <div class="card">
@@ -645,8 +789,16 @@ spec:
               <tr><td><code>POST /api/v1/models/preview-yaml</code> · <code>/parse-yaml</code></td><td>Bidirectional Form ↔ Raw YAML conversion</td></tr>
               <tr><td><code>POST /api/v1/models/yaml</code> · <code>GET|PUT /api/v1/models/{ns}/{name}/yaml</code></td><td>Clean YAML create, fetch (stripped metadata), and update</td></tr>
               <tr><td><code>POST /api/v1/models/{ns}/{name}/smoke</code></td><td>Trigger live smoke test (Kubernetes or oMLX) and persist status</td></tr>
-              <tr><td><code>GET|POST /api/v1/benchmarks</code> · <code>DELETE /api/v1/benchmarks/{ns}/{name}</code></td><td>List, start, and delete <code>ModelBenchmark</code> runs</td></tr>
-              <tr><td><code>GET /api/v1/activity</code> · <code>GET /api/v1/activity/logs</code></td><td>Unified activity feed + pod container logs, Job logs, K8s events, and conditions</td></tr>
+              <tr data-since="v0.3.0"><td><code>GET|POST /api/v1/benchmarks</code> · <code>DELETE /api/v1/benchmarks/{ns}/{name}</code></td><td>List, start, and delete <code>ModelBenchmark</code> runs</td></tr>
+              <tr data-since="v0.3.5"><td><code>GET /api/v1/benchmarks/{ns}/{name}/report</code></td><td>View/download self-contained HTML (<code>?format=html</code>) or JSON report</td></tr>
+              <tr data-since="v0.3.5"><td><code>GET /api/v1/artifacts/config</code></td><td>Cluster COSI / S3 default artifact upload config (no secrets exposed)</td></tr>
+              <tr data-since="v0.3.3"><td><code>GET /api/v1/jobs</code> · <code>/{ns}/{name}/logs|stop|retry</code></td><td>Unified Jobs Console for K8s Jobs &amp; in-process benchmarks</td></tr>
+              <tr data-since="v0.3.3"><td><code>POST /api/v1/models/{ns}/{name}/chat</code></td><td>Streaming SSE Playground proxy with server-measured TTFT &amp; tok/s</td></tr>
+              <tr data-since="v0.3.3"><td><code>GET /api/v1/support-bundle</code> · <code>GET /api/v1/auth/me</code></td><td>Sanitized <code>.tar.gz</code> diagnostics bundle &amp; UI Auth identity</td></tr>
+              <tr data-since="v0.3.4"><td><code>GET /api/v1/drivers</code></td><td>Registered capability-based engine drivers (<code>vllm</code>, <code>sglang</code>, <code>omlx</code>, <code>nim</code>)</td></tr>
+              <tr data-since="v0.3.5"><td><code>GET|POST /api/v1/optimizations</code> · <code>/{ns}/{name}/apply</code></td><td>Automated parameter sweeps (K8s GPU &amp; oMLX) and winner promotion</td></tr>
+              <tr data-since="v0.3.5"><td><code>GET|POST /api/v1/endpoints</code> · <code>DELETE /api/v1/endpoints/{ns}/{name}</code></td><td>Logical model endpoints (LiteLLM ConfigMap &amp; Gateway API HTTPRoute)</td></tr>
+              <tr data-since="v0.2.4"><td><code>GET /api/v1/activity</code> · <code>GET /api/v1/activity/logs</code></td><td>Unified activity feed + pod container logs, Job logs, K8s events, and conditions</td></tr>
             </tbody>
           </table>
         </div>
@@ -654,11 +806,10 @@ spec:
         <h3>Controller RBAC Summary</h3>
         <p class="muted">Runs as non-root (<code>65532:65532</code>) on <code>gcr.io/distroless/static:nonroot</code> with <code>readOnlyRootFilesystem: true</code>:</p>
         <ul>
-          <li><code>kubeocto.io</code>: <code>modelservers</code>, <code>models</code>, <code>modelbenchmarks</code> (+ <code>/status</code>, <code>/finalizers</code>)</li>
-          <li><code>kubeocto.io</code>: <code>modelservers</code>, <code>models</code>, <code>modelbenchmarks</code>, <code>modelcaches</code> (CRUD + status + finalizers)</li>
-          <li><code>apps</code>: <code>deployments</code>, <code>replicasets</code> · <code>batch</code>: <code>jobs</code> (for <code>lm-eval</code> &amp; cache pre-warming)</li>
-          <li><code>""</code> (core): <code>persistentvolumeclaims</code> &amp; <code>services</code> (CRUD), <code>secrets</code> (get/list/watch/create/update/patch), <code>pods</code> (get/list/watch/patch), <code>pods/log</code> (get), <code>events</code> (get/list/watch/create/patch), <code>nodes</code> (read-only)</li>
-          <li><code>storage.k8s.io</code>: <code>storageclasses</code> (read-only) · <code>coordination.k8s.io</code>: <code>leases</code> (optional leader election)</li>
+          <li><code>kubeocto.io</code>: <code>modelservers</code>, <code>models</code>, <code>models/scale</code>, <code>modelbenchmarks</code>, <code>modelcaches</code>, <code>modeloptimizations</code>, <code>modelendpoints</code> (CRUD + status + finalizers)</li>
+          <li><code>apps</code>: <code>deployments</code>, <code>replicasets</code> · <code>batch</code>: <code>jobs</code> (for <code>lm-eval</code>, custom runners &amp; cache pre-warming)</li>
+          <li><code>""</code> (core): <code>configmaps</code>, <code>persistentvolumeclaims</code> &amp; <code>services</code> (CRUD), <code>secrets</code> (get/list/watch/create/update/patch), <code>pods</code> (get/list/watch/patch), <code>pods/log</code> (get), <code>events</code> (get/list/watch/create/patch), <code>nodes</code> (read-only)</li>
+          <li><code>gateway.networking.k8s.io</code>: <code>httproutes</code> (optional, for <code>ModelEndpoint</code> Gateway API adapter) · <code>storage.k8s.io</code>: <code>storageclasses</code>, <code>csinodes</code> · <code>coordination.k8s.io</code>: <code>leases</code></li>
         </ul>
       </section>
 
@@ -716,8 +867,14 @@ spec:
       "v0.2.3": { label: "v0.2.3", summary: "Initial embedded zero-CDN Web UI (:8090), REST API, Helm UI Service, and GitHub Actions CI/Release pipelines." },
     };
 
+    function parseVer(v) {
+      const m = String(v || "").replace(/^v/, "").split(".").map(n => parseInt(n, 10) || 0);
+      return (m[0] || 0) * 10000 + (m[1] || 0) * 100 + (m[2] || 0);
+    }
+
     function selectDocVersion(ver) {
       const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.5"];
+      const selNum = parseVer(ver);
       const badge = document.getElementById("heroVerBadge");
       if (badge) badge.textContent = "Release " + ver;
       const foot = document.getElementById("footerVer");
@@ -730,6 +887,31 @@ spec:
           el.textContent = el.textContent.replace(/--version\s+\d+\.\d+\.\d+/g, `--version ${cleanVer}`);
         });
       }
+      // Show only sections, sidebar links, and API rows introduced at or before `ver`, and badge features NEW in `ver`
+      document.querySelectorAll("[data-since]").forEach(el => {
+        const since = el.getAttribute("data-since");
+        const sinceNum = parseVer(since);
+        const visible = sinceNum <= selNum;
+        el.classList.toggle("hidden", !visible);
+        if (el.tagName === "SECTION") {
+          const h2 = el.querySelector("h2");
+          if (h2) {
+            h2.querySelectorAll(".ver-new-pill").forEach(p => p.remove());
+            if (visible && since === ver) {
+              const span = document.createElement("span");
+              span.className = "badge badge-orange ver-new-pill";
+              span.style.marginLeft = "8px";
+              span.style.verticalAlign = "middle";
+              span.textContent = "NEW in " + ver;
+              h2.appendChild(span);
+            }
+          }
+        }
+      });
+      document.querySelectorAll(".sidebar .nav-group").forEach(grp => {
+        const anyVis = Array.from(grp.querySelectorAll(".nav-link")).some(a => !a.classList.contains("hidden"));
+        grp.classList.toggle("hidden", !anyVis);
+      });
     }
     selectDocVersion("v0.3.5");
 
