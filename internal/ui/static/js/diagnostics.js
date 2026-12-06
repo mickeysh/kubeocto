@@ -1,5 +1,8 @@
 /* KubeOcto v0.3.3 — Diagnostics, Support Bundle & Optional UI Auth */
 (function () {
+  const esc = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   window.kubeoctoAuth = { mode: "none", role: "admin", user: "", authenticated: true };
 
   window.loadAuthIdentity = async function () {
@@ -35,10 +38,10 @@
       <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:6px;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <strong style="font-size:13px;">UI Auth &amp; RBAC</strong>
-          <span class="badge mono" style="background:var(--surface-alt);color:${roleColor};">${window.esc(id.mode)} · ${window.esc(id.role)}</span>
+          <span class="badge mono" style="background:var(--surface-alt);color:${roleColor};">${esc(id.mode)} · ${esc(id.role)}</span>
         </div>
         <div class="muted" style="font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <span>${id.user ? "Signed in as " + window.esc(id.user) : "Open local mode (no auth required)"}</span>
+          <span>${id.user ? "Signed in as " + esc(id.user) : "Open local mode (no auth required)"}</span>
           ${tokenBtn}
         </div>
       </div>

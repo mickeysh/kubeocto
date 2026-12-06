@@ -1,5 +1,8 @@
 /* KubeOcto v0.3.3 — Dedicated Full-Width Playground (Single & Side-by-Side A/B) */
 (function () {
+  const esc = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   const pg = {
     mode: "single", // "single" | "compare"
     modelA: "",
@@ -37,7 +40,7 @@
         const srv = m.status?.serverList || m.spec?.serverRef || "";
         const statusDot = m.status?.ready ? "●" : "○";
         const label = `${statusDot} ${m.metadata.name} (${m.spec?.engine || "model"}${srv ? " · " + srv : ""})`;
-        return `<option value="${window.esc(k)}" ${k === chosen ? "selected" : ""}>${window.esc(label)}</option>`;
+        return `<option value="${esc(k)}" ${k === chosen ? "selected" : ""}>${esc(label)}</option>`;
       })
       .join("");
     return chosen;
@@ -51,7 +54,7 @@
       const thought = m[1].trim();
       raw = raw.replace(m[0], "").trim();
       if (thought) {
-        thinkHTML = `<details style="margin-bottom:8px;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-size:12px;"><summary style="cursor:pointer;color:var(--muted);font-weight:600;">Reasoning / &lt;think&gt;</summary><div class="muted" style="margin-top:6px;white-space:pre-wrap;">${window.esc(thought)}</div></details>`;
+        thinkHTML = `<details style="margin-bottom:8px;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-size:12px;"><summary style="cursor:pointer;color:var(--muted);font-weight:600;">Reasoning / &lt;think&gt;</summary><div class="muted" style="margin-top:6px;white-space:pre-wrap;">${esc(thought)}</div></details>`;
       }
     }
     const metrics = msg.metrics
@@ -63,7 +66,7 @@
       : msg.streaming
       ? `<div class="mono muted" style="font-size:11px;margin-top:6px;">Streaming…</div>`
       : "";
-    return thinkHTML + `<div>${window.esc(raw || (msg.streaming ? "" : "(empty response)"))}</div>` + metrics;
+    return thinkHTML + `<div>${esc(raw || (msg.streaming ? "" : "(empty response)"))}</div>` + metrics;
   }
 
   function renderPane(paneId) {
@@ -77,7 +80,7 @@
     box.innerHTML = msgs
       .map((msg) =>
         msg.role === "user"
-          ? `<div class="pg-msg user">${window.esc(msg.content)}</div>`
+          ? `<div class="pg-msg user">${esc(msg.content)}</div>`
           : `<div class="pg-msg assistant">${formatAssistantHTML(msg)}</div>`
       )
       .join("");

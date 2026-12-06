@@ -873,6 +873,8 @@
     };
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    window.state = state;
+    window.esc = esc;
 
     function toast(msg) {
       $("toastMsg").textContent = msg; $("toast").classList.add("show");
@@ -959,6 +961,7 @@
         ]);
         state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
         render(refreshDrawer);
+        if (state.tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
       } catch (e) { toast("Sync error: " + e.message); }
     }
 
@@ -1274,12 +1277,11 @@
       $("drawerTitle").textContent = m.metadata.name;
       $("drawerSub").textContent = `${m.metadata.namespace} · ${m.spec?.modelId || ""}`;
 
-      tabsBar.innerHTML = `<nav class="tabs" style="align-items:center;">
+      tabsBar.innerHTML = `<nav class="tabs">
         <button class="tab ${state.dtab==='placement'?'active':''}" style="font-size:13px;" onclick="state.dtab='placement';renderDrawer()">Placement &amp; State</button>
         <button class="tab ${state.dtab==='revisions'?'active':''}" style="font-size:13px;" onclick="state.dtab='revisions';renderDrawer()">Revisions</button>
         <button class="tab ${state.dtab==='params'?'active':''}" style="font-size:13px;" onclick="state.dtab='params';renderDrawer()">Edit Parameters</button>
         <button class="tab ${state.dtab==='yaml'?'active':''}" style="font-size:13px;" onclick="state.dtab='yaml';renderDrawer()">Edit YAML</button>
-        <button class="btn btn-teal btn-sm" style="margin-left:auto;" onclick="openInPlayground('${ns}','${name}')">Try in Playground ↗</button>
       </nav>`;
 
       if (state.dtab === "playground") {
