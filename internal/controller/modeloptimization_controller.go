@@ -726,6 +726,9 @@ func (r *ModelOptimizationReconciler) waitModelReady(ctx context.Context, nn typ
 			if m.Status.Phase == "Failed" || m.Status.Phase == "Error" || m.Status.Phase == "RolledBack" || m.Status.Phase == "PreFlightFailed" {
 				return fmt.Errorf("trial model %s: %s", m.Status.Phase, m.Status.Message)
 			}
+			if strings.Contains(m.Status.Message, "CrashLoopBackOff") || strings.Contains(m.Status.Message, "OOMKilled") || strings.Contains(m.Status.Message, "ImagePullBackOff") {
+				return fmt.Errorf("trial pod failed: %s", m.Status.Message)
+			}
 		}
 		time.Sleep(5 * time.Second)
 	}

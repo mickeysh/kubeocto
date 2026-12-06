@@ -268,14 +268,16 @@
     document.getElementById("optK8sSpace")?.classList.toggle("hidden", isOmlx);
     document.getElementById("optOmlxSpace")?.classList.toggle("hidden", !isOmlx);
     if (m && !isOmlx) {
-      // Auto-prefill GPU util & max-num-seqs from the model's existing container args to avoid OOM on shared nodes
+      // Auto-prefill GPU util, max-num-seqs, and kv-cache-dtype from existing container args to avoid OOM on shared nodes
       const args = m.spec?.kubernetes?.template?.spec?.containers?.[0]?.args || [];
-      let curGpu = "", curSeqs = "";
+      let curGpu = "", curSeqs = "", curKv = "";
       for (let i = 0; i < args.length; i++) {
         if (args[i] === "--gpu-memory-utilization" && args[i + 1]) curGpu = args[i + 1];
         else if (args[i].startsWith("--gpu-memory-utilization=")) curGpu = args[i].split("=")[1];
         if (args[i] === "--max-num-seqs" && args[i + 1]) curSeqs = args[i + 1];
         else if (args[i].startsWith("--max-num-seqs=")) curSeqs = args[i].split("=")[1];
+        if (args[i] === "--kv-cache-dtype" && args[i + 1]) curKv = args[i + 1];
+        else if (args[i].startsWith("--kv-cache-dtype=")) curKv = args[i].split("=")[1];
       }
       const gpuEl = document.getElementById("optGpuUtil");
       if (gpuEl && curGpu) {
@@ -287,6 +289,10 @@
       if (seqEl && curSeqs) {
         const s = parseInt(curSeqs, 10);
         seqEl.value = s > 0 ? `${s},${s * 2}` : curSeqs;
+      }
+      const kvEl = document.getElementById("optKvDtype");
+      if (kvEl) {
+        kvEl.value = curKv || "";
       }
     }
   }
