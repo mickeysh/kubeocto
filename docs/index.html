@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KubeOcto v0.3.4 — Documentation</title>
+  <title>KubeOcto v0.3.5 — Documentation</title>
   <link rel="icon" href="assets/favicon.ico" />
   <style>
     :root {
@@ -118,7 +118,8 @@
     <div class="brand">
       <img src="assets/logo-horizontal.png" alt="KubeOcto" />
       <select id="docVersionSel" class="search-box mono" style="width:auto;padding:5px 10px;font-size:12px;font-weight:600;color:var(--teal);border-color:rgba(20,184,166,.35);" aria-label="Documentation Version" onchange="selectDocVersion(this.value)">
-        <option value="v0.3.4" selected>v0.3.4 (Latest)</option>
+        <option value="v0.3.5" selected>v0.3.5 (Latest)</option>
+        <option value="v0.3.4">v0.3.4</option>
         <option value="v0.3.3">v0.3.3</option>
         <option value="v0.3.2">v0.3.2</option>
         <option value="v0.3.1">v0.3.1</option>
@@ -165,7 +166,7 @@
           <img src="assets/banner.jpg" alt="KubeOcto Banner" />
           <div class="hero-body">
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.4</span>
+              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.5</span>
               <span class="badge badge-orange">Go Operator + Zero-CDN Web UI</span>
               <span class="badge badge-green">Apache-2.0</span>
             </div>
@@ -268,7 +269,7 @@ helm upgrade --install kubeocto ./charts/kubeocto -n kubeocto-system</code></pre
             <thead><tr><th>Parameter</th><th>Default</th><th>Description</th></tr></thead>
             <tbody>
               <tr><td><code>image.repository</code></td><td><code>ghcr.io/mickeysh/kubeocto</code></td><td>Controller &amp; embedded UI container image</td></tr>
-              <tr><td><code>image.tag</code></td><td><code>v0.3.4</code></td><td>Image tag or <code>tag@sha256:...</code> digest</td></tr>
+              <tr><td><code>image.tag</code></td><td><code>v0.3.5</code></td><td>Image tag or <code>tag@sha256:...</code> digest</td></tr>
               <tr><td><code>ui.enabled</code></td><td><code>true</code></td><td>Serves embedded Web UI &amp; REST API on <code>:8090</code></td></tr>
               <tr><td><code>ui.serviceType</code></td><td><code>ClusterIP</code></td><td>Service type for <code>svc/kubeocto-ui</code></td></tr>
               <tr><td><code>metrics.enabled</code></td><td><code>true</code></td><td>Prometheus metrics on <code>:8080</code></td></tr>
@@ -662,7 +663,7 @@ spec:
       </section>
 
       <footer>
-        <span id="footerVer">KubeOcto v0.3.4 — Apache-2.0 Open Source License</span>
+        <span id="footerVer">KubeOcto v0.3.5 — Apache-2.0 Open Source License</span>
         <span><a href="https://github.com/mickeysh/kubeocto">github.com/mickeysh/kubeocto</a> · <a href="crds.md">CRD Reference (MD)</a> · <a href="web-ui.md">Web UI (MD)</a></span>
       </footer>
     </main>
@@ -705,7 +706,8 @@ spec:
     }
 
     const VERSION_NOTES = {
-      "v0.3.4": { label: "v0.3.4 (Latest)", summary: "KV-Cache Tier Benchmark suite (cold prefill vs warm prefix speedup & retrieval bandwidth), Realistic Workload profiles (RAG/Agent/Coding/Doc/Chat) with SLO Goodput, custom JSONL datasets & energy/cost estimates, Suite-Aware Adaptive Benchmarks Table & Compare Views (All / Perf & Quality / KV-Cache Tiers / Workloads / Scheduled), Pluggable Benchmark Runner Job contract + zero-dependency SigV4 S3 artifact offload, Capability-Based Engine Drivers with native SGLang deploy & metrics scraping, and Kubernetes /scale subresource on Model for kubectl scale & HPA/KEDA." },
+      "v0.3.5": { label: "v0.3.5 (Latest)", summary: "Automated ModelOptimization CRD (Kubernetes GPU isolated trial sweeps with auto-tolerated taints & isolated ports + Apple Silicon oMLX snapshot/sweep/restore + Pareto winner approval), ModelEndpoint CRD (LiteLLM ConfigMap & Gateway API HTTPRoute adapters), Kubernetes COSI BucketInfo + S3 HTML & JSON benchmark report upload UI + Helm COSI templates, and a dedicated Overview homepage with full-width static top bar." },
+      "v0.3.4": { label: "v0.3.4", summary: "KV-Cache Tier Benchmark suite (cold prefill vs warm prefix speedup & retrieval bandwidth), Realistic Workload profiles (RAG/Agent/Coding/Doc/Chat) with SLO Goodput, custom JSONL datasets & energy/cost estimates, Suite-Aware Adaptive Benchmarks Table & Compare Views (All / Perf & Quality / KV-Cache Tiers / Workloads / Scheduled), Pluggable Benchmark Runner Job contract + zero-dependency SigV4 S3 artifact offload, Capability-Based Engine Drivers with native SGLang deploy & metrics scraping, and Kubernetes /scale subresource on Model for kubectl scale & HPA/KEDA." },
       "v0.3.3": { label: "v0.3.3", summary: "Modular decoupling (internal/domain + --mode=all|operator|api + Helm split mode), 9 kubeocto_* Prometheus metrics + Grafana dashboard & ServiceMonitor, Continuous Qualification Gates (spec.qualification), Cron-Scheduled Benchmarks (spec.schedule), Unified Jobs Console (logs/stop/retry/delete), Collapsible Sidebar UI with right slide-over form drawers, full-width Single & Side-by-Side (A/B) Playground, silhouette icon actions, sanitized Support Bundle export, and optional UI Auth / RBAC (none|token|proxy)." },
       "v0.3.2": { label: "v0.3.2", summary: "Pre-Flight rollout checks & 30s mount-failure fail-fast rollback, Model Revision History with inline diff & one-click Revert, Quick Playground SSE chat with TTFT & tok/s metrics, live node free memory & telemetry sparklines, Cache disk usage scanning & per-model pruning, HF Hub typeahead search, and node-local NVMe ModelCache + declarative spec.kvOffload (LMCache) via local-path-provisioner." },
       "v0.3.1": { label: "v0.3.1", summary: "Managed Cache Volumes (ModelCache CRD / PVC allocation & adoption), Retain-by-default reclaim policy, HF Token Secret picker & creator, auto-detected HF repo pre-warming, and 1-click cache mounting for Models & lm-eval Benchmarks." },
@@ -715,7 +717,7 @@ spec:
     };
 
     function selectDocVersion(ver) {
-      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.4"];
+      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.5"];
       const badge = document.getElementById("heroVerBadge");
       if (badge) badge.textContent = "Release " + ver;
       const foot = document.getElementById("footerVer");
@@ -729,7 +731,7 @@ spec:
         });
       }
     }
-    selectDocVersion("v0.3.4");
+    selectDocVersion("v0.3.5");
 
     // Highlight active sidebar section on scroll
     const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));
