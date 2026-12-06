@@ -419,4 +419,21 @@
   to { transform: translateX(0); opacity: 1; }
 }
 
+/* Stretch Edit YAML / Raw YAML editors to fill the full drawer height */
+.drawer-body textarea.yaml,
+.modal-body textarea.yaml {
+  flex: 1 1 auto;
+  min-height: calc(100vh - 220px);
+  width: 100%;
+  resize: vertical;
+}
+
+#dmYamlPane:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+
 

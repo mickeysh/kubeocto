@@ -3371,6 +3371,17 @@
     });
     $("closeDrawer").addEventListener("click", closeDrawer);
     $("backdrop").addEventListener("click", closeDrawer);
+    document.querySelectorAll(".modal-wrap").forEach(w => {
+      w.addEventListener("click", e => {
+        if (e.target === w) w.classList.remove("open");
+      });
+    });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".modal-wrap.open").forEach(w => w.classList.remove("open"));
+        if (state.drawerKind) closeDrawer();
+      }
+    });
     $("addServerBtn").addEventListener("click", openSrvModal);
     $("deployBtn").addEventListener("click", () => openModal(null));
 
