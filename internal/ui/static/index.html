@@ -288,13 +288,18 @@
         </div>
       </div>
 
+      <div id="benchSuiteBar" class="bm-suite-bar">
+        <div id="benchSuitePills" class="pills"></div>
+        <span id="benchSuiteHint" class="bm-suite-hint"></span>
+      </div>
+
       <div id="benchResultsPane" class="card">
         <div class="table-wrap">
           <table>
-            <thead>
+            <thead id="benchHead">
               <tr>
                 <th style="width:32px;"><input type="checkbox" id="benchSelectAll" onchange="toggleBenchSelectAll(this.checked)" title="Select all visible" /></th>
-                <th>Model &amp; Tag</th><th>Hardware / Server</th><th>Quality</th><th>Decode (c=1)</th><th>Peak (t/s)</th><th>TTFT p50/p95</th><th>Efficiency</th><th>Status</th><th style="text-align:right;">Actions</th>
+                <th>Model &amp; Suite</th><th>Hardware / Server</th><th>Key Metrics (Suite-Adaptive)</th><th>Status</th><th style="text-align:right;">Actions</th>
               </tr>
             </thead>
             <tbody id="benchBody"></tbody>
@@ -312,6 +317,8 @@
             </button>
           </div>
         </div>
+        <div id="benchSuiteCompareHost" class="hidden" style="display:flex; flex-direction:column; gap:14px;"></div>
+        <div id="benchPerfCompareWrap" style="display:flex; flex-direction:column; gap:14px;">
         <div id="benchFieldReportHost"></div>
         <div class="card" style="padding:16px;">
           <div class="toolbar" style="margin-bottom:10px;">
@@ -342,6 +349,7 @@
           </div>
           <div id="benchPromptMeta" style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;"></div>
           <div id="benchPromptDiffGrid" class="diff-grid"></div>
+        </div>
         </div>
       </div>
     </section>
@@ -970,13 +978,14 @@
 
   <div id="toast" class="toast"><span class="dot" style="background:var(--orange);"></span><span id="toastMsg"></span></div>
 
+  <script src="/js/benchmarks_views.js"></script>
   <script>
     const state = {
       ns: "all", namespaces: [], servers: [], models: [], activity: [], jobs: [], benchmarks: [], caches: [], storageClasses: [], modelRepos: [], nodes: [], secrets: [],
       tab: "models", engine: "all", server: "all", search: "",
       drawerKind: null, selected: null, dtab: "placement",
       srvMode: "omlx", deployMode: "omlx", deployView: "form",
-      benchSub: "results", benchSel: new Set(), benchBase: "",
+      benchSub: "results", benchSuite: "all", benchSel: new Set(), benchBase: "",
     };
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -2104,9 +2113,14 @@
     function setBenchSub(sub) {
       state.benchSub = sub;
       $("benchSubSeg").querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", (i === 0 && sub === "results") || (i === 1 && sub === "compare")));
+      if ($("benchSuiteBar")) $("benchSuiteBar").classList.toggle("hidden", sub !== "results");
       $("benchResultsPane").classList.toggle("hidden", sub !== "results");
       $("benchComparePane").classList.toggle("hidden", sub !== "compare");
       if (sub === "compare") renderBenchCompare();
+    }
+    function setBenchSuite(suite) {
+      state.benchSuite = suite || "all";
+      renderBenchmarks();
     }
     function toggleBenchSel(key, checked) {
       if (checked) state.benchSel.add(key); else state.benchSel.delete(key);
@@ -2137,25 +2151,50 @@
         await loadAll();
       } catch (e) { toast("Bulk delete failed: " + e.message); }
     }
-    function filteredBenchmarks() {
+    function baseFilteredBenchmarks() {
       const hwF = $("benchHwFilter")?.value || "all";
       const q = ($("benchSearch")?.value || "").trim().toLowerCase();
       return state.benchmarks.filter(b => {
         const hw = b.status?.hardware || {};
         if (hwF !== "all" && hw.serverType !== hwF) return false;
         if (q) {
-          const hay = `${b.spec?.modelRef||""} ${b.spec?.tag||""} ${hw.server||""} ${hw.hardwareLabel||""} ${b.metadata.name}`.toLowerCase();
+          const hay = `${b.spec?.modelRef||""} ${b.spec?.tag||""} ${b.spec?.suite||""} ${b.status?.kvCache?.tierLabel||b.spec?.kvCache?.tierLabel||""} ${b.status?.workload?.profile||b.spec?.workload?.profile||""} ${hw.server||""} ${hw.hardwareLabel||""} ${b.metadata.name}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       });
     }
+    function filteredBenchmarks() {
+      const base = baseFilteredBenchmarks();
+      if (window.BenchViews) {
+        return base.filter(b => window.BenchViews.matchesBenchSuite(b, state.benchSuite));
+      }
+      return base;
+    }
 
     function renderBenchmarks() {
+      const baseList = baseFilteredBenchmarks();
+      if (window.BenchViews) {
+        window.BenchViews.renderBenchSuitePills(baseList, state.benchSuite);
+      }
+      const view = window.BenchViews ? window.BenchViews.getSuiteView(state.benchSuite) : null;
       const list = filteredBenchmarks();
       const selAll = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)));
       const selComp = selAll.filter(b => b.status?.phase === "Succeeded");
       $("benchSelCnt").textContent = selComp.length;
+
+      if (view && $("benchHead")) {
+        const visSelected = list.filter(b => state.benchSel.has(benchKey(b))).length;
+        const allChecked = list.length > 0 && visSelected === list.length;
+        $("benchHead").innerHTML = `<tr>
+          <th style="width:32px;"><input type="checkbox" id="benchSelectAll" ${allChecked ? "checked" : ""} onchange="toggleBenchSelectAll(this.checked)" title="Select all visible" /></th>
+          <th>${esc(view.firstCol)}</th>
+          <th>Hardware / Server</th>
+          ${view.columns.map(c => `<th>${esc(c)}</th>`).join("")}
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>`;
+      }
 
       const chkAll = $("benchSelectAll");
       if (chkAll) {
@@ -2174,34 +2213,32 @@
         $("benchCompareBar").classList.add("hidden");
       }
 
+      const colCount = view ? (view.columns.length + 5) : 10;
       $("benchBody").innerHTML = !list.length
-        ? `<tr><td colspan="10" style="text-align:center; padding:28px;" class="muted">No benchmarks saved yet. Click <strong>+ Run Benchmark</strong> to evaluate a model's quality and performance.</td></tr>`
+        ? `<tr><td colspan="${colCount}" style="text-align:center; padding:28px;" class="muted">No benchmarks match this filter. Click <strong>+ Run Benchmark</strong> to evaluate a model.</td></tr>`
         : list.map(b => {
-          const k = benchKey(b), st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {};
-          const done = st.phase === "Succeeded", isSel = state.benchSel.has(k);
+          const k = benchKey(b), st = b.status || {}, hw = st.hardware || {};
+          const isSel = state.benchSel.has(k);
           const hwBg = hw.serverType === "omlx" ? "var(--teal-soft)" : "var(--orange-soft)";
           const hwFg = hw.serverType === "omlx" ? "var(--teal)" : "var(--orange)";
-          const cats = ql.categories ? Object.values(ql.categories) : [];
-          const qHtml = ql.totalCount ? `<div style="display:flex;align-items:center;gap:8px;"><span class="mono" style="font-weight:700;color:${qColor(ql.overallScore)};">${ql.overallScore.toFixed(1)}%</span><div class="cat-mini">${cats.map(c => `<div class="cat-bar" style="height:${Math.max(4,Math.round(c.score*0.18))}px;background:${qColor(c.score)};"></div>`).join("")}</div></div>` : `<span class="muted">—</span>`;
           const statusHtml = st.phase === "Running"
             ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
             : st.phase === "Scheduled"
-            ? `<span class="badge" style="background:var(--teal-soft);color:var(--teal);"><span class="dot" style="background:var(--teal);"></span>Scheduled</span><div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(b.spec?.schedule || "")}${st.scheduledRuns ? ` · ${st.scheduledRuns} runs` : ""}</div>${st.nextScheduledAt ? `<div class="muted mono" style="font-size:10px;">next ${esc(new Date(st.nextScheduledAt).toLocaleString())}</div>` : ""}`
+            ? `<span class="badge" style="background:var(--teal-soft);color:var(--teal);"><span class="dot" style="background:var(--teal);"></span>Scheduled</span>${st.scheduledRuns ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${st.scheduledRuns} runs</div>` : ""}`
             : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
-          const lc = st.longContext || {};
-          const lcBadge = lc.keysTotal ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};">${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} keys</div>` : "";
-          const kvBadge = st.kvCache?.avgSpeedupFactor ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--teal);">KV ${esc(st.kvCache.tierLabel||"")}: ${st.kvCache.avgSpeedupFactor.toFixed(1)}x (${st.kvCache.avgPrefillSavedPct.toFixed(0)}% saved)</div>` : "";
-          const wlBadge = st.workload?.totalRequests ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--orange);">${esc(st.workload.profile||"wl")}: ${st.workload.goodputRPS.toFixed(2)} goodput · ${st.workload.sloCompliancePct.toFixed(0)}% SLO</div>` : "";
-          const mtpBadge = p.mtp?.acceptancePct ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--teal);">MTP ${p.mtp.acceptancePct.toFixed(1)}% · ${p.mtp.meanAcceptedLength.toFixed(2)}x</div>` : "";
+          const fam = window.BenchViews ? window.BenchViews.classifyBenchFamily(b) : "perf";
+          const subLabel = fam === "kv-cache"
+            ? `kv-cache${(st.kvCache?.tierLabel || b.spec?.kvCache?.tierLabel) ? " · tier: " + (st.kvCache?.tierLabel || b.spec?.kvCache?.tierLabel) : ""}`
+            : fam === "workload"
+            ? `workload${(st.workload?.profile || b.spec?.workload?.profile) ? " · profile: " + (st.workload?.profile || b.spec?.workload?.profile) : ""}`
+            : (b.spec?.tag || hw.configLabel || b.spec?.suite || "standard");
+          const subColor = fam === "kv-cache" ? "color:var(--teal);" : fam === "workload" ? "color:var(--orange);" : "";
+          const metricCells = view ? view.renderCells(b, { qColor }) : `<td>—</td>`;
           return `<tr onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')" style="${isSel?'background:var(--teal-soft);':''}">
             <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
-            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || hw.configLabel || b.spec?.suite || "standard")}</div>${kvBadge}${wlBadge}</td>
+            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;${subColor}">${esc(subLabel)}</div></td>
             <td><span class="tag mono" style="background:${hwBg};color:${hwFg};">${esc(hw.server || b.spec?.serverRef || "—")} · ${esc(hw.engine || "")}</span><div class="muted" style="font-size:11px;margin-top:2px;">${esc(hw.hardwareLabel || "")}</div></td>
-            <td>${qHtml}${lcBadge}</td>
-            <td class="mono" style="font-weight:600;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) + " t/s" : "—"}${p.domainC1?.meanTokPerSec ? `<div class="muted" style="font-size:10.5px;">dom ${p.domainC1.meanTokPerSec.toFixed(1)}</div>` : ""}</td>
-            <td class="mono">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) + " t/s" : "—"}${mtpBadge}</td>
-            <td class="mono">${p.ttftP50Ms ? `${p.ttftP50Ms.toFixed(0)} / ${(p.ttftP95Ms||0).toFixed(0)} ms` : "—"}</td>
-            <td class="mono">${hw.memoryGiB ? hw.memoryGiB.toFixed(1) + " GiB" : "—"}${p.efficiencyTokPerSecPerGiB ? `<div class="muted" style="font-size:11px;">${p.efficiencyTokPerSecPerGiB.toFixed(2)} t/s/GiB</div>` : ""}</td>
+            ${metricCells}
             <td>${statusHtml}</td>
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
               <div class="row-actions">
@@ -2267,8 +2304,12 @@
       if (pdfBtn) pdfBtn.disabled = sel.length < 2;
       if (sel.length < 2) {
         $("benchVerdict").innerHTML = `Select at least <strong>2 completed benchmark runs</strong> in <strong>Saved Results</strong> to compare them side-by-side.`;
+        if (window.BenchViews) window.BenchViews.renderSuiteAwareCompare([]);
         if ($("benchFieldReportHost")) $("benchFieldReportHost").innerHTML = "";
         $("benchScatterHost").innerHTML = ""; $("benchMatrixHost").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = "";
+        return;
+      }
+      if (window.BenchViews && window.BenchViews.renderSuiteAwareCompare(sel)) {
         return;
       }
       if (!sel.some(b => benchKey(b) === state.benchBase)) state.benchBase = benchKey(sel[0]);
