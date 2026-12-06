@@ -4,7 +4,13 @@
 
 # KubeOcto
 
-**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for managing heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, NVIDIA NIM, or any containerized inference server** — through one unified pair of Custom Resource Definitions (CRDs) and an embedded, zero-CDN Web UI.
+[![Release](https://img.shields.io/github/v/release/mickeysh/kubeocto?color=2A929D)](https://github.com/mickeysh/kubeocto/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/mickeysh/kubeocto/ci.yml?label=CI)](https://github.com/mickeysh/kubeocto/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-DF6220)](https://mickeysh.github.io/kubeocto/)
+
+**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for deploying, benchmarking, and operating heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, NVIDIA NIM, or any containerized inference server** — through four Custom Resource Definitions (`ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`) and an embedded, zero-CDN Web UI.
 
 ## Why KubeOcto?
 
@@ -14,28 +20,29 @@
 - **Template-first Kubernetes workloads & managed Services:** Embed standard Kubernetes `PodTemplateSpec` and Deployment metadata directly in a `Model` CR. Fan out one manifest across multiple GPU nodes with `serverRefs`, expose any model with a managed `ClusterIP` `Service` (`spec.service.enabled: true`), adopt existing Deployments with **zero downtime**, and automatically clean up orphaned Deployments when scaling down servers.
 - **Built-in smoke tests & automatic rollback:** Run declarative Go HTTP inference checks (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`) on both **Kubernetes** and **oMLX** models, with automatic rollback to the last-known-good revision on Kubernetes rollout failure or timeout.
 - **Managed Cache Volumes (`ModelCache`) & Local NVMe KV Offload:** Allocate or adopt PersistentVolumeClaims (`RWX` for multi-node sharing or `RWO` for node-local NVMe via `local-path-provisioner`, `Retain` reclaim policy by default) with optional HuggingFace Token authentication, live HF Hub typeahead search, disk usage scanning & per-model pruning, pre-warming of weights/datasets/offline pip wheelhouses/kernel caches, and declarative per-server NVMe KV offloading (`spec.kvOffload` / LMCache). Note: node-local NVMe caches & `spec.kvOffload` require a `WaitForFirstConsumer` local StorageClass such as [Rancher `local-path-provisioner`](https://github.com/rancher/local-path-provisioner) (zero external CSI drivers; add GPU taint tolerations to its `helperPod.yaml` ConfigMap for tainted GPU nodes).
-- **Pre-Flight Checks, Revision History, Playground & Live Telemetry (`v0.3.2`):** Validate nodes, taints, PVCs (`WaitForFirstConsumer`-aware), CSINode drivers, and Secrets before rollout with 30s fail-fast mount rollback; browse & revert `Model` spec revisions with inline YAML diffs; test any model via streaming SSE Playground (`TTFT` & `tok/s`); and monitor live node free memory and vLLM/oMLX sparklines (`KV%`, `tok/s`, `Queue`).
-- **Model Benchmarking & Side-by-Side Comparison (`ModelBenchmark`):** Run repeatable streaming performance sweeps (TTFT p50/p95, TPOT, `c=1/4/8` throughput, `tok/s per GiB`), 50-case air-gap-safe deterministic quality suites across 7 categories (Reasoning, Coding, JSON/Tools, Instruction Following, RAG Faithfulness, Knowledge MCQ, Long-Context Needle-in-Haystack — with a `>= 2048`-token reasoning budget floor), or official EleutherAI `lm-eval` K8s Jobs (`--gen_kwargs max_gen_toks=2048`). Persist results as CRDs (with instant cancellation on delete), compare models & hardware on a Pareto scatter plot, baseline delta matrix, and prompt-by-prompt output diff, and export a full landscape **PDF report** containing all 4 Pareto views, the comparison matrix, and every prompt diff.
+- **Pre-Flight Checks, Revision History, Qualification Gates & Live Telemetry (`v0.3.2`–`v0.3.3`):** Validate nodes, taints, PVCs (`WaitForFirstConsumer`-aware), CSINode drivers, and Secrets before rollout with 30s fail-fast mount rollback; gate promotion with automated benchmark **Qualification Gates** (`spec.qualification`) and automatic rollback on regression; browse & revert `Model` spec revisions with inline YAML diffs; and export 9 `kubeocto_*` **Prometheus metrics** on `:8080/metrics` with an included Grafana dashboard & `ServiceMonitor`.
+- **Collapsible Sidebar UI, Full-Width A/B Playground & Unified Jobs Console (`v0.3.3`):** Grouped sidebar navigation (`Fleet`, `Test & Tune`, `System`), right slide-over form drawers with full-height YAML editors, silhouette icon row actions, a dedicated **Playground** supporting **Single** & **Side-by-Side (A/B)** SSE streaming (`TTFT` & `tok/s`), a unified **Jobs Console** (K8s `batch/v1` Jobs + in-process benchmarks with multi-container timestamped logs, Stop, and Retry), sanitized **Support Bundle** export (`.tar.gz`), and optional **UI Auth / RBAC** (`none | token | proxy`).
+- **Model Benchmarking, Scheduled Runs & Side-by-Side Comparison (`ModelBenchmark`):** Run repeatable streaming performance sweeps, Field Reports (Domain-Split C1, MTP telemetry, salted long-context cold prefill & multi-key retrieval), 50-case air-gap-safe quality suites, official EleutherAI `lm-eval` Jobs, or **cron-scheduled recurring benchmarks** (`spec.schedule` + `historyLimit`). Compare runs on Pareto scatter plots, baseline delta matrices, and prompt output diffs, and export landscape **PDF reports**.
 
 ## Architecture
 
 ```
-                     ┌──────────────────────────────────────────────┐
-                     │              Kubernetes Cluster              │
-                     │                                              │
-  Browser / Web UI ──┼─► :8090 Embedded UI & REST API               │
-  kubectl / GitOps ──┼─► ModelServer + Model CRDs                   │
-                     │         │                                    │
-                     │         ▼                                    │
-                     │   kubeocto-controller (Go)                   │
-                     │    ├── omlx driver ──────────────────────────┼──► HTTP /admin/api ──► Apple Silicon Mac (oMLX)
-                     │    │    └── HTTP Smoke Runner                │         (via Service + EndpointSlice)
-                     │    └── kubernetes driver                     │
-                     │         ├── apps/v1 Deployments ─────────────┼──► GPU Nodes (vLLM / NIM / containers)
-                     │         ├── core/v1 ClusterIP Services       │
-                     │         ├── vLLM /metrics KV% scraper        │
-                     │         └── HTTP Smoke Runner (auto-rollback)│
-                     └──────────────────────────────────────────────┘
+                     ┌──────────────────────────────────────────────────────────┐
+                     │                    Kubernetes Cluster                    │
+                     │                                                          │
+  Browser / Web UI ──┼─► :8090 Embedded UI, A/B Playground, Jobs & REST API     │
+  Prometheus ────────┼─► :8080 /metrics (kubeocto_* gauges + ServiceMonitor)    │
+  kubectl / GitOps ──┼─► ModelServer · Model · ModelCache · ModelBenchmark CRDs │
+                     │         │                                                │
+                     │         ▼                                                │
+                     │   kubeocto (--mode=all | operator | api)                 │
+                     │    ├── omlx driver ──────────────────────────────────────┼──► Apple Silicon Mac (oMLX)
+                     │    ├── kubernetes driver ────────────────────────────────┼──► GPU Nodes (vLLM / NIM / custom)
+                     │    │    ├── Pre-Flight, Revisions, Qualification & Rollback
+                     │    │    └── Local NVMe KV Offload (LMCache / MP)
+                     │    ├── cache controller (RWX NFS & RWO local-nvme PVCs)
+                     │    └── benchmark controller (Field Report, Cron, lm-eval)
+                     └──────────────────────────────────────────────────────────┘
 ```
 
 ## Installation
@@ -46,7 +53,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.0 \
+  --version 0.3.3 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -63,7 +70,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.3.0
+  --set image.tag=v0.3.3
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):
@@ -79,7 +86,11 @@ kubectl -n kubeocto-system port-forward svc/kubeocto-ui 8090:8090
 kubectl apply -k config/
 ```
 
-## Quickstart
+## 5-Minute Quickstart
+
+1. **Install KubeOcto** with Helm above and open the Web UI on `http://localhost:8090` via `kubectl -n kubeocto-system port-forward svc/kubeocto-ui 8090:8090`.
+2. **Register your servers** (`ModelServer`) and **deploy a model** (`Model`) via `kubectl` below or using the right slide-over drawers in the Web UI.
+3. **Test, benchmark & monitor** using the **Playground** (Single or Side-by-Side A/B), **Benchmarks**, **Jobs Console**, and Prometheus `:8080/metrics`.
 
 ### 1. Register your servers (`ModelServer`)
 
@@ -173,8 +184,8 @@ spec:
 ### 3. Day-2 Operations
 
 ```bash
-# View all servers and models across Macs and GPU nodes
-kubectl -n models get modelservers,models -o wide
+# View all servers, models, caches, and benchmarks across Macs and GPU nodes
+kubectl -n models get modelservers,models,mcache,mbench -o wide
 
 # Stop any model (unloads from oMLX memory OR scales K8s Deployment to 0)
 kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"unloaded"}}'

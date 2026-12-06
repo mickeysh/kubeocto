@@ -179,3 +179,43 @@ Allocates or adopts a PersistentVolumeClaim (`kubectl get mcache`) for caching H
 ### Attaching to `Model` & `ModelBenchmark` (`spec.cacheRef`)
 
 Set `spec.cacheRef.name` on any Kubernetes `Model` or `ModelBenchmark` to mount the `ModelCache` PVC, inject `HF_HOME` / kernel cache env vars, and inject `HF_TOKEN` via `secretKeyRef`. `Model.spec.sourceRepo` can optionally be set when container args use a local path so the UI can auto-detect the HuggingFace repo ID for pre-warming.
+
+---
+
+## 5. Continuous Qualification Gates (`Model.spec.qualification`, `v0.3.3`)
+
+Gate Kubernetes `Model` promotions on an automated `ModelBenchmark` compared against a pinned baseline:
+
+```yaml
+spec:
+  qualification:
+    enabled: true
+    suite: quick                         # quick | perf | quality | standard | field-report | full-qualification
+    baselineBenchmarkRef: qwen-baseline  # completed ModelBenchmark in the same namespace
+    rollbackOnFailure: true              # automatically rolls back Deployments on regression (default: true)
+    thresholds:
+      maxTTFTRegressionPercent: 15       # max allowable p95 TTFT increase vs baseline (default: 15%)
+      maxThroughputRegressionPercent: 10 # max allowable tok/s drop vs baseline (default: 10%)
+      maxQualityRegressionPercent: 2     # max allowable quality score drop in pp vs baseline (default: 2pp)
+```
+
+Verdicts are recorded in `status.qualification` (`Pending` | `Running` | `Qualified` | `Failed`) and stamped onto `status.revisions[].outcome`.
+
+---
+
+## 6. Scheduled Benchmarks (`ModelBenchmark.spec.schedule`, `v0.3.3`)
+
+Turn any `ModelBenchmark` into a recurring UTC cron template that spawns timestamped child runs and prunes completed children beyond `historyLimit` (default `5`):
+
+```yaml
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelBenchmark
+metadata:
+  name: qwen-nightly
+  namespace: models
+spec:
+  modelRef: qwen4-35b-a3b
+  suite: field-report
+  schedule: "0 3 * * *"   # 5-field UTC cron or @hourly / @daily / @weekly
+  historyLimit: 5
+```

@@ -6,7 +6,7 @@
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.0 \
+  --version 0.3.3 \
   --namespace kubeocto-system \
   --create-namespace
 ```
@@ -23,7 +23,9 @@ helm upgrade --install kubeocto ./charts/kubeocto \
 
 | Parameter | Default | Description |
 |---|---|---|
-| `replicaCount` | `1` | Controller replicas (enable `leaderElection.enabled: true` if > 1) |
+| `deploymentMode` | `standalone` | `standalone` (single Deployment running `--mode=all`) or `split` (separate `operator` + `api` Deployments) |
+| `replicaCount` | `1` | Operator replicas (enable `leaderElection.enabled: true` if > 1) |
+| `api.replicaCount` | `2` | Stateless API/UI replicas when `deploymentMode: split` |
 | `image.repository` | `ghcr.io/mickeysh/kubeocto` | Container image repository |
 | `image.tag` | `""` (chart `appVersion`) | Container image tag |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy |
@@ -31,11 +33,12 @@ helm upgrade --install kubeocto ./charts/kubeocto \
 | `rbac.create` | `true` | Create ClusterRole and ClusterRoleBinding |
 | `serviceAccount.create` | `true` | Create ServiceAccount |
 | `leaderElection.enabled` | `false` | Enable controller-runtime leader election |
-| `metrics.enabled` | `true` | Expose Prometheus metrics on `:8080` + metrics `Service` |
+| `metrics.enabled` | `true` | Expose `kubeocto_*` Prometheus metrics on `:8080/metrics` + metrics `Service` |
+| `metrics.serviceMonitor.enabled` | `false` | Create a Prometheus Operator `ServiceMonitor` (Grafana dashboard included in `charts/kubeocto/dashboards/kubeocto-overview.json`) |
 | `ui.enabled` | `true` | Enable the embedded Web UI & REST API server (`--ui-bind-address=:8090`) |
 | `ui.port` | `8090` | Port for the embedded Web UI `Service` (`kubeocto-ui`) |
-| `ui.serviceType` | `ClusterIP` | Kubernetes Service type for `kubeocto-ui` |
-| `resources` | `20m/32Mi` req, `200m/128Mi` lim | Controller container resources |
+| `ui.auth.mode` | `none` | Optional UI/API auth: `none`, `token` (Bearer tokens from `ui.auth.existingSecret`), or `proxy` (`X-Forwarded-User` / `X-Forwarded-Role`) |
+| `resources` | `20m/32Mi` req, `200m/128Mi` lim | Container resources |
 
 ### Exposing the Web UI
 
@@ -77,8 +80,8 @@ KubeOcto communicates with oMLX over standard HTTP — no agent or `kubeconfig` 
 
 ```bash
 # Build for amd64 (default) or arm64
-make docker-build IMG=registry.example.com/kubeocto:v0.3.0 PLATFORM=linux/amd64
-docker push registry.example.com/kubeocto:v0.3.0
+make docker-build IMG=registry.example.com/kubeocto:v0.3.3 PLATFORM=linux/amd64
+docker push registry.example.com/kubeocto:v0.3.3
 ```
 
 ---
