@@ -13,7 +13,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
-	"github.com/kubeocto/kubeocto/internal/controller"
+	"github.com/kubeocto/kubeocto/internal/domain"
 )
 
 // handleModelPreFlight runs dry-run pre-flight checks for a candidate Model JSON or YAML spec.
@@ -34,7 +34,7 @@ func (s *Server) handleModelPreFlight(w http.ResponseWriter, r *http.Request) {
 	if m.Namespace == "" {
 		m.Namespace = "default"
 	}
-	res := controller.RunPreFlight(r.Context(), s.Client, &m)
+	res := domain.RunPreFlight(r.Context(), s.Client, &m)
 	writeJSON(w, http.StatusOK, res)
 }
 

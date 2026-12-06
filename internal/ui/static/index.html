@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KubeOcto — AI Inference Fleet</title>
   <link rel="icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/css/sidebar.css" />
   <style>
     :root {
       --bg: #F5F7FA; --surface: #FFFFFF; --surface-alt: #EEF2F7; --border: #DCE3EE;
@@ -138,38 +139,83 @@
   </style>
 </head>
 <body class="dark">
-  <header>
-    <div class="container topbar">
-      <div class="brand">
-        <img src="/logo-horizontal.png" alt="KubeOcto" />
-        <span class="live-badge">
-          <span class="dot pulse" style="background:var(--teal);"></span>
-          <span id="versionLabel">v0.2.4</span> · Live
-        </span>
+  <div id="sbBackdrop" class="sb-backdrop"></div>
+  <div class="app-shell">
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-head">
+        <div class="sb-brand">
+          <img src="/logo-horizontal.png" alt="KubeOcto" />
+          <span class="sb-brand-mini">KO</span>
+        </div>
+        <button id="sbCollapseBtn" class="btn btn-ghost btn-sm" title="Collapse sidebar" style="padding:4px 7px;">‹</button>
       </div>
-      <div class="actions">
-        <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
-        <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
-        <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
-        <button id="addServerBtn" class="btn btn-teal"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Server</button>
-        <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
-      </div>
-    </div>
-  </header>
-
-  <main class="container">
-    <section class="kpis" id="kpiStrip"></section>
-
-    <div class="tabs-bar">
-      <nav class="tabs">
-        <button class="tab active" data-tab="models">Models <span class="count-pill mono" id="cntModels">0</span></button>
-        <button class="tab" data-tab="servers">Servers <span class="count-pill mono" id="cntServers">0</span></button>
-        <button class="tab" data-tab="benchmarks">Benchmarks <span class="count-pill mono" id="cntBench">0</span></button>
-        <button class="tab" data-tab="caches">Cache Volumes <span class="count-pill mono" id="cntCaches">0</span></button>
-        <button class="tab" data-tab="activity">Activity &amp; Rollbacks <span class="count-pill mono" id="cntActivity">0</span></button>
+      <nav class="sb-nav">
+        <div>
+          <div class="sb-group-title">Fleet</div>
+          <button class="sb-item active" data-tab="models">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="sb-label">Models</span></span>
+            <span class="sb-pill mono" id="cntModels">0</span>
+          </button>
+          <button class="sb-item" data-tab="servers">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6" cy="6.5" r="1"/><circle cx="6" cy="17.5" r="1"/></svg><span class="sb-label">Servers</span></span>
+            <span class="sb-pill mono" id="cntServers">0</span>
+          </button>
+          <button class="sb-item" data-tab="caches">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg><span class="sb-label">Cache Volumes</span></span>
+            <span class="sb-pill mono" id="cntCaches">0</span>
+          </button>
+        </div>
+        <div>
+          <div class="sb-group-title">Test &amp; Tune</div>
+          <button class="sb-item" data-tab="playground">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="sb-label">Playground</span></span>
+            <span class="sb-pill" style="background:var(--teal-soft);color:var(--teal);">A/B</span>
+          </button>
+          <button class="sb-item" data-tab="benchmarks">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 16l4-5 4 3 5-7"/></svg><span class="sb-label">Benchmarks</span></span>
+            <span class="sb-pill mono" id="cntBench">0</span>
+          </button>
+        </div>
+        <div>
+          <div class="sb-group-title">System</div>
+          <button class="sb-item" data-tab="jobs">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span class="sb-label">Jobs</span></span>
+            <span class="sb-pill mono" id="cntJobs">0</span>
+          </button>
+          <button class="sb-item" data-tab="activity">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span class="sb-label">Activity &amp; Diagnostics</span></span>
+            <span class="sb-pill mono" id="cntActivity">0</span>
+          </button>
+        </div>
       </nav>
-      <div class="muted" style="font-size:12px;">Auto-refresh: <span class="mono">10s</span></div>
-    </div>
+      <div class="sb-foot">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+          <span class="live-badge" style="padding:3px 8px;">
+            <span class="dot pulse" style="background:var(--teal);"></span>
+            <span id="versionLabel" class="sb-label">v0.3.3</span>
+          </span>
+          <span class="mono sb-foot-meta">10s sync</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header>
+        <div class="app-topbar">
+          <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+            <button id="sbMobileBtn" class="btn btn-ghost btn-sm sb-mobile-btn" aria-label="Menu">☰</button>
+            <strong id="viewHeading" style="font-size:15px;">Models</strong>
+          </div>
+          <div class="actions">
+            <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
+            <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+            <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
+          </div>
+        </div>
+      </header>
+
+      <main class="app-content">
+        <section class="kpis" id="kpiStrip"></section>
 
     <section id="panel-models" style="display:flex; flex-direction:column; gap:14px;">
       <div class="toolbar">
@@ -180,9 +226,10 @@
           <button class="pill" data-engine="nim">NIM</button>
           <button class="pill" data-engine="container">Container</button>
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <select id="serverFilter" class="input"><option value="all">All Servers</option></select>
           <input id="searchInput" class="input" type="text" placeholder="Search model or ID..." style="width:210px;" />
+          <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
         </div>
       </div>
 
@@ -200,7 +247,14 @@
       </div>
     </section>
 
-    <section id="panel-servers" class="hidden">
+    <section id="panel-servers" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div>
+          <strong style="font-size:14px;">Inference Fleet Servers (<span class="mono">ModelServer</span>)</strong>
+          <div class="muted" style="font-size:12px;">Apple Silicon oMLX hosts and Kubernetes GPU nodes registered in this fleet.</div>
+        </div>
+        <button id="addServerBtn" class="btn btn-teal"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Server</button>
+      </div>
       <div class="servers-grid" id="serversGrid"></div>
     </section>
 
@@ -316,10 +370,89 @@
       </div>
     </section>
 
-    <section id="panel-activity" class="hidden">
+    <section id="panel-playground" class="hidden pg-workspace">
+      <div class="card pg-toolbar">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div class="seg">
+            <button id="pgModeSingle" class="on" onclick="setPlaygroundMode('single')">Single Model</button>
+            <button id="pgModeCompare" onclick="setPlaygroundMode('compare')">Side-by-Side (A / B)</button>
+          </div>
+          <span class="muted" style="font-size:12px;">Streaming SSE · server-measured TTFT &amp; tok/s</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">
+          <label class="muted">Temp <input id="pgTemp" class="input mono" type="number" step="0.1" value="0.2" style="width:64px;" /></label>
+          <label class="muted">Max Tokens <input id="pgMaxTok" class="input mono" type="number" value="1024" style="width:82px;" /></label>
+          <input id="pgSysPrompt" class="input" type="text" placeholder="Optional system prompt..." style="width:200px;" />
+          <button class="btn btn-ghost btn-sm" onclick="copyActivePlaygroundSnippet('curl')">Copy curl</button>
+          <button class="btn btn-ghost btn-sm" onclick="copyActivePlaygroundSnippet('python')">Copy Python</button>
+          <button class="btn btn-ghost btn-sm" onclick="clearPlaygroundWorkspace()">Clear</button>
+        </div>
+      </div>
+
+      <div id="pgGrid" class="pg-grid">
+        <div class="card pg-pane">
+          <div class="pg-pane-head">
+            <select id="pgModelA" class="input" style="min-width:220px;" onchange="onPlaygroundModelChange('A', this.value)"></select>
+            <span id="pgMetricsA" class="badge mono" style="background:var(--teal-soft);color:var(--teal);">Ready</span>
+          </div>
+          <div id="pgMsgsA" class="pg-messages"></div>
+        </div>
+        <div id="pgPaneB" class="card pg-pane hidden">
+          <div class="pg-pane-head">
+            <select id="pgModelB" class="input" style="min-width:220px;" onchange="onPlaygroundModelChange('B', this.value)"></select>
+            <span id="pgMetricsB" class="badge mono" style="background:var(--orange-soft);color:var(--orange);">Ready</span>
+          </div>
+          <div id="pgMsgsB" class="pg-messages"></div>
+        </div>
+      </div>
+
+      <div class="card pg-composer">
+        <textarea id="pgPromptInput" class="input" rows="2" style="flex:1; resize:vertical;" placeholder="Ask your model(s) anything… (Cmd/Ctrl+Enter to send)" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();sendPlaygroundWorkspace();}"></textarea>
+        <button class="btn btn-teal" onclick="sendPlaygroundWorkspace()">Send ↵</button>
+      </div>
+    </section>
+
+    <section id="panel-jobs" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div class="pills" id="jobsKindPills">
+          <button class="pill active" data-kind="all" onclick="setJobsFilter('kind','all')">All Types</button>
+          <button class="pill" data-kind="cache-warm" onclick="setJobsFilter('kind','cache-warm')">Cache Warm</button>
+          <button class="pill" data-kind="cache-scan" onclick="setJobsFilter('kind','cache-scan')">Cache Scan</button>
+          <button class="pill" data-kind="cache-prune" onclick="setJobsFilter('kind','cache-prune')">Cache Prune</button>
+          <button class="pill" data-kind="lm-eval" onclick="setJobsFilter('kind','lm-eval')">lm-eval</button>
+          <button class="pill" data-kind="benchmark" onclick="setJobsFilter('kind','benchmark')">Benchmarks</button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <div class="pills" id="jobsStatusPills">
+            <button class="pill active" data-status="all" onclick="setJobsFilter('status','all')">All</button>
+            <button class="pill" data-status="active" onclick="setJobsFilter('status','active')">Active</button>
+            <button class="pill" data-status="Succeeded" onclick="setJobsFilter('status','Succeeded')">Succeeded</button>
+            <button class="pill" data-status="Failed" onclick="setJobsFilter('status','Failed')">Failed</button>
+          </div>
+          <input id="jobsSearch" class="input" type="text" placeholder="Filter job, owner, node..." style="width:200px;" oninput="renderJobs()" />
+        </div>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Job &amp; Owner</th><th>Type</th><th>Node / Target</th><th>Status</th><th>Duration</th><th>Started</th><th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="jobsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-activity" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div id="diagnosticsCards" class="diag-grid"></div>
       <div class="card" style="padding:18px 20px;" id="activityFeed"></div>
     </section>
-  </main>
+      </main>
+    </div>
+  </div>
 
   <!-- Slide-over Inspector (Model or Server) -->
   <div id="backdrop" class="backdrop"></div>
@@ -591,6 +724,21 @@
           </div>
           <div class="field"><label>Run Tag / Notes (optional)</label><input id="bmTag" class="input mono" placeholder="e.g. mlx-4bit, vllm-fp8" /></div>
         </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>Execution Cadence</label>
+            <select id="bmSchedPreset" class="input" onchange="const v=this.value; if(v!=='custom'){$('bmSchedule').value=v;} $('bmSchedule').disabled=(v==='');">
+              <option value="">Run Once (Now)</option>
+              <option value="@hourly">Hourly (@hourly)</option>
+              <option value="0 */6 * * *">Every 6 Hours</option>
+              <option value="0 3 * * *">Daily (03:00 UTC)</option>
+              <option value="0 3 * * 0">Weekly (Sun 03:00 UTC)</option>
+              <option value="custom">Custom Cron…</option>
+            </select>
+          </div>
+          <div class="field"><label>Cron Expression (UTC)</label><input id="bmSchedule" class="input mono" placeholder="e.g. 0 3 * * *" disabled /></div>
+          <div class="field"><label>Keep History Runs</label><input id="bmHistoryLimit" class="input mono" type="number" min="1" max="50" value="5" /></div>
+        </div>
         <div id="bmAuthNote" style="padding:9px 12px; border-radius:8px; background:var(--success-soft); color:var(--success); font-size:12px;"></div>
         <div id="bmLmEvalBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
           <strong style="font-size:12px; color:var(--teal);">Official EleutherAI lm-evaluation-harness (Kubernetes Job)</strong>
@@ -776,7 +924,7 @@
 
   <script>
     const state = {
-      ns: "all", namespaces: [], servers: [], models: [], activity: [], benchmarks: [], caches: [], storageClasses: [], modelRepos: [], nodes: [], secrets: [],
+      ns: "all", namespaces: [], servers: [], models: [], activity: [], jobs: [], benchmarks: [], caches: [], storageClasses: [], modelRepos: [], nodes: [], secrets: [],
       tab: "models", engine: "all", server: "all", search: "",
       drawerKind: null, selected: null, dtab: "placement",
       srvMode: "omlx", deployMode: "omlx", deployView: "form",
@@ -784,6 +932,8 @@
     };
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    window.state = state;
+    window.esc = esc;
 
     function toast(msg) {
       $("toastMsg").textContent = msg; $("toast").classList.add("show");
@@ -791,7 +941,9 @@
     }
 
     async function api(path, opts = {}) {
-      const headers = opts.raw ? (opts.headers || {}) : { "Content-Type": "application/json", ...(opts.headers || {}) };
+      const headers = opts.raw ? { ...(opts.headers || {}) } : { "Content-Type": "application/json", ...(opts.headers || {}) };
+      const tok = localStorage.getItem("kubeocto-token");
+      if (tok && !headers["Authorization"]) headers["Authorization"] = "Bearer " + tok;
       const res = await fetch(path, { ...opts, headers });
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
@@ -808,6 +960,16 @@
       const pulse = (phase === "Downloading" || phase === "Starting" || phase === "Loading") ? "pulse" : "";
       return `<span class="badge" style="background:${bg};color:${fg};"><span class="dot ${pulse}" style="background:${fg};"></span>${esc(phase || "Pending")}</span>`;
     }
+
+    const SIL = {
+      play: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.14v13.72a1 1 0 0 0 1.52.85l11.14-6.86a1 1 0 0 0 0-1.7L8.52 4.29A1 1 0 0 0 7 5.14z"/></svg>`,
+      stop: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
+      edit: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`,
+      clone: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>`,
+      inspect: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5C7 5 2.73 8.11 1 12.5 2.73 16.89 7 20 12 20s9.27-3.11 11-7.5C21.27 8.11 17 5 12 5zm0 12a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>`,
+      download: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a1 1 0 0 1 1 1v9.59l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42L11 13.59V4a1 1 0 0 1 1-1zM5 19a1 1 0 1 1 0-2h14a1 1 0 1 1 0 2H5z"/></svg>`,
+      trash: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 3a1 1 0 0 0-1 1v1H4a1 1 0 1 0 0 2h1v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7h1a1 1 0 1 0 0-2h-4V4a1 1 0 0 0-1-1H9zm1 5a1 1 0 0 1 1 1v8a1 1 0 1 1-2 0V9a1 1 0 0 1 1-1zm4 0a1 1 0 0 1 1 1v8a1 1 0 1 1-2 0V9a1 1 0 0 1 1-1z"/></svg>`,
+    };
 
     const ICO = {
       sun: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
@@ -857,7 +1019,7 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act, bms, ccs, tel, scs] = await Promise.all([
+        const [srvs, mdls, act, bms, ccs, tel, scs, jbs] = await Promise.all([
           api("/api/v1/servers" + q),
           api("/api/v1/models" + q),
           api("/api/v1/activity" + q),
@@ -865,9 +1027,12 @@
           api("/api/v1/caches" + q),
           api("/api/v1/telemetry" + q).catch(() => ({ servers: {}, models: {} })),
           api("/api/v1/storageclasses").catch(() => ({ items: [] })),
+          api("/api/v1/jobs" + q).catch(() => ({ items: [] })),
         ]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.jobs = jbs.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
         render(refreshDrawer);
+        if (typeof window.renderJobs === "function") window.renderJobs();
+        if (state.tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
       } catch (e) { toast("Sync error: " + e.message); }
     }
 
@@ -934,9 +1099,15 @@
             <td class="mono" style="font-size:12px;">${esc(st.size || "—")}</td>
             <td>${kvHtml}</td>
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-              ${isBusy ? `<span class="mono" style="font-size:12px; color:var(--orange);">Reconciling…</span>` : isLoaded ? `<button class="btn btn-ghost btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">Unload</button>` : `<button class="btn btn-teal btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">Load</button>`}
-              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" onclick="openModelDrawer('${esc(ns)}','${esc(name)}','params')">Edit</button>
-              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" title="Clone" onclick="cloneModel('${esc(ns)}','${esc(name)}')">${ICO.clone}</button>
+              <div class="row-actions">
+                ${isBusy
+                  ? `<span class="mono" style="font-size:11px; color:var(--orange); padding:0 6px;">Syncing…</span>`
+                  : isLoaded
+                  ? `<button class="icon-btn ic-orange" title="Unload / Stop Model" aria-label="Unload" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">${SIL.stop}</button>`
+                  : `<button class="icon-btn ic-teal" title="Load / Start Model" aria-label="Load" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">${SIL.play}</button>`}
+                <button class="icon-btn ic-teal" title="Edit Parameters" aria-label="Edit" onclick="openModelDrawer('${esc(ns)}','${esc(name)}','params')">${SIL.edit}</button>
+                <button class="icon-btn" title="Clone Model" aria-label="Clone" onclick="cloneModel('${esc(ns)}','${esc(name)}')">${SIL.clone}</button>
+              </div>
             </td></tr>`;
         }).join("");
     }
@@ -1185,7 +1356,6 @@
 
       tabsBar.innerHTML = `<nav class="tabs">
         <button class="tab ${state.dtab==='placement'?'active':''}" style="font-size:13px;" onclick="state.dtab='placement';renderDrawer()">Placement &amp; State</button>
-        <button class="tab ${state.dtab==='playground'?'active':''}" style="font-size:13px;" onclick="state.dtab='playground';renderDrawer()">Playground</button>
         <button class="tab ${state.dtab==='revisions'?'active':''}" style="font-size:13px;" onclick="state.dtab='revisions';renderDrawer()">Revisions</button>
         <button class="tab ${state.dtab==='params'?'active':''}" style="font-size:13px;" onclick="state.dtab='params';renderDrawer()">Edit Parameters</button>
         <button class="tab ${state.dtab==='yaml'?'active':''}" style="font-size:13px;" onclick="state.dtab='yaml';renderDrawer()">Edit YAML</button>
@@ -1927,6 +2097,8 @@
           const qHtml = ql.totalCount ? `<div style="display:flex;align-items:center;gap:8px;"><span class="mono" style="font-weight:700;color:${qColor(ql.overallScore)};">${ql.overallScore.toFixed(1)}%</span><div class="cat-mini">${cats.map(c => `<div class="cat-bar" style="height:${Math.max(4,Math.round(c.score*0.18))}px;background:${qColor(c.score)};"></div>`).join("")}</div></div>` : `<span class="muted">—</span>`;
           const statusHtml = st.phase === "Running"
             ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
+            : st.phase === "Scheduled"
+            ? `<span class="badge" style="background:var(--teal-soft);color:var(--teal);"><span class="dot" style="background:var(--teal);"></span>Scheduled</span><div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(b.spec?.schedule || "")}${st.scheduledRuns ? ` · ${st.scheduledRuns} runs` : ""}</div>${st.nextScheduledAt ? `<div class="muted mono" style="font-size:10px;">next ${esc(new Date(st.nextScheduledAt).toLocaleString())}</div>` : ""}`
             : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
           const lc = st.longContext || {};
           const lcBadge = lc.keysTotal ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};">${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} keys</div>` : "";
@@ -1941,7 +2113,12 @@
             <td class="mono">${p.ttftP50Ms ? `${p.ttftP50Ms.toFixed(0)} / ${(p.ttftP95Ms||0).toFixed(0)} ms` : "—"}</td>
             <td class="mono">${hw.memoryGiB ? hw.memoryGiB.toFixed(1) + " GiB" : "—"}${p.efficiencyTokPerSecPerGiB ? `<div class="muted" style="font-size:11px;">${p.efficiencyTokPerSecPerGiB.toFixed(2)} t/s/GiB</div>` : ""}</td>
             <td>${statusHtml}</td>
-            <td style="text-align:right;" onclick="event.stopPropagation()"><button class="btn btn-danger btn-sm" onclick="deleteBenchmark('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">Del</button></td>
+            <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
+              <div class="row-actions">
+                <button class="icon-btn ic-teal" title="Inspect Benchmark" aria-label="Inspect" onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">${SIL.inspect}</button>
+                <button class="icon-btn ic-danger" title="Delete Benchmark" aria-label="Delete" onclick="deleteBenchmark('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">${SIL.trash}</button>
+              </div>
+            </td>
           </tr>`;
         }).join("");
       if (state.benchSub === "compare") renderBenchCompare();
@@ -2418,11 +2595,15 @@
       const lmTasks = Array.from(document.querySelectorAll(".bm-lmtask:checked")).map(c => c.value);
       const isField = suite === "field-report" || suite === "full-qualification";
       const lcTokens = isField && $("bmLongCtx") ? Number($("bmLongCtx").value) || 0 : 0;
+      const schedule = ($("bmSchedule")?.value || "").trim();
+      const historyLimit = schedule ? (Number($("bmHistoryLimit")?.value) || 5) : undefined;
       try {
         await api("/api/v1/benchmarks", {
           method: "POST",
           body: JSON.stringify({
             namespace: ns, modelRef, serverRef: $("bmServer").value, suite, tag: $("bmTag").value.trim(),
+            schedule: schedule || undefined,
+            historyLimit,
             concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
             requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
             domainSplitC1: isField ? ($("bmDomainC1")?.checked ?? true) : false,
@@ -2441,7 +2622,7 @@
           }),
         });
         closeBenchModal(); switchTab("benchmarks"); setBenchSub("results"); await loadAll();
-        toast(`Started ${suite} benchmark for ${modelRef}`);
+        toast(schedule ? `Scheduled ${suite} benchmark (${schedule}) for ${modelRef}` : `Started ${suite} benchmark for ${modelRef}`);
       } catch (e) { toast("Benchmark failed: " + e.message); }
     }
     async function deleteBenchmark(ns, name) {
@@ -2518,9 +2699,9 @@
             <td>${attached.length ? attached.slice(0,3).map(a => `<span class="tag mono" style="margin-right:4px;background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">${esc(a)}</span>`).join("") + (attached.length > 3 ? `<span class="muted">+${attached.length-3}</span>` : "") : `<span class="muted">—</span>`}</td>
             <td><span class="badge" style="background:${pBg};color:${pCol};">${esc(phase)}</span></td>
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation();">
-              <div style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end;">
-                <button class="btn btn-teal btn-sm" onclick="warmCache('${esc(ns)}','${esc(name)}')">Pre-Warm</button>
-                <button class="btn btn-danger btn-sm" onclick="deleteCache('${esc(ns)}','${esc(name)}',${!!st.adopted})">Delete</button>
+              <div class="row-actions">
+                <button class="icon-btn ic-teal" title="Pre-Warm Cache" aria-label="Pre-Warm" onclick="warmCache('${esc(ns)}','${esc(name)}')">${SIL.download}</button>
+                <button class="icon-btn ic-danger" title="Delete Cache Volume" aria-label="Delete" onclick="deleteCache('${esc(ns)}','${esc(name)}',${!!st.adopted})">${SIL.trash}</button>
               </div>
             </td>
           </tr>`;
@@ -3135,14 +3316,37 @@
       } catch (e) { toast("Delete failed: " + e.message); }
     }
 
+    const VIEW_TITLES = { models: "Models", servers: "Servers", caches: "Cache Volumes", playground: "Playground", benchmarks: "Benchmarks", jobs: "Jobs", activity: "Activity & Diagnostics" };
     function switchTab(tab) {
       state.tab = tab;
-      document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "benchmarks", "caches", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
+      document.querySelectorAll("#sidebar .sb-item").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      ["models", "servers", "playground", "benchmarks", "caches", "jobs", "activity"].forEach(p => {
+        const el = $("panel-" + p);
+        if (el) el.classList.toggle("hidden", p !== tab);
+      });
+      if ($("viewHeading")) $("viewHeading").textContent = VIEW_TITLES[tab] || "KubeOcto";
+      if ($("kpiStrip")) $("kpiStrip").classList.toggle("hidden", tab === "playground");
+      if (tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
+      if (tab === "jobs" && typeof window.renderJobs === "function") window.renderJobs();
+      if (tab === "activity" && typeof window.renderDiagnosticsBar === "function") window.renderDiagnosticsBar();
+      $("sidebar")?.classList.remove("mobile-open");
+      $("sbBackdrop")?.classList.remove("open");
     }
     function filterServer(name) { state.server = name; $("serverFilter").value = name; switchTab("models"); renderModels(); }
 
-    document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    document.querySelectorAll("#sidebar .sb-item").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    $("sbCollapseBtn")?.addEventListener("click", () => {
+      const collapsed = $("sidebar").classList.toggle("collapsed");
+      $("sbCollapseBtn").textContent = collapsed ? "›" : "‹";
+    });
+    $("sbMobileBtn")?.addEventListener("click", () => {
+      $("sidebar").classList.toggle("mobile-open");
+      $("sbBackdrop").classList.toggle("open");
+    });
+    $("sbBackdrop")?.addEventListener("click", () => {
+      $("sidebar").classList.remove("mobile-open");
+      $("sbBackdrop").classList.remove("open");
+    });
     document.querySelectorAll("#enginePills .pill").forEach(b => b.addEventListener("click", () => {
       state.engine = b.dataset.engine;
       document.querySelectorAll("#enginePills .pill").forEach(p => p.classList.toggle("active", p.dataset.engine === state.engine));
@@ -3167,11 +3371,30 @@
     });
     $("closeDrawer").addEventListener("click", closeDrawer);
     $("backdrop").addEventListener("click", closeDrawer);
+    document.querySelectorAll(".modal-wrap").forEach(w => {
+      w.addEventListener("click", e => {
+        if (e.target === w) w.classList.remove("open");
+      });
+    });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".modal-wrap.open").forEach(w => w.classList.remove("open"));
+        if (state.drawerKind) closeDrawer();
+      }
+    });
     $("addServerBtn").addEventListener("click", openSrvModal);
     $("deployBtn").addEventListener("click", () => openModal(null));
 
+    window.state = state;
     loadAll();
+    if (typeof window.loadAuthIdentity === "function") window.loadAuthIdentity();
     setInterval(() => loadAll(false), 10000);
+  </script>
+  <script src="/js/playground.js"></script>
+  <script src="/js/diagnostics.js"></script>
+  <script src="/js/jobs.js"></script>
+  <script>
+    if (typeof window.loadAuthIdentity === "function") window.loadAuthIdentity();
   </script>
 </body>
 </html>

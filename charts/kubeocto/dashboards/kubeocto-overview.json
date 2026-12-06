@@ -1,0 +1,77 @@
+{
+  "title": "KubeOcto — AI Inference Fleet Overview",
+  "uid": "kubeocto-fleet-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "tags": ["kubeocto", "llm", "inference", "vllm", "omlx"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Ready Models",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(kubeocto_model_ready)", "legendFormat": "Ready" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Fleet Generation Throughput (tok/s)",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "sum(kubeocto_model_generation_tok_per_sec)", "legendFormat": "tok/s" }],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1 } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active Requests (Running / Waiting)",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "sum(kubeocto_model_requests_running)", "legendFormat": "Running" },
+        { "expr": "sum(kubeocto_model_requests_waiting)", "legendFormat": "Waiting" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Fleet Free Memory",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "sum(kubeocto_server_memory_free_bytes)", "legendFormat": "Free" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Generation Throughput by Model (tok/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [{ "expr": "kubeocto_model_generation_tok_per_sec", "legendFormat": "{{namespace}}/{{model}} ({{engine}})" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "KV Cache Utilization Ratio",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [{ "expr": "kubeocto_model_kv_cache_usage_ratio", "legendFormat": "{{namespace}}/{{model}}" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Server Memory Free vs Total",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        { "expr": "kubeocto_server_memory_free_bytes", "legendFormat": "{{server}} free" },
+        { "expr": "kubeocto_server_memory_total_bytes", "legendFormat": "{{server}} total" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 8,
+      "type": "bargauge",
+      "title": "ModelCache PVC Usage",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [{ "expr": "kubeocto_cache_used_bytes / clamp_min(kubeocto_cache_capacity_bytes, 1)", "legendFormat": "{{namespace}}/{{cache}}" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } }
+    }
+  ]
+}

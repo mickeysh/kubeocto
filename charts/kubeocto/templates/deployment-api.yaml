@@ -1,0 +1,98 @@
+{{- if and (eq .Values.deploymentMode "split") .Values.ui.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kubeocto.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubeocto.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicaCount | default 2 }}
+  selector:
+    matchLabels:
+      {{- include "kubeocto.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        {{- include "kubeocto.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "kubeocto.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --mode=api
+            - --health-probe-bind-address=:{{ .Values.healthProbe.port }}
+            - --metrics-bind-address=0
+            - --ui-bind-address=:{{ .Values.ui.port }}
+            - --ui-auth-mode={{ .Values.ui.auth.mode | default "none" }}
+            - --ui-proxy-user-header={{ .Values.ui.auth.proxyUserHeader | default "X-Forwarded-User" }}
+            - --ui-proxy-role-header={{ .Values.ui.auth.proxyRoleHeader | default "X-Forwarded-Role" }}
+          {{- if and (eq (.Values.ui.auth.mode | default "none") "token") .Values.ui.auth.existingSecret }}
+          env:
+            - name: KUBEOCTO_UI_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.adminTokenKey | default "admin-token" }}
+                  optional: true
+            - name: KUBEOCTO_UI_VIEWER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.viewerTokenKey | default "viewer-token" }}
+                  optional: true
+          {{- end }}
+          ports:
+            - name: ui
+              containerPort: {{ .Values.ui.port }}
+              protocol: TCP
+            - name: health
+              containerPort: {{ .Values.healthProbe.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
-	"github.com/kubeocto/kubeocto/internal/controller"
+	"github.com/kubeocto/kubeocto/internal/domain"
 )
 
 type storageClassInfo struct {
@@ -635,7 +635,7 @@ func (s *Server) handlePruneCache(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jobName, err := s.launchCacheMaintenanceJob(r.Context(), &mc, "prune",
-		controller.BuildPruneScanScript(req.Models, req.Datasets, req.ClearKernels, req.ClearWheels))
+		domain.BuildPruneScanScript(req.Models, req.Datasets, req.ClearKernels, req.ClearWheels))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -651,7 +651,7 @@ func (s *Server) handleScanCache(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobName, err := s.launchCacheMaintenanceJob(r.Context(), &mc, "scan",
-		controller.BuildPruneScanScript(nil, nil, false, false))
+		domain.BuildPruneScanScript(nil, nil, false, false))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -683,7 +683,7 @@ func (s *Server) launchCacheMaintenanceJob(ctx context.Context, mc *v1alpha1.Mod
 	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: mc.Namespace, Name: pvcName}, &fetchedPVC); err == nil {
 		pvcObj = &fetchedPVC
 	}
-	nodeName, tolerations := controller.ResolveCacheNodeScheduling(ctx, s.Client, mc, pvcObj)
+	nodeName, tolerations := domain.ResolveCacheNodeScheduling(ctx, s.Client, mc, pvcObj)
 	var nodeSelector map[string]string
 	if nodeName != "" {
 		nodeSelector = map[string]string{"kubernetes.io/hostname": nodeName}
@@ -698,6 +698,9 @@ func (s *Server) launchCacheMaintenanceJob(ctx context.Context, mc *v1alpha1.Mod
 				"app.kubernetes.io/managed-by": "kubeocto",
 				"kubeocto.io/cache":            mc.Name,
 				"kubeocto.io/cache-action":     action,
+				"kubeocto.io/job-kind":         "cache-" + action,
+				"kubeocto.io/owner-kind":       "ModelCache",
+				"kubeocto.io/owner-name":       mc.Name,
 			},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: v1alpha1.GroupVersion.String(),

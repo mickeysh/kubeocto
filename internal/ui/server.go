@@ -32,7 +32,7 @@ import (
 	"github.com/kubeocto/kubeocto/internal/telemetry"
 )
 
-//go:embed static/*
+//go:embed static
 var staticFS embed.FS
 
 // Server serves the embedded KubeOcto Web UI and JSON REST API.
@@ -42,6 +42,7 @@ type Server struct {
 	Client     client.Client
 	KubeClient kubernetes.Interface
 	Telemetry  *telemetry.Collector
+	Auth       AuthConfig
 }
 
 // NeedLeaderElection returns false so the UI stays reachable on every replica.
@@ -80,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
+	mux.HandleFunc("GET /api/v1/support-bundle", s.handleSupportBundle)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
 	mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)
 	mux.HandleFunc("GET /api/v1/secrets", s.handleListSecrets)
@@ -108,6 +111,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/v1/activity/logs", s.handleActivityLogs)
 
+	mux.HandleFunc("GET /api/v1/jobs", s.handleListJobs)
+	mux.HandleFunc("GET /api/v1/jobs/{ns}/{name}/logs", s.handleJobLogs)
+	mux.HandleFunc("POST /api/v1/jobs/{ns}/{name}/stop", s.handleStopJob)
+	mux.HandleFunc("POST /api/v1/jobs/{ns}/{name}/retry", s.handleRetryJob)
+	mux.HandleFunc("DELETE /api/v1/jobs/{ns}/{name}", s.handleDeleteJob)
+
 	mux.HandleFunc("GET /api/v1/benchmarks", s.handleListBenchmarks)
 	mux.HandleFunc("POST /api/v1/benchmarks", s.handleCreateBenchmark)
 	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)
@@ -128,13 +137,13 @@ func (s *Server) Handler() http.Handler {
 		panic(err)
 	}
 	mux.Handle("/", http.FileServer(http.FS(sub)))
-	return mux
+	return s.authMiddleware(mux)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	v := s.Version
 	if v == "" {
-		v = "v0.3.2"
+		v = "v0.3.3"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": v})
 }
@@ -1692,6 +1701,8 @@ type createBenchmarkRequest struct {
 	LMEvalCachePVC string                 `json:"lmEvalCachePVC,omitempty"`
 	CacheRef       *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
 	IncludePerf    *bool                  `json:"includePerf,omitempty"`
+	Schedule       string                 `json:"schedule,omitempty"`
+	HistoryLimit   *int32                 `json:"historyLimit,omitempty"`
 }
 
 func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
@@ -1727,10 +1738,12 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			Namespace: req.Namespace,
 		},
 		Spec: v1alpha1.ModelBenchmarkSpec{
-			ModelRef:  req.ModelRef,
-			ServerRef: req.ServerRef,
-			Suite:     suite,
-			Tag:       req.Tag,
+			ModelRef:     req.ModelRef,
+			ServerRef:    req.ServerRef,
+			Suite:        suite,
+			Tag:          req.Tag,
+			Schedule:     strings.TrimSpace(req.Schedule),
+			HistoryLimit: req.HistoryLimit,
 		},
 	}
 	if len(req.Concurrency) > 0 || req.PromptTokens > 0 || req.OutputTokens > 0 || req.ReqsPerLevel > 0 || req.DomainSplitC1 || req.IncludeReasoningC1 || req.ScrapeMTPMetrics != nil {

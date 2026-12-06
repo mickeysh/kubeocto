@@ -154,6 +154,8 @@ func (c *Collector) PollOnce(ctx context.Context) {
 	}
 	var mdlList v1alpha1.ModelList
 	_ = c.Client.List(ctx, &mdlList)
+	var cacheList v1alpha1.ModelCacheList
+	_ = c.Client.List(ctx, &cacheList)
 	var nodeList corev1.NodeList
 	_ = c.Client.List(ctx, &nodeList)
 	var podList corev1.PodList
@@ -300,15 +302,20 @@ func (c *Collector) PollOnce(ctx context.Context) {
 		c.mu.Unlock()
 	}
 
+	latestSamples := make(map[string]Sample, len(mdlList.Items))
 	c.mu.Lock()
 	c.servers = nextServers
 	for k := range c.models {
 		if !activeModels[k] {
 			delete(c.models, k)
 			delete(c.prevGenToks, k)
+		} else if len(c.models[k].Samples) > 0 {
+			latestSamples[k] = c.models[k].Samples[len(c.models[k].Samples)-1]
 		}
 	}
 	c.mu.Unlock()
+
+	updatePrometheusMetrics(nextServers, mdlList.Items, latestSamples, cacheList.Items)
 }
 
 func (c *Collector) scrapeVLLM(ctx context.Context, metricsURL string) (VLLMMetrics, bool) {

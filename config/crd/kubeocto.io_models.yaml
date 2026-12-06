@@ -138,6 +138,23 @@ spec:
                         name: {type: string}
                         key: {type: string}
                     rollbackOnFailure: {type: boolean}
+                qualification:
+                  type: object
+                  required:
+                    - enabled
+                  properties:
+                    enabled: {type: boolean}
+                    suite:
+                      type: string
+                      enum: [quick, perf, quality, standard, field-report, full-qualification]
+                    baselineBenchmarkRef: {type: string}
+                    rollbackOnFailure: {type: boolean}
+                    thresholds:
+                      type: object
+                      properties:
+                        maxTTFTRegressionPercent: {type: number}
+                        maxThroughputRegressionPercent: {type: number}
+                        maxQualityRegressionPercent: {type: number}
                 service:
                   type: object
                   properties:

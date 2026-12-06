@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.0`)
+# KubeOcto Web UI & REST API (`v0.3.3`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -6,11 +6,10 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 
 ## Key UI Features
 
-### 1. Dark-First Fleet Overview
-- **Dark mode by default** with a persistent Light/Dark toggle (`localStorage`) and crisp monochrome SVG icons.
-- **Namespace switcher**, engine filter pills (`All`, `Apple oMLX`, `vLLM`, `NIM`, `Container`), server filter, and instant text search.
-- **KPI strip** showing active servers, loaded models, smoke-test health, and live fleet status.
-- **Non-destructive 10s auto-refresh:** Background polling updates tables and KPIs without resetting any open edit drawer or form selections.
+### 1. Collapsible Sidebar & Dark-First Fleet Overview
+- **Grouped Left Sidebar (`v0.3.3`):** Collapsible navigation organized into **Fleet** (`Models`, `Servers`, `Cache Volumes`), **Test & Tune** (`Playground`, `Benchmarks`), and **System** (`Jobs`, `Activity & Diagnostics`).
+- **Right Slide-Over Drawers & Silhouette Icons:** All create/action forms (**Deploy Model**, **Add Server**, **Run Benchmark**, **Allocate Cache Volume**) open as full-height right slide-over drawers with full-height YAML editors and backdrop/Escape dismissal; all in-table row actions use compact silhouette SVG icon buttons.
+- **Dark mode by default** with a persistent Light/Dark toggle (`localStorage`), namespace switcher, engine/server filters, and non-destructive 10s auto-refresh.
 
 ### 2. Full Server CRUD (`+ Add Server` & Server Drawer)
 - Register **Apple Silicon (oMLX)** servers (endpoint URL, Secret picker showing names/keys only, `discoverModels` toggle) or **Kubernetes GPU** nodes (cluster Node picker, `runtimeClassName`, `defaultHostNetwork`).
@@ -49,6 +48,17 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 - **Auto-Detected Pre-Warming:** Pick existing `Model`s whose HuggingFace `org/repo` IDs are auto-detected from vLLM args / env / `sourceRepo`, add datasets, toggle offline `lm-eval` pip wheelhouse caching, and launch a fast Xet (`HF_XET_HIGH_PERFORMANCE`) Pre-Warm Job.
 - **1-Click Connectors:** Select any `ModelCache` in the **Deploy Model** or **Run Benchmark** modals (with automatic `RWO` multi-node warnings).
 
+### 8. Dedicated Full-Width Playground (`Playground` View — `v0.3.3`)
+- **Single & Side-by-Side (A / B) Modes:** Stream live SSE responses from one model or compare two models/backends side-by-side from a shared prompt composer with live server-measured `TTFT` and `tok/s`, collapsible `<think>` reasoning blocks, temperature / max-token / system-prompt controls, and copyable `curl` / Python `openai` SDK snippets.
+
+### 9. Unified Jobs Console (`System → Jobs` — `v0.3.3`)
+- **All Background Work in One View:** Lists both Kubernetes `batch/v1` Jobs (`cache-warm`, `cache-scan`, `cache-prune`, `lm-eval`) and in-process `ModelBenchmark` runs with Type/Status filter pills and a live active-count pill in the sidebar.
+- **Job Console Drawer:** Multi-container timestamped Pod logs (`tail 200/400/1000`, `prev` toggle), structured timestamped K8s Events, rich execution traces for in-process benchmarks, and one-click **Stop**, **Retry**, and **Delete** controls.
+
+### 10. Diagnostics, Support Bundle & Optional UI Auth (`Activity & Diagnostics` — `v0.3.3`)
+- **Sanitized Support Bundle:** One-click `.tar.gz` export (`GET /api/v1/support-bundle`) containing CRDs, K8s events, and telemetry with sensitive env vars redacted to `[REDACTED]`.
+- **Optional UI Auth / RBAC:** Supports `--ui-auth-mode=none|token|proxy` enforcing `viewer` (read-only) vs. `admin` (mutating) roles, with live identity status in **Activity & Diagnostics**.
+
 ---
 
 ## REST API Reference
@@ -79,5 +89,16 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `GET /api/v1/activity` | Recent reconciliation and rollback activity feed |
 | `GET /api/v1/activity/logs` | Fetch pod container logs, Kubernetes events, and conditions for a `Model` or `ModelServer` |
 | `GET /api/v1/benchmarks` | List persisted `ModelBenchmark` runs |
-| `POST /api/v1/benchmarks` | Create and start a new `ModelBenchmark` CR |
+| `POST /api/v1/benchmarks` | Create a new `ModelBenchmark` CR (supports `schedule` cron & `historyLimit`) |
 | `DELETE /api/v1/benchmarks/{ns}/{name}` | Delete a saved `ModelBenchmark` CR |
+| `GET /api/v1/jobs` | List KubeOcto `batch/v1` Jobs and in-process `ModelBenchmark` runs |
+| `GET /api/v1/jobs/{ns}/{name}/logs` | Fetch multi-container timestamped logs (or in-process execution trace) and structured K8s events |
+| `POST /api/v1/jobs/{ns}/{name}/stop` | Stop a running K8s Job or cancel an active in-process benchmark (`admin`) |
+| `POST /api/v1/jobs/{ns}/{name}/retry` | Restart/clone a Job or re-run a benchmark (`admin`) |
+| `DELETE /api/v1/jobs/{ns}/{name}` | Delete a Job (`admin`) |
+| `POST /api/v1/models/{ns}/{name}/chat` | Streaming SSE Playground proxy with server-measured `ttftMs` & `tokPerSec` |
+| `GET /api/v1/models/{ns}/{name}/revisions` | List historical `Model` spec revisions |
+| `POST /api/v1/models/{ns}/{name}/revisions/{rev}/revert` | Revert a `Model` to a historical revision (`admin`) |
+| `GET /api/v1/telemetry` | Live node free memory & model sparkline series |
+| `GET /api/v1/auth/me` | Current UI Auth mode, username, and role (`admin` \| `viewer`) |
+| `GET /api/v1/support-bundle` | Download sanitized `.tar.gz` diagnostics bundle |

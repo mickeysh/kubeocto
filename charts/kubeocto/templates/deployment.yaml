@@ -34,6 +34,11 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
+            {{- if eq .Values.deploymentMode "split" }}
+            - --mode=operator
+            {{- else }}
+            - --mode=all
+            {{- end }}
             - --leader-elect={{ .Values.leaderElection.enabled }}
             - --health-probe-bind-address=:{{ .Values.healthProbe.port }}
             {{- if .Values.metrics.enabled }}
@@ -41,21 +46,39 @@ spec:
             {{- else }}
             - --metrics-bind-address=0
             {{- end }}
-            {{- if .Values.ui.enabled }}
+            {{- if and .Values.ui.enabled (ne .Values.deploymentMode "split") }}
             - --ui-bind-address=:{{ .Values.ui.port }}
+            - --ui-auth-mode={{ .Values.ui.auth.mode | default "none" }}
+            - --ui-proxy-user-header={{ .Values.ui.auth.proxyUserHeader | default "X-Forwarded-User" }}
+            - --ui-proxy-role-header={{ .Values.ui.auth.proxyRoleHeader | default "X-Forwarded-Role" }}
             {{- else }}
             - --ui-bind-address=0
             {{- end }}
             {{- range .Values.extraArgs }}
             - {{ . | quote }}
             {{- end }}
+          {{- if and .Values.ui.enabled (ne .Values.deploymentMode "split") (eq (.Values.ui.auth.mode | default "none") "token") .Values.ui.auth.existingSecret }}
+          env:
+            - name: KUBEOCTO_UI_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.adminTokenKey | default "admin-token" }}
+                  optional: true
+            - name: KUBEOCTO_UI_VIEWER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.viewerTokenKey | default "viewer-token" }}
+                  optional: true
+          {{- end }}
           ports:
             {{- if .Values.metrics.enabled }}
             - name: metrics
               containerPort: {{ .Values.metrics.port }}
               protocol: TCP
             {{- end }}
-            {{- if .Values.ui.enabled }}
+            {{- if and .Values.ui.enabled (ne .Values.deploymentMode "split") }}
             - name: ui
               containerPort: {{ .Values.ui.port }}
               protocol: TCP

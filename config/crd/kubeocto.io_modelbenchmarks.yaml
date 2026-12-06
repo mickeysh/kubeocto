@@ -75,6 +75,10 @@ spec:
                   type: string
                 timeout:
                   type: string
+                schedule:
+                  type: string
+                historyLimit:
+                  type: integer
                 authSecretRef:
                   type: object
                   required: [name, key]
