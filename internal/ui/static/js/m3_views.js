@@ -147,7 +147,10 @@
     const st = ep.status || {};
     document.getElementById("drawerTitle").textContent = ep.spec?.logicalName || ep.metadata.name;
     document.getElementById("drawerSub").textContent = `ModelEndpoint/${ns}/${name} · adapter: ${ep.spec?.adapter || "litellm"}`;
-    document.getElementById("drawerTabs").innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Routing &amp; Config</button></nav>`;
+    document.getElementById("drawerCloneBtn")?.classList.add("hidden");
+    const epTabs = document.getElementById("drawerTabsBar");
+    if (epTabs) epTabs.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Routing &amp; Config</button></nav>`;
+    if (window.state) { window.state.drawerKind = "endpoint"; window.state.selected = { ns, name }; }
     const backends = st.resolvedBackends || [];
     const yamlText = st.litellmYAML || "# Pending reconciliation...";
     document.getElementById("drawerBody").innerHTML = `
@@ -354,7 +357,10 @@
     const trials = st.trials || [];
     document.getElementById("drawerTitle").textContent = `Optimize ${o.spec?.modelRef || ""}`;
     document.getElementById("drawerSub").textContent = `ModelOptimization/${ns}/${name} · objective: ${o.spec?.objective || ""}`;
-    document.getElementById("drawerTabs").innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Trials &amp; Pareto Frontier</button></nav>`;
+    document.getElementById("drawerCloneBtn")?.classList.add("hidden");
+    const optTabs = document.getElementById("drawerTabsBar");
+    if (optTabs) optTabs.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Trials &amp; Pareto Frontier</button></nav>`;
+    if (window.state) { window.state.drawerKind = "optimization"; window.state.selected = { ns, name }; }
     document.getElementById("drawerBody").innerHTML = `
       <div class="grid-3">
         <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Phase</div><div style="margin-top:4px;">${badge(st.phase)}</div></div>
