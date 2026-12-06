@@ -1,4 +1,10 @@
+# deploymentMode: standalone (single Deployment running operator+ui) | split (separate operator + api Deployments)
+deploymentMode: standalone
+
 replicaCount: 1
+
+api:
+  replicaCount: 2
 
 image:
   repository: ghcr.io/mickeysh/kubeocto
@@ -23,10 +29,21 @@ leaderElection:
 metrics:
   enabled: true
   port: 8080
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    labels: {}
 
 ui:
   enabled: true
   port: 8090
+  auth:
+    mode: none # none | token | proxy
+    existingSecret: "" # Secret with admin-token / viewer-token keys when mode=token
+    adminTokenKey: admin-token
+    viewerTokenKey: viewer-token
+    proxyUserHeader: X-Forwarded-User
+    proxyRoleHeader: X-Forwarded-Role
 
 healthProbe:
   port: 8081

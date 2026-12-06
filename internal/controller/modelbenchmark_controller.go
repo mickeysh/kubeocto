@@ -63,6 +63,10 @@ func (r *ModelBenchmarkReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, nil
 	}
 
+	if strings.TrimSpace(bench.Spec.Schedule) != "" {
+		return r.reconcileScheduledBenchmark(ctx, &bench)
+	}
+
 	if bench.Status.Phase == "Succeeded" || bench.Status.Phase == "Failed" {
 		return ctrl.Result{}, nil
 	}

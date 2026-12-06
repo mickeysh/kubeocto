@@ -196,6 +196,54 @@ type KVOffloadSpec struct {
 	ChunkSize int32 `json:"chunkSize,omitempty"`
 }
 
+// QualificationThresholds defines maximum allowable regression percentages against a baseline benchmark.
+type QualificationThresholds struct {
+	// MaxTTFTRegressionPercent is the maximum allowable p95 TTFT increase vs baseline (default: 15).
+	// +optional
+	MaxTTFTRegressionPercent *float64 `json:"maxTTFTRegressionPercent,omitempty"`
+
+	// MaxThroughputRegressionPercent is the maximum allowable throughput decrease vs baseline (default: 10).
+	// +optional
+	MaxThroughputRegressionPercent *float64 `json:"maxThroughputRegressionPercent,omitempty"`
+
+	// MaxQualityRegressionPercent is the maximum allowable quality score drop in percentage points vs baseline (default: 2).
+	// +optional
+	MaxQualityRegressionPercent *float64 `json:"maxQualityRegressionPercent,omitempty"`
+}
+
+// QualificationSpec configures automated benchmark-gated rollouts on a Model.
+type QualificationSpec struct {
+	// Enabled activates benchmark qualification after rollout + smoke tests pass.
+	Enabled bool `json:"enabled"`
+
+	// Suite selects the ModelBenchmark preset to run (default: "quick").
+	// +optional
+	Suite string `json:"suite,omitempty"`
+
+	// BaselineBenchmarkRef names a completed ModelBenchmark in the same namespace to compare against.
+	// When omitted, the qualification benchmark still must complete without errors.
+	// +optional
+	BaselineBenchmarkRef string `json:"baselineBenchmarkRef,omitempty"`
+
+	// Thresholds sets regression tolerances against BaselineBenchmarkRef.
+	// +optional
+	Thresholds *QualificationThresholds `json:"thresholds,omitempty"`
+
+	// RollbackOnFailure rolls back the Kubernetes Deployment when qualification fails (default: true).
+	// +optional
+	RollbackOnFailure *bool `json:"rollbackOnFailure,omitempty"`
+}
+
+// QualificationStatus records the latest benchmark qualification gate verdict.
+type QualificationStatus struct {
+	State         string       `json:"state,omitempty"` // Pending | Running | Qualified | Failed
+	SpecHash      string       `json:"specHash,omitempty"`
+	BenchmarkName string       `json:"benchmarkName,omitempty"`
+	BaselineName  string       `json:"baselineName,omitempty"`
+	Message       string       `json:"message,omitempty"`
+	EvaluatedAt   *metav1.Time `json:"evaluatedAt,omitempty"`
+}
+
 // ModelSpec defines the desired state of a model across one or more ModelServers.
 type ModelSpec struct {
 	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "nim", "container").
@@ -237,6 +285,10 @@ type ModelSpec struct {
 	// SmokeTest optionally verifies the model after rollout and can trigger automatic rollback on failure.
 	// +optional
 	SmokeTest *SmokeTestSpec `json:"smokeTest,omitempty"`
+
+	// Qualification optionally gates rollout promotion on a ModelBenchmark compared against a pinned baseline.
+	// +optional
+	Qualification *QualificationSpec `json:"qualification,omitempty"`
 
 	// Service optionally creates a managed Kubernetes Service (ClusterIP by default) for this Model.
 	// +optional
@@ -317,8 +369,9 @@ type ModelStatus struct {
 	Servers            []ServerModelStatus `json:"servers,omitempty"`
 	Message            string              `json:"message,omitempty"`
 	LastSyncTime       *metav1.Time        `json:"lastSyncTime,omitempty"`
-	Conditions         []metav1.Condition  `json:"conditions,omitempty"`
-	Revisions          []ModelRevision     `json:"revisions,omitempty"`
+	Conditions         []metav1.Condition   `json:"conditions,omitempty"`
+	Revisions          []ModelRevision      `json:"revisions,omitempty"`
+	Qualification      *QualificationStatus `json:"qualification,omitempty"`
 }
 
 // Model declares a model managed by KubeOcto on one or more ModelServers.

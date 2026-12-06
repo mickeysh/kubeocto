@@ -622,6 +622,23 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 		model.Status.RolledBackSpecHash = ""
 		model.Status.Message = fmt.Sprintf("ready on %d/%d server(s)", len(statuses), len(servers))
 		updateRevisionOutcome(model, specHash, "Ready")
+		if qualRequeue, qualRollback, qualMsg := r.reconcileQualification(ctx, model, specHash); qualRequeue > 0 {
+			requeue = qualRequeue
+		} else if qualRollback {
+			rolledCount := 0
+			for i := range activeDeps {
+				if activeDeps[i].Annotations[annLastGoodTemplate] != "" {
+					if rbErr := r.rollbackDeployment(ctx, &activeDeps[i], specHash); rbErr == nil {
+						rolledCount++
+					}
+				}
+			}
+			model.Status.Phase = "RolledBack"
+			model.Status.Ready = false
+			model.Status.RolledBackSpecHash = specHash
+			model.Status.Message = fmt.Sprintf("qualification failed (%s); rolled back %d deployment(s)", qualMsg, rolledCount)
+			requeue = 10 * time.Second
+		}
 	}
 
 	condStatus := metav1.ConditionFalse

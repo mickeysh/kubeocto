@@ -154,6 +154,15 @@ type ModelBenchmarkSpec struct {
 	// Timeout limits the total duration of the benchmark run (default: "15m").
 	// +optional
 	Timeout string `json:"timeout,omitempty"`
+
+	// Schedule optionally turns this ModelBenchmark into a recurring cron template (5-field UTC cron, e.g. "0 3 * * *").
+	// When set, KubeOcto spawns timestamped child ModelBenchmark runs on schedule and prunes runs beyond HistoryLimit.
+	// +optional
+	Schedule string `json:"schedule,omitempty"`
+
+	// HistoryLimit caps how many completed scheduled child runs are retained when Schedule is set (default: 5).
+	// +optional
+	HistoryLimit *int32 `json:"historyLimit,omitempty"`
 }
 
 // BenchmarkHardwareSnapshot records the hardware and runtime details captured during the run.
@@ -269,9 +278,12 @@ type ModelBenchmarkStatus struct {
 	LongContext *BenchmarkLongContextResult `json:"longContext,omitempty"`
 	Quality     *BenchmarkQualityResult     `json:"quality,omitempty"`
 	StartedAt   *metav1.Time               `json:"startedAt,omitempty"`
-	CompletedAt *metav1.Time               `json:"completedAt,omitempty"`
-	Duration    string                     `json:"duration,omitempty"`
-	Message     string                     `json:"message,omitempty"`
+	CompletedAt     *metav1.Time               `json:"completedAt,omitempty"`
+	Duration        string                     `json:"duration,omitempty"`
+	Message         string                     `json:"message,omitempty"`
+	LastScheduledAt *metav1.Time               `json:"lastScheduledAt,omitempty"`
+	NextScheduledAt *metav1.Time               `json:"nextScheduledAt,omitempty"`
+	ScheduledRuns   int32                      `json:"scheduledRuns,omitempty"`
 }
 
 // ModelBenchmark runs and persists performance and quality benchmarks for a Model.

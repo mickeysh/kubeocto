@@ -14,4 +14,7 @@ spec:
       protocol: TCP
   selector:
     {{- include "kubeocto.selectorLabels" . | nindent 4 }}
+    {{- if eq .Values.deploymentMode "split" }}
+    app.kubernetes.io/component: api
+    {{- end }}
 {{- end }}

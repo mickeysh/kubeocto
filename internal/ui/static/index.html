@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KubeOcto — AI Inference Fleet</title>
   <link rel="icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/css/sidebar.css" />
   <style>
     :root {
       --bg: #F5F7FA; --surface: #FFFFFF; --surface-alt: #EEF2F7; --border: #DCE3EE;
@@ -138,38 +139,81 @@
   </style>
 </head>
 <body class="dark">
-  <header>
-    <div class="container topbar">
-      <div class="brand">
-        <img src="/logo-horizontal.png" alt="KubeOcto" />
-        <span class="live-badge">
-          <span class="dot pulse" style="background:var(--teal);"></span>
-          <span id="versionLabel">v0.2.4</span> · Live
-        </span>
+  <div id="sbBackdrop" class="sb-backdrop"></div>
+  <div class="app-shell">
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-head">
+        <div class="sb-brand">
+          <img src="/logo-horizontal.png" alt="KubeOcto" />
+          <span class="sb-brand-mini">KO</span>
+        </div>
+        <button id="sbCollapseBtn" class="btn btn-ghost btn-sm" title="Collapse sidebar" style="padding:4px 7px;">‹</button>
       </div>
-      <div class="actions">
-        <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
-        <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
-        <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
-        <button id="addServerBtn" class="btn btn-teal"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Server</button>
-        <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
-      </div>
-    </div>
-  </header>
-
-  <main class="container">
-    <section class="kpis" id="kpiStrip"></section>
-
-    <div class="tabs-bar">
-      <nav class="tabs">
-        <button class="tab active" data-tab="models">Models <span class="count-pill mono" id="cntModels">0</span></button>
-        <button class="tab" data-tab="servers">Servers <span class="count-pill mono" id="cntServers">0</span></button>
-        <button class="tab" data-tab="benchmarks">Benchmarks <span class="count-pill mono" id="cntBench">0</span></button>
-        <button class="tab" data-tab="caches">Cache Volumes <span class="count-pill mono" id="cntCaches">0</span></button>
-        <button class="tab" data-tab="activity">Activity &amp; Rollbacks <span class="count-pill mono" id="cntActivity">0</span></button>
+      <nav class="sb-nav">
+        <div>
+          <div class="sb-group-title">Fleet</div>
+          <button class="sb-item active" data-tab="models">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="sb-label">Models</span></span>
+            <span class="sb-pill mono" id="cntModels">0</span>
+          </button>
+          <button class="sb-item" data-tab="servers">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6" cy="6.5" r="1"/><circle cx="6" cy="17.5" r="1"/></svg><span class="sb-label">Servers</span></span>
+            <span class="sb-pill mono" id="cntServers">0</span>
+          </button>
+          <button class="sb-item" data-tab="caches">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg><span class="sb-label">Cache Volumes</span></span>
+            <span class="sb-pill mono" id="cntCaches">0</span>
+          </button>
+        </div>
+        <div>
+          <div class="sb-group-title">Test &amp; Tune</div>
+          <button class="sb-item" data-tab="playground">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="sb-label">Playground</span></span>
+            <span class="sb-pill" style="background:var(--teal-soft);color:var(--teal);">A/B</span>
+          </button>
+          <button class="sb-item" data-tab="benchmarks">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 16l4-5 4 3 5-7"/></svg><span class="sb-label">Benchmarks</span></span>
+            <span class="sb-pill mono" id="cntBench">0</span>
+          </button>
+        </div>
+        <div>
+          <div class="sb-group-title">System</div>
+          <button class="sb-item" data-tab="activity">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span class="sb-label">Activity &amp; Diagnostics</span></span>
+            <span class="sb-pill mono" id="cntActivity">0</span>
+          </button>
+        </div>
       </nav>
-      <div class="muted" style="font-size:12px;">Auto-refresh: <span class="mono">10s</span></div>
-    </div>
+      <div class="sb-foot">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+          <span class="live-badge" style="padding:3px 8px;">
+            <span class="dot pulse" style="background:var(--teal);"></span>
+            <span id="versionLabel" class="sb-label">v0.3.3</span>
+          </span>
+          <span class="mono sb-foot-meta">10s sync</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header>
+        <div class="app-topbar">
+          <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+            <button id="sbMobileBtn" class="btn btn-ghost btn-sm sb-mobile-btn" aria-label="Menu">☰</button>
+            <strong id="viewHeading" style="font-size:15px;">Models</strong>
+          </div>
+          <div class="actions">
+            <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
+            <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+            <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
+            <button id="addServerBtn" class="btn btn-teal"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Server</button>
+            <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="app-content">
+        <section class="kpis" id="kpiStrip"></section>
 
     <section id="panel-models" style="display:flex; flex-direction:column; gap:14px;">
       <div class="toolbar">
@@ -316,10 +360,55 @@
       </div>
     </section>
 
-    <section id="panel-activity" class="hidden">
+    <section id="panel-playground" class="hidden pg-workspace">
+      <div class="card pg-toolbar">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div class="seg">
+            <button id="pgModeSingle" class="on" onclick="setPlaygroundMode('single')">Single Model</button>
+            <button id="pgModeCompare" onclick="setPlaygroundMode('compare')">Side-by-Side (A / B)</button>
+          </div>
+          <span class="muted" style="font-size:12px;">Streaming SSE · server-measured TTFT &amp; tok/s</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">
+          <label class="muted">Temp <input id="pgTemp" class="input mono" type="number" step="0.1" value="0.2" style="width:64px;" /></label>
+          <label class="muted">Max Tokens <input id="pgMaxTok" class="input mono" type="number" value="1024" style="width:82px;" /></label>
+          <input id="pgSysPrompt" class="input" type="text" placeholder="Optional system prompt..." style="width:200px;" />
+          <button class="btn btn-ghost btn-sm" onclick="copyActivePlaygroundSnippet('curl')">Copy curl</button>
+          <button class="btn btn-ghost btn-sm" onclick="copyActivePlaygroundSnippet('python')">Copy Python</button>
+          <button class="btn btn-ghost btn-sm" onclick="clearPlaygroundWorkspace()">Clear</button>
+        </div>
+      </div>
+
+      <div id="pgGrid" class="pg-grid">
+        <div class="card pg-pane">
+          <div class="pg-pane-head">
+            <select id="pgModelA" class="input" style="min-width:220px;" onchange="onPlaygroundModelChange('A', this.value)"></select>
+            <span id="pgMetricsA" class="badge mono" style="background:var(--teal-soft);color:var(--teal);">Ready</span>
+          </div>
+          <div id="pgMsgsA" class="pg-messages"></div>
+        </div>
+        <div id="pgPaneB" class="card pg-pane hidden">
+          <div class="pg-pane-head">
+            <select id="pgModelB" class="input" style="min-width:220px;" onchange="onPlaygroundModelChange('B', this.value)"></select>
+            <span id="pgMetricsB" class="badge mono" style="background:var(--orange-soft);color:var(--orange);">Ready</span>
+          </div>
+          <div id="pgMsgsB" class="pg-messages"></div>
+        </div>
+      </div>
+
+      <div class="card pg-composer">
+        <textarea id="pgPromptInput" class="input" rows="2" style="flex:1; resize:vertical;" placeholder="Ask your model(s) anything… (Cmd/Ctrl+Enter to send)" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();sendPlaygroundWorkspace();}"></textarea>
+        <button class="btn btn-teal" onclick="sendPlaygroundWorkspace()">Send ↵</button>
+      </div>
+    </section>
+
+    <section id="panel-activity" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div id="diagnosticsCards" class="diag-grid"></div>
       <div class="card" style="padding:18px 20px;" id="activityFeed"></div>
     </section>
-  </main>
+      </main>
+    </div>
+  </div>
 
   <!-- Slide-over Inspector (Model or Server) -->
   <div id="backdrop" class="backdrop"></div>
@@ -791,7 +880,9 @@
     }
 
     async function api(path, opts = {}) {
-      const headers = opts.raw ? (opts.headers || {}) : { "Content-Type": "application/json", ...(opts.headers || {}) };
+      const headers = opts.raw ? { ...(opts.headers || {}) } : { "Content-Type": "application/json", ...(opts.headers || {}) };
+      const tok = localStorage.getItem("kubeocto-token");
+      if (tok && !headers["Authorization"]) headers["Authorization"] = "Bearer " + tok;
       const res = await fetch(path, { ...opts, headers });
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
@@ -1183,12 +1274,12 @@
       $("drawerTitle").textContent = m.metadata.name;
       $("drawerSub").textContent = `${m.metadata.namespace} · ${m.spec?.modelId || ""}`;
 
-      tabsBar.innerHTML = `<nav class="tabs">
+      tabsBar.innerHTML = `<nav class="tabs" style="align-items:center;">
         <button class="tab ${state.dtab==='placement'?'active':''}" style="font-size:13px;" onclick="state.dtab='placement';renderDrawer()">Placement &amp; State</button>
-        <button class="tab ${state.dtab==='playground'?'active':''}" style="font-size:13px;" onclick="state.dtab='playground';renderDrawer()">Playground</button>
         <button class="tab ${state.dtab==='revisions'?'active':''}" style="font-size:13px;" onclick="state.dtab='revisions';renderDrawer()">Revisions</button>
         <button class="tab ${state.dtab==='params'?'active':''}" style="font-size:13px;" onclick="state.dtab='params';renderDrawer()">Edit Parameters</button>
         <button class="tab ${state.dtab==='yaml'?'active':''}" style="font-size:13px;" onclick="state.dtab='yaml';renderDrawer()">Edit YAML</button>
+        <button class="btn btn-teal btn-sm" style="margin-left:auto;" onclick="openInPlayground('${ns}','${name}')">Try in Playground ↗</button>
       </nav>`;
 
       if (state.dtab === "playground") {
@@ -3135,14 +3226,36 @@
       } catch (e) { toast("Delete failed: " + e.message); }
     }
 
+    const VIEW_TITLES = { models: "Models", servers: "Servers", caches: "Cache Volumes", playground: "Playground", benchmarks: "Benchmarks", activity: "Activity & Diagnostics" };
     function switchTab(tab) {
       state.tab = tab;
-      document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "benchmarks", "caches", "activity"].forEach(p => $("panel-" + p).classList.toggle("hidden", p !== tab));
+      document.querySelectorAll("#sidebar .sb-item").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      ["models", "servers", "playground", "benchmarks", "caches", "activity"].forEach(p => {
+        const el = $("panel-" + p);
+        if (el) el.classList.toggle("hidden", p !== tab);
+      });
+      if ($("viewHeading")) $("viewHeading").textContent = VIEW_TITLES[tab] || "KubeOcto";
+      if ($("kpiStrip")) $("kpiStrip").classList.toggle("hidden", tab === "playground");
+      if (tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
+      if (tab === "activity" && typeof window.renderDiagnosticsBar === "function") window.renderDiagnosticsBar();
+      $("sidebar")?.classList.remove("mobile-open");
+      $("sbBackdrop")?.classList.remove("open");
     }
     function filterServer(name) { state.server = name; $("serverFilter").value = name; switchTab("models"); renderModels(); }
 
-    document.querySelectorAll(".tabs-bar > .tabs > .tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    document.querySelectorAll("#sidebar .sb-item").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    $("sbCollapseBtn")?.addEventListener("click", () => {
+      const collapsed = $("sidebar").classList.toggle("collapsed");
+      $("sbCollapseBtn").textContent = collapsed ? "›" : "‹";
+    });
+    $("sbMobileBtn")?.addEventListener("click", () => {
+      $("sidebar").classList.toggle("mobile-open");
+      $("sbBackdrop").classList.toggle("open");
+    });
+    $("sbBackdrop")?.addEventListener("click", () => {
+      $("sidebar").classList.remove("mobile-open");
+      $("sbBackdrop").classList.remove("open");
+    });
     document.querySelectorAll("#enginePills .pill").forEach(b => b.addEventListener("click", () => {
       state.engine = b.dataset.engine;
       document.querySelectorAll("#enginePills .pill").forEach(p => p.classList.toggle("active", p.dataset.engine === state.engine));
@@ -3170,8 +3283,15 @@
     $("addServerBtn").addEventListener("click", openSrvModal);
     $("deployBtn").addEventListener("click", () => openModal(null));
 
+    window.state = state;
     loadAll();
+    if (typeof window.loadAuthIdentity === "function") window.loadAuthIdentity();
     setInterval(() => loadAll(false), 10000);
+  </script>
+  <script src="/js/playground.js"></script>
+  <script src="/js/diagnostics.js"></script>
+  <script>
+    if (typeof window.loadAuthIdentity === "function") window.loadAuthIdentity();
   </script>
 </body>
 </html>

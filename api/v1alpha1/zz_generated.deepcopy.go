@@ -323,6 +323,74 @@ func (in *KVOffloadSpec) DeepCopy() *KVOffloadSpec {
 	return out
 }
 
+func (in *QualificationThresholds) DeepCopyInto(out *QualificationThresholds) {
+	*out = *in
+	if in.MaxTTFTRegressionPercent != nil {
+		in, out := &in.MaxTTFTRegressionPercent, &out.MaxTTFTRegressionPercent
+		*out = new(float64)
+		**out = **in
+	}
+	if in.MaxThroughputRegressionPercent != nil {
+		in, out := &in.MaxThroughputRegressionPercent, &out.MaxThroughputRegressionPercent
+		*out = new(float64)
+		**out = **in
+	}
+	if in.MaxQualityRegressionPercent != nil {
+		in, out := &in.MaxQualityRegressionPercent, &out.MaxQualityRegressionPercent
+		*out = new(float64)
+		**out = **in
+	}
+}
+
+func (in *QualificationThresholds) DeepCopy() *QualificationThresholds {
+	if in == nil {
+		return nil
+	}
+	out := new(QualificationThresholds)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *QualificationSpec) DeepCopyInto(out *QualificationSpec) {
+	*out = *in
+	if in.Thresholds != nil {
+		in, out := &in.Thresholds, &out.Thresholds
+		*out = new(QualificationThresholds)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.RollbackOnFailure != nil {
+		in, out := &in.RollbackOnFailure, &out.RollbackOnFailure
+		*out = new(bool)
+		**out = **in
+	}
+}
+
+func (in *QualificationSpec) DeepCopy() *QualificationSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(QualificationSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *QualificationStatus) DeepCopyInto(out *QualificationStatus) {
+	*out = *in
+	if in.EvaluatedAt != nil {
+		in, out := &in.EvaluatedAt, &out.EvaluatedAt
+		*out = (*in).DeepCopy()
+	}
+}
+
+func (in *QualificationStatus) DeepCopy() *QualificationStatus {
+	if in == nil {
+		return nil
+	}
+	out := new(QualificationStatus)
+	in.DeepCopyInto(out)
+	return out
+}
+
 func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 	*out = *in
 	if in.ServerRefs != nil {
@@ -333,6 +401,11 @@ func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 	if in.SmokeTest != nil {
 		in, out := &in.SmokeTest, &out.SmokeTest
 		*out = new(SmokeTestSpec)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.Qualification != nil {
+		in, out := &in.Qualification, &out.Qualification
+		*out = new(QualificationSpec)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.Service != nil {
@@ -413,6 +486,11 @@ func (in *ModelStatus) DeepCopyInto(out *ModelStatus) {
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
+	}
+	if in.Qualification != nil {
+		in, out := &in.Qualification, &out.Qualification
+		*out = new(QualificationStatus)
+		(*in).DeepCopyInto(*out)
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"os"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -27,52 +28,65 @@ func init() {
 }
 
 func main() {
+	// Support optional positional subcommand: kubeocto [all|operator|api] [flags...]
+	defaultMode := "all"
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		switch strings.ToLower(os.Args[1]) {
+		case "all", "operator", "api":
+			defaultMode = strings.ToLower(os.Args[1])
+			os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+		}
+	}
+
+	var mode string
 	var metricsAddr string
 	var probeAddr string
 	var uiAddr string
 	var enableLeaderElection bool
+	var uiAuthMode string
+	var uiAdminToken string
+	var uiViewerToken string
+	var uiProxyUserHeader string
+	var uiProxyRoleHeader string
 
+	flag.StringVar(&mode, "mode", defaultMode, "Process execution mode: all (operator+api/ui), operator (reconcilers only), or api (REST API + Web UI only).")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&uiAddr, "ui-bind-address", ":8090", "The address the embedded Web UI binds to (set '0' to disable).")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false, "Enable leader election for controller manager.")
+	flag.StringVar(&uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy.")
+	flag.StringVar(&uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (read/write) role when --ui-auth-mode=token.")
+	flag.StringVar(&uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only) role when --ui-auth-mode=token.")
+	flag.StringVar(&uiProxyUserHeader, "ui-proxy-user-header", envOrDefault("KUBEOCTO_UI_PROXY_USER_HEADER", "X-Forwarded-User"), "HTTP header containing authenticated username when --ui-auth-mode=proxy.")
+	flag.StringVar(&uiProxyRoleHeader, "ui-proxy-role-header", envOrDefault("KUBEOCTO_UI_PROXY_ROLE_HEADER", "X-Forwarded-Role"), "HTTP header containing role (admin|viewer) when --ui-auth-mode=proxy.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "all", "operator", "api":
+	default:
+		os.Stderr.WriteString("invalid --mode (must be all, operator, or api): " + mode + "\n")
+		os.Exit(2)
+	}
+
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	setupLog := ctrl.Log.WithName("setup")
+
+	runOperator := mode == "all" || mode == "operator"
+	runAPI := (mode == "all" || mode == "api") && uiAddr != "" && uiAddr != "0"
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress: probeAddr,
-		LeaderElection:         enableLeaderElection,
+		LeaderElection:         enableLeaderElection && runOperator,
 		LeaderElectionID:       "kubeocto.io",
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
-		os.Exit(1)
-	}
-
-	clientCache := controller.NewClientCache()
-
-	if err := (&controller.ModelServerReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Clients: clientCache,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "ModelServer")
-		os.Exit(1)
-	}
-
-	if err := (&controller.ModelReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Clients: clientCache,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Model")
 		os.Exit(1)
 	}
 
@@ -81,22 +95,44 @@ func main() {
 		setupLog.Error(err, "unable to create kubernetes clientset; pod logs and lm-eval Jobs will be limited")
 	}
 
-	if err := (&controller.ModelBenchmarkReconciler{
-		Client:     mgr.GetClient(),
-		Scheme:     mgr.GetScheme(),
-		KubeClient: kubeClient,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "ModelBenchmark")
-		os.Exit(1)
-	}
+	if runOperator {
+		clientCache := controller.NewClientCache()
 
-	if err := (&controller.ModelCacheReconciler{
-		Client:     mgr.GetClient(),
-		Scheme:     mgr.GetScheme(),
-		KubeClient: kubeClient,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "ModelCache")
-		os.Exit(1)
+		if err := (&controller.ModelServerReconciler{
+			Client:  mgr.GetClient(),
+			Scheme:  mgr.GetScheme(),
+			Clients: clientCache,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "ModelServer")
+			os.Exit(1)
+		}
+
+		if err := (&controller.ModelReconciler{
+			Client:  mgr.GetClient(),
+			Scheme:  mgr.GetScheme(),
+			Clients: clientCache,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "Model")
+			os.Exit(1)
+		}
+
+		if err := (&controller.ModelBenchmarkReconciler{
+			Client:     mgr.GetClient(),
+			Scheme:     mgr.GetScheme(),
+			KubeClient: kubeClient,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "ModelBenchmark")
+			os.Exit(1)
+		}
+
+		if err := (&controller.ModelCacheReconciler{
+			Client:     mgr.GetClient(),
+			Scheme:     mgr.GetScheme(),
+			KubeClient: kubeClient,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "ModelCache")
+			os.Exit(1)
+		}
 	}
 
 	telemetryCollector := telemetry.NewCollector(mgr.GetClient())
@@ -105,13 +141,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	if uiAddr != "" && uiAddr != "0" {
+	if runAPI {
 		if err := mgr.Add(&ui.Server{
 			Addr:       uiAddr,
-			Version:    "v0.3.2",
+			Version:    "v0.3.3",
 			Client:     mgr.GetClient(),
 			KubeClient: kubeClient,
 			Telemetry:  telemetryCollector,
+			Auth: ui.AuthConfig{
+				Mode:            uiAuthMode,
+				AdminToken:      uiAdminToken,
+				ViewerToken:     uiViewerToken,
+				ProxyUserHeader: uiProxyUserHeader,
+				ProxyRoleHeader: uiProxyRoleHeader,
+			},
 		}); err != nil {
 			setupLog.Error(err, "unable to add Web UI server")
 			os.Exit(1)
@@ -127,9 +170,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting kubeocto manager")
+	setupLog.Info("starting kubeocto", "mode", mode, "operator", runOperator, "api", runAPI, "uiAuthMode", uiAuthMode)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+func envOrDefault(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
 }

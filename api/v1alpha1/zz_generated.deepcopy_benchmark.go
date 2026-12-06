@@ -115,6 +115,11 @@ func (in *ModelBenchmarkSpec) DeepCopyInto(out *ModelBenchmarkSpec) {
 		*out = new(CacheRefSpec)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.HistoryLimit != nil {
+		in, out := &in.HistoryLimit, &out.HistoryLimit
+		*out = new(int32)
+		**out = **in
+	}
 }
 
 func (in *ModelBenchmarkSpec) DeepCopy() *ModelBenchmarkSpec {
@@ -234,6 +239,14 @@ func (in *ModelBenchmarkStatus) DeepCopyInto(out *ModelBenchmarkStatus) {
 	}
 	if in.CompletedAt != nil {
 		in, out := &in.CompletedAt, &out.CompletedAt
+		*out = (*in).DeepCopy()
+	}
+	if in.LastScheduledAt != nil {
+		in, out := &in.LastScheduledAt, &out.LastScheduledAt
+		*out = (*in).DeepCopy()
+	}
+	if in.NextScheduledAt != nil {
+		in, out := &in.NextScheduledAt, &out.NextScheduledAt
 		*out = (*in).DeepCopy()
 	}
 }
