@@ -198,7 +198,7 @@ kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"l
 
 - [Interactive Documentation Site (`docs/index.html`)](https://mickeysh.github.io/kubeocto/) — dark-mode GitHub Pages docs covering architecture, requirements, deployment, `kubectl` + Web UI walkthroughs, benchmarking, and REST API
 - [Web UI & REST API Guide](docs/web-ui.md) — embedded dashboard features, Form ↔ Raw YAML sync, Activity & Rollbacks log sidebar, and REST API reference
-- [CRD Reference](docs/crds.md) — full schema for `ModelServer`, `Model`, managed `ClusterIP` Services, smoke tests (Kubernetes & oMLX), rollback, and zero-downtime adoption
+- [CRD Reference](docs/crds.md) — full schema for `ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`, managed `ClusterIP` Services, KV offload, smoke tests, revisions, and zero-downtime adoption
 - [Deployment Guide](docs/deployment.md) — Helm values, OCI chart, Kustomize, networking (`Service` + `EndpointSlice`), exposing the Web UI, RBAC, and upgrades
 
 ## Development
