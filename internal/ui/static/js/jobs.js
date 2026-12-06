@@ -139,18 +139,50 @@
     const job = window.state && window.state.selected;
     if (!job || window.state.drawerKind !== "job") return;
     const body = document.getElementById("drawerBody");
+    const tail = document.getElementById("jobTailSel")?.value || "400";
+    const prev = document.getElementById("jobPrevChk")?.checked ? "true" : "false";
     try {
-      const data = await window.api(`/api/v1/jobs/${encodeURIComponent(job.namespace)}/${encodeURIComponent(job.name)}/logs?tail=400`);
+      const data = await window.api(`/api/v1/jobs/${encodeURIComponent(job.namespace)}/${encodeURIComponent(job.name)}/logs?tail=${tail}&previous=${prev}`);
       const evs = data.events || [];
       const evHtml = evs.length
-        ? `<div class="card" style="padding:10px 12px;"><strong style="font-size:12px;">Pod / Job Events</strong><div class="mono muted" style="font-size:11px;margin-top:6px;display:flex;flex-direction:column;gap:4px;">${evs.map((e) => `<div>${esc(e)}</div>`).join("")}</div></div>`
+        ? `<div class="card" style="padding:12px;">
+            <strong style="font-size:12px;">Kubernetes Events (${evs.length})</strong>
+            <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+              ${evs.map((e) => {
+                const isWarn = e.type === "Warning";
+                const col = isWarn ? "var(--warn)" : "var(--teal)";
+                return `<div style="font-size:11.5px;padding:6px 8px;border-radius:6px;background:var(--surface-alt);border-left:3px solid ${col};">
+                  <div style="display:flex;justify-content:space-between;gap:8px;">
+                    <strong>${esc(e.reason)}</strong>
+                    <span class="mono muted" style="font-size:10.5px;">${e.count > 1 ? `×${e.count} · ` : ""}${esc(e.lastSeen ? new Date(e.lastSeen).toLocaleTimeString() : "")}</span>
+                  </div>
+                  <div class="muted" style="margin-top:2px;">${esc(e.message)}</div>
+                </div>`;
+              }).join("")}
+            </div>
+          </div>`
+        : "";
+      const isK8s = (data.source || job.source) === "k8s-job";
+      const ownerBtn = data.ownerKind === "ModelBenchmark" && data.ownerName
+        ? `<button class="btn btn-ghost btn-sm" onclick="openBenchDrawer('${esc(job.namespace)}','${esc(data.ownerName)}')">Open Benchmark Report</button>`
         : "";
       body.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <span class="mono muted" style="font-size:11px;">${data.podName ? "Pod: " + esc(data.podName) : "Source: " + esc(data.source || job.source)}</span>
-          <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText(document.getElementById('jobLogPre')?.textContent||'');toast('Copied logs')">Copy Logs</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="mono muted" style="font-size:11px;">
+            ${data.podName ? `Pod: ${esc(data.podName)} (${esc(data.podPhase || "")}${data.nodeName ? " · " + esc(data.nodeName) : ""})` : "In-Process Execution Trace"}
+          </span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${isK8s ? `<select id="jobTailSel" class="input mono" style="height:28px;padding:2px 6px;" onchange="refreshJobDrawerLogs()">
+              <option value="200" ${tail === "200" ? "selected" : ""}>tail 200</option>
+              <option value="400" ${tail === "400" ? "selected" : ""}>tail 400</option>
+              <option value="1000" ${tail === "1000" ? "selected" : ""}>tail 1000</option>
+            </select>
+            <label class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px;"><input id="jobPrevChk" type="checkbox" ${prev === "true" ? "checked" : ""} onchange="refreshJobDrawerLogs()" /> prev</label>` : ""}
+            ${ownerBtn}
+            <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText(document.getElementById('jobLogPre')?.textContent||'');toast('Copied logs')">Copy</button>
+          </div>
         </div>
-        <pre id="jobLogPre" class="log-box mono" style="max-height:460px;">${esc(data.logs || "(no output)")}</pre>
+        <pre id="jobLogPre" class="log-box mono" style="max-height:520px;">${esc(data.logs || "(no output)")}</pre>
         ${evHtml}
       `;
     } catch (e) {

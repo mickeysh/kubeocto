@@ -258,25 +258,129 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 	if t, err := strconv.ParseInt(r.URL.Query().Get("tail"), 10, 64); err == nil && t > 0 && t <= 5000 {
 		tail = t
 	}
+	previous := r.URL.Query().Get("previous") == "true"
+
+	type structuredEvent struct {
+		Type     string `json:"type"`
+		Reason   string `json:"reason"`
+		Message  string `json:"message"`
+		Count    int32  `json:"count"`
+		LastSeen string `json:"lastSeen,omitempty"`
+		Object   string `json:"object"`
+	}
+
+	collectEvents := func(match map[string]bool) []structuredEvent {
+		var evList corev1.EventList
+		_ = s.Client.List(ctx, &evList, client.InNamespace(ns))
+		var out []structuredEvent
+		for _, ev := range evList.Items {
+			key := ev.InvolvedObject.Kind + "/" + ev.InvolvedObject.Name
+			if !match[key] {
+				continue
+			}
+			ts := ev.LastTimestamp.Time
+			if ts.IsZero() {
+				ts = ev.EventTime.Time
+			}
+			if ts.IsZero() {
+				ts = ev.CreationTimestamp.Time
+			}
+			cnt := ev.Count
+			if cnt == 0 {
+				cnt = 1
+			}
+			out = append(out, structuredEvent{
+				Type:     ev.Type,
+				Reason:   ev.Reason,
+				Message:  ev.Message,
+				Count:    cnt,
+				LastSeen: ts.UTC().Format(time.RFC3339),
+				Object:   key,
+			})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].LastSeen > out[j].LastSeen })
+		return out
+	}
 
 	var job batchv1.Job
 	err := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &job)
 	if apierrors.IsNotFound(err) {
-		// Fall back to in-process ModelBenchmark status summary.
+		// Rich execution trace for in-process ModelBenchmark runs.
 		var mb v1alpha1.ModelBenchmark
 		if err2 := s.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &mb); err2 == nil {
-			lines := []string{
-				fmt.Sprintf("In-process ModelBenchmark: %s/%s", mb.Namespace, mb.Name),
-				fmt.Sprintf("Model: %s · Suite: %s · Phase: %s (%d%%)", mb.Spec.ModelRef, mb.Spec.Suite, mb.Status.Phase, mb.Status.Progress),
-				fmt.Sprintf("Step: %s", mb.Status.CurrentStep),
+			var lines []string
+			lines = append(lines,
+				fmt.Sprintf("=== In-Process ModelBenchmark: %s/%s ===", mb.Namespace, mb.Name),
+				fmt.Sprintf("Model:    %s (serverRef: %s)", mb.Spec.ModelRef, mb.Spec.ServerRef),
+				fmt.Sprintf("Suite:    %s  |  Tag: %s", mb.Spec.Suite, mb.Spec.Tag),
+				fmt.Sprintf("Phase:    %s (%d%%)  |  Duration: %s", mb.Status.Phase, mb.Status.Progress, mb.Status.Duration),
+			)
+			if mb.Status.StartedAt != nil {
+				lines = append(lines, fmt.Sprintf("Started:  %s", mb.Status.StartedAt.Time.UTC().Format(time.RFC3339)))
+			}
+			if mb.Status.CompletedAt != nil {
+				lines = append(lines, fmt.Sprintf("Finished: %s", mb.Status.CompletedAt.Time.UTC().Format(time.RFC3339)))
+			}
+			if mb.Status.CurrentStep != "" {
+				lines = append(lines, fmt.Sprintf("Step:     %s", mb.Status.CurrentStep))
 			}
 			if mb.Status.Message != "" {
-				lines = append(lines, "Message: "+mb.Status.Message)
+				lines = append(lines, fmt.Sprintf("Message:  %s", mb.Status.Message))
+			}
+			if hw := mb.Status.Hardware; hw != nil {
+				lines = append(lines, "", "--- Hardware & Target ---")
+				lines = append(lines,
+					fmt.Sprintf("Server:   %s (%s) · %s", hw.Server, hw.ServerType, hw.HardwareLabel),
+					fmt.Sprintf("Engine:   %s · ModelID: %s · Memory: %.1f GiB", hw.Engine, hw.ModelID, hw.MemoryGiB),
+					fmt.Sprintf("Endpoint: %s (auth: %s)", hw.Endpoint, hw.AuthSource),
+				)
+				if hw.ConfigLabel != "" || hw.ModelSpecHash != "" {
+					lines = append(lines, fmt.Sprintf("Config:   %s (specHash: %s)", hw.ConfigLabel, hw.ModelSpecHash))
+				}
+			}
+			if p := mb.Status.Performance; p != nil {
+				lines = append(lines, "", "--- Performance Sweep ---")
+				lines = append(lines, fmt.Sprintf("Decode C1: %.1f tok/s | Peak: %.1f tok/s | TTFT p50/p95: %.0f / %.0f ms | TPOT p50: %.1f ms",
+					p.SingleStreamTokPerSec, p.PeakTokPerSec, p.TTFTP50Ms, p.TTFTP95Ms, p.TPOTP50Ms))
+				if p.EfficiencyTokPerSecGiB > 0 {
+					lines = append(lines, fmt.Sprintf("Efficiency: %.2f tok/s/GiB", p.EfficiencyTokPerSecGiB))
+				}
+				for _, lvl := range p.Levels {
+					lines = append(lines, fmt.Sprintf("  c=%-2d  agg=%.1f tok/s  per-stream=%.1f tok/s  ttft_p50=%.0fms  ttft_p95=%.0fms",
+						lvl.Concurrency, lvl.TotalTokPerS, lvl.SingleTokPerS, lvl.TTFTP50Ms, lvl.TTFTP95Ms))
+				}
+				if p.MTP != nil && p.MTP.AcceptancePct > 0 {
+					lines = append(lines, fmt.Sprintf("MTP Spec-Decode: %.1f%% acceptance · %.2fx mean accepted length", p.MTP.AcceptancePct, p.MTP.MeanAcceptedLength))
+				}
+			}
+			if lc := mb.Status.LongContext; lc != nil && lc.KeysTotal > 0 {
+				lines = append(lines, "", "--- Long-Context Cold Prefill & Retrieval ---")
+				lines = append(lines, fmt.Sprintf("Context: %d tokens | Keys: %d/%d | TTFT: %.2fs | Prefill: %.1f tok/s | Decode: %.1f tok/s",
+					lc.TargetTokens, lc.KeysFound, lc.KeysTotal, lc.TTFTSeconds, lc.ColdPrefillTokPerSec, lc.DecodeTokPerSec))
+			}
+			if q := mb.Status.Quality; q != nil && q.TotalCount > 0 {
+				lines = append(lines, "", "--- Quality Evaluation ---")
+				lines = append(lines, fmt.Sprintf("Overall: %.1f%% (%d/%d passed)", q.OverallScore, q.PassedCount, q.TotalCount))
+				cats := make([]string, 0, len(q.Categories))
+				for k := range q.Categories {
+					cats = append(cats, k)
+				}
+				sort.Strings(cats)
+				for _, k := range cats {
+					c := q.Categories[k]
+					lines = append(lines, fmt.Sprintf("  %-14s %.1f%% (%d/%d)", k, c.Score, c.Passed, c.Total))
+				}
+			}
+			match := map[string]bool{
+				"ModelBenchmark/" + mb.Name: true,
+				"Model/" + mb.Spec.ModelRef: true,
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"source": "in-process",
-				"logs":   strings.Join(lines, "\n"),
-				"events": []string{},
+				"source":    "in-process",
+				"ownerKind": "ModelBenchmark",
+				"ownerName": mb.Name,
+				"logs":      strings.Join(lines, "\n"),
+				"events":    collectEvents(match),
 			})
 			return
 		}
@@ -294,39 +398,69 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		return pods.Items[i].CreationTimestamp.After(pods.Items[j].CreationTimestamp.Time)
 	})
 
-	var logsText string
-	var podName string
+	var logSections []string
+	var podName, podPhase, nodeName string
 	if len(pods.Items) > 0 {
-		podName = pods.Items[0].Name
+		p := &pods.Items[0]
+		podName = p.Name
+		podPhase = string(p.Status.Phase)
+		nodeName = p.Spec.NodeName
 		if s.KubeClient != nil {
-			stream, logErr := s.KubeClient.CoreV1().Pods(ns).GetLogs(podName, &corev1.PodLogOptions{TailLines: &tail}).Stream(ctx)
-			if logErr == nil {
-				defer stream.Close()
-				b, _ := io.ReadAll(io.LimitReader(stream, 2<<20))
-				logsText = string(b)
-			} else {
-				logsText = fmt.Sprintf("(logs unavailable yet: %v)", logErr)
+			var containerNames []string
+			for _, c := range p.Spec.InitContainers {
+				containerNames = append(containerNames, c.Name)
+			}
+			for _, c := range p.Spec.Containers {
+				containerNames = append(containerNames, c.Name)
+			}
+			for _, cname := range containerNames {
+				stream, logErr := s.KubeClient.CoreV1().Pods(ns).GetLogs(podName, &corev1.PodLogOptions{
+					Container:  cname,
+					TailLines:  &tail,
+					Timestamps: true,
+					Previous:   previous,
+				}).Stream(ctx)
+				if logErr == nil {
+					b, _ := io.ReadAll(io.LimitReader(stream, 2<<20))
+					_ = stream.Close()
+					header := fmt.Sprintf("=== pod/%s container/%s (tail=%d%s) ===", podName, cname, tail, func() string {
+						if previous {
+							return ", previous"
+						}
+						return ""
+					}())
+					bodyTxt := strings.TrimSpace(string(b))
+					if bodyTxt == "" {
+						bodyTxt = "(no log output yet)"
+					}
+					logSections = append(logSections, header+"\n"+bodyTxt)
+				} else {
+					logSections = append(logSections, fmt.Sprintf("=== pod/%s container/%s ===\n(logs unavailable: %v)", podName, cname, logErr))
+				}
 			}
 		}
 	} else {
-		logsText = "(no pods found for this Job — pod may have been garbage-collected)"
+		logSections = append(logSections, "(no pods found for this Job — pod may have been garbage-collected after TTL)")
 	}
 
-	var evList corev1.EventList
-	_ = s.Client.List(ctx, &evList, client.InNamespace(ns))
-	var events []string
-	for _, ev := range evList.Items {
-		if (ev.InvolvedObject.Kind == "Job" && ev.InvolvedObject.Name == name) ||
-			(podName != "" && ev.InvolvedObject.Kind == "Pod" && ev.InvolvedObject.Name == podName) {
-			events = append(events, fmt.Sprintf("[%s] %s: %s", ev.Type, ev.Reason, ev.Message))
-		}
+	match := map[string]bool{"Job/" + name: true}
+	if podName != "" {
+		match["Pod/"+podName] = true
+	}
+	_, ownerKind, ownerName := classifyJob(&job)
+	if ownerKind != "" && ownerName != "" {
+		match[ownerKind+"/"+ownerName] = true
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"source":  "k8s-job",
-		"podName": podName,
-		"logs":    logsText,
-		"events":  events,
+		"source":    "k8s-job",
+		"podName":   podName,
+		"podPhase":  podPhase,
+		"nodeName":  nodeName,
+		"ownerKind": ownerKind,
+		"ownerName": ownerName,
+		"logs":      strings.Join(logSections, "\n\n"),
+		"events":    collectEvents(match),
 	})
 }
 
