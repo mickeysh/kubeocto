@@ -4,7 +4,13 @@
 
 # KubeOcto
 
-**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for managing heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, NVIDIA NIM, or any containerized inference server** — through one unified pair of Custom Resource Definitions (CRDs) and an embedded, zero-CDN Web UI.
+[![Release](https://img.shields.io/github/v/release/mickeysh/kubeocto?color=2A929D)](https://github.com/mickeysh/kubeocto/releases)
+[![CI](https://github.com/mickeysh/kubeocto/actions/workflows/ci.yml/badge.svg)](https://github.com/mickeysh/kubeocto/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-DF6220)](https://mickeysh.github.io/kubeocto/)
+
+**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for deploying, benchmarking, and operating heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, NVIDIA NIM, or any containerized inference server** — through four Custom Resource Definitions (`ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`) and an embedded, zero-CDN Web UI.
 
 ## Why KubeOcto?
 
@@ -20,22 +26,24 @@
 ## Architecture
 
 ```
-                     ┌──────────────────────────────────────────────┐
-                     │              Kubernetes Cluster              │
-                     │                                              │
-  Browser / Web UI ──┼─► :8090 Embedded UI & REST API               │
-  kubectl / GitOps ──┼─► ModelServer + Model CRDs                   │
-                     │         │                                    │
-                     │         ▼                                    │
-                     │   kubeocto-controller (Go)                   │
-                     │    ├── omlx driver ──────────────────────────┼──► HTTP /admin/api ──► Apple Silicon Mac (oMLX)
-                     │    │    └── HTTP Smoke Runner                │         (via Service + EndpointSlice)
-                     │    └── kubernetes driver                     │
-                     │         ├── apps/v1 Deployments ─────────────┼──► GPU Nodes (vLLM / NIM / containers)
-                     │         ├── core/v1 ClusterIP Services       │
-                     │         ├── vLLM /metrics KV% scraper        │
-                     │         └── HTTP Smoke Runner (auto-rollback)│
-                     └──────────────────────────────────────────────┘
+                     ┌──────────────────────────────────────────────────────────┐
+                     │                    Kubernetes Cluster                    │
+                     │                                                          │
+  Browser / Web UI ──┼─► :8090 Embedded UI, Playground & REST API               │
+  kubectl / GitOps ──┼─► ModelServer · Model · ModelCache · ModelBenchmark CRDs │
+                     │         │                                                │
+                     │         ▼                                                │
+                     │   kubeocto-controller (Go)                               │
+                     │    ├── omlx driver ──────────────────────────────────────┼──► Apple Silicon Mac (oMLX)
+                     │    │    └── HTTP /admin/api + Smoke Runner + Telemetry   │    (agentless, zero SSH)
+                     │    ├── kubernetes driver                                 │
+                     │    │    ├── apps/v1 Deployments + ClusterIP Services ────┼──► GPU Nodes (vLLM / NIM / custom)
+                     │    │    ├── Pre-Flight Checks, Revisions & Auto-Rollback │
+                     │    │    └── Local NVMe KV Offload (LMCache / MP)         │
+                     │    ├── cache controller (RWX NFS & RWO local-nvme PVCs)  │
+                     │    └── benchmark controller (Field Report, Long-Ctx,     │
+                     │         Quality, lm-eval Jobs & Pareto PDF Reports)      │
+                     └──────────────────────────────────────────────────────────┘
 ```
 
 ## Installation
@@ -46,7 +54,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.0 \
+  --version 0.3.2 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -63,7 +71,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.3.0
+  --set image.tag=v0.3.2
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):
@@ -79,7 +87,11 @@ kubectl -n kubeocto-system port-forward svc/kubeocto-ui 8090:8090
 kubectl apply -k config/
 ```
 
-## Quickstart
+## 5-Minute Quickstart
+
+1. **Install KubeOcto** using the Helm command above and open the embedded Web UI on `http://localhost:8090` via `kubectl -n kubeocto-system port-forward svc/kubeocto-ui 8090:8090`.
+2. **Register your servers** (`ModelServer`) and **deploy a model** (`Model`) via `kubectl` below or directly in the Web UI.
+3. **Test & benchmark** from the built-in Playground or create a `ModelBenchmark` CR to compare TTFT, throughput, quality, and long-context retrieval across hardware.
 
 ### 1. Register your servers (`ModelServer`)
 
@@ -173,8 +185,8 @@ spec:
 ### 3. Day-2 Operations
 
 ```bash
-# View all servers and models across Macs and GPU nodes
-kubectl -n models get modelservers,models -o wide
+# View all servers, models, caches, and benchmarks across Macs and GPU nodes
+kubectl -n models get modelservers,models,mcache,mbench -o wide
 
 # Stop any model (unloads from oMLX memory OR scales K8s Deployment to 0)
 kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"unloaded"}}'
@@ -187,7 +199,7 @@ kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"l
 
 - [Interactive Documentation Site (`docs/index.html`)](https://mickeysh.github.io/kubeocto/) — dark-mode GitHub Pages docs covering architecture, requirements, deployment, `kubectl` + Web UI walkthroughs, benchmarking, and REST API
 - [Web UI & REST API Guide](docs/web-ui.md) — embedded dashboard features, Form ↔ Raw YAML sync, Activity & Rollbacks log sidebar, and REST API reference
-- [CRD Reference](docs/crds.md) — full schema for `ModelServer`, `Model`, managed `ClusterIP` Services, smoke tests (Kubernetes & oMLX), rollback, and zero-downtime adoption
+- [CRD Reference](docs/crds.md) — full schema for `ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`, managed `ClusterIP` Services, KV offload, smoke tests, revisions, and zero-downtime adoption
 - [Deployment Guide](docs/deployment.md) — Helm values, OCI chart, Kustomize, networking (`Service` + `EndpointSlice`), exposing the Web UI, RBAC, and upgrades
 
 ## Development
