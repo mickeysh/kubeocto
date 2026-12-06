@@ -65,7 +65,12 @@ spec:
                     maxNumSeqs: { type: array, items: { type: integer } }
                     kvCacheDtype: { type: array, items: { type: string } }
                     prefixCaching: { type: array, items: { type: boolean } }
+                    maxContextWindow: { type: array, items: { type: integer } }
+                    enableThinking: { type: array, items: { type: boolean } }
+                    qwen4PleSSDOffload: { type: array, items: { type: boolean } }
+                    temperature: { type: array, items: { type: string } }
                     maxTrials: { type: integer }
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true
+

@@ -35,6 +35,22 @@ func (in *OptimizationSearchSpace) DeepCopyInto(out *OptimizationSearchSpace) {
 		out.PrefixCaching = make([]bool, len(in.PrefixCaching))
 		copy(out.PrefixCaching, in.PrefixCaching)
 	}
+	if in.MaxContextWindow != nil {
+		out.MaxContextWindow = make([]int, len(in.MaxContextWindow))
+		copy(out.MaxContextWindow, in.MaxContextWindow)
+	}
+	if in.EnableThinking != nil {
+		out.EnableThinking = make([]bool, len(in.EnableThinking))
+		copy(out.EnableThinking, in.EnableThinking)
+	}
+	if in.Qwen4PleSSDOffload != nil {
+		out.Qwen4PleSSDOffload = make([]bool, len(in.Qwen4PleSSDOffload))
+		copy(out.Qwen4PleSSDOffload, in.Qwen4PleSSDOffload)
+	}
+	if in.Temperature != nil {
+		out.Temperature = make([]string, len(in.Temperature))
+		copy(out.Temperature, in.Temperature)
+	}
 }
 
 func (in *ModelOptimizationSpec) DeepCopyInto(out *ModelOptimizationSpec) {
@@ -54,6 +70,14 @@ func (in *OptimizationTrialParams) DeepCopyInto(out *OptimizationTrialParams) {
 	if in.PrefixCaching != nil {
 		v := *in.PrefixCaching
 		out.PrefixCaching = &v
+	}
+	if in.EnableThinking != nil {
+		v := *in.EnableThinking
+		out.EnableThinking = &v
+	}
+	if in.Qwen4PleSSDOffload != nil {
+		v := *in.Qwen4PleSSDOffload
+		out.Qwen4PleSSDOffload = &v
 	}
 }
 
@@ -246,3 +270,4 @@ func (in *ModelEndpointList) DeepCopyObject() runtime.Object {
 	}
 	return nil
 }
+

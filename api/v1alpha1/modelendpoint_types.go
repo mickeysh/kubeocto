@@ -92,3 +92,4 @@ type ModelEndpointList struct {
 func init() {
 	SchemeBuilder.Register(&ModelEndpoint{}, &ModelEndpointList{})
 }
+

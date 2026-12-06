@@ -79,3 +79,28 @@ func TestBuildLiteLLMYAML(t *testing.T) {
 		t.Fatalf("unhealthy backend should be excluded from LiteLLM YAML:\n%s", y)
 	}
 }
+
+func TestOmlxOptimizationMatrixAndSettings(t *testing.T) {
+	matrix := BuildTrialMatrix(v1alpha1.OptimizationSearchSpace{
+		MaxContextWindow:   []int{16384, 32768},
+		EnableThinking:     []bool{true, false},
+		Qwen4PleSSDOffload: []bool{false, true},
+		MaxTrials:          6,
+	})
+	if len(matrix) != 6 {
+		t.Fatalf("expected 6 oMLX trials, got %d", len(matrix))
+	}
+	fFalse := false
+	fTrue := true
+	patched := ApplyTrialParamsToOmlxSettings(nil, v1alpha1.OptimizationTrialParams{
+		MaxContextWindow:   32768,
+		EnableThinking:     &fFalse,
+		Qwen4PleSSDOffload: &fTrue,
+		Temperature:        "0.6",
+	})
+	s := string(patched.Raw)
+	if !strings.Contains(s, `"max_context_window":32768`) || !strings.Contains(s, `"enable_thinking":false`) || !strings.Contains(s, `"qwen4_ple_ssd_offload":true`) || !strings.Contains(s, `"temperature":0.6`) {
+		t.Fatalf("unexpected oMLX settings JSON: %s", s)
+	}
+}
+

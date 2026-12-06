@@ -13,11 +13,17 @@ type OptimizationConstraints struct {
 
 // OptimizationSearchSpace defines the bounded parameter grid explored by ModelOptimization.
 type OptimizationSearchSpace struct {
+	// Kubernetes GPU (vLLM / SGLang) search dimensions
 	GPUMemoryUtilization []string `json:"gpuMemoryUtilization,omitempty"`
 	MaxNumSeqs           []int    `json:"maxNumSeqs,omitempty"`
 	KVCacheDtype         []string `json:"kvCacheDtype,omitempty"`
 	PrefixCaching        []bool   `json:"prefixCaching,omitempty"`
-	MaxTrials            int      `json:"maxTrials,omitempty"`
+	// Apple Silicon (oMLX) search dimensions
+	MaxContextWindow   []int    `json:"maxContextWindow,omitempty"`
+	EnableThinking     []bool   `json:"enableThinking,omitempty"`
+	Qwen4PleSSDOffload []bool   `json:"qwen4PleSSDOffload,omitempty"`
+	Temperature        []string `json:"temperature,omitempty"`
+	MaxTrials          int      `json:"maxTrials,omitempty"`
 }
 
 // ModelOptimizationSpec defines an automated parameter tuning run against a target Model.
@@ -40,12 +46,16 @@ type ModelOptimizationSpec struct {
 	ApplyTrialIndex *int `json:"applyTrialIndex,omitempty"`
 }
 
-// OptimizationTrialParams records the concrete engine flags applied to a single trial.
+// OptimizationTrialParams records the concrete engine flags or oMLX settings applied to a single trial.
 type OptimizationTrialParams struct {
 	GPUMemoryUtilization string `json:"gpuMemoryUtilization,omitempty"`
 	MaxNumSeqs           int    `json:"maxNumSeqs,omitempty"`
 	KVCacheDtype         string `json:"kvCacheDtype,omitempty"`
 	PrefixCaching        *bool  `json:"prefixCaching,omitempty"`
+	MaxContextWindow     int    `json:"maxContextWindow,omitempty"`
+	EnableThinking       *bool  `json:"enableThinking,omitempty"`
+	Qwen4PleSSDOffload   *bool  `json:"qwen4PleSSDOffload,omitempty"`
+	Temperature          string `json:"temperature,omitempty"`
 }
 
 // OptimizationTrialResult captures measured metrics and constraint status for one trial.
@@ -103,3 +113,4 @@ type ModelOptimizationList struct {
 func init() {
 	SchemeBuilder.Register(&ModelOptimization{}, &ModelOptimizationList{})
 }
+

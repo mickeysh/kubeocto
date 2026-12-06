@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -53,6 +55,32 @@ func BuildTrialMatrix(space v1alpha1.OptimizationSearchSpace) []v1alpha1.Optimiz
 			prefixes = append(prefixes, &b)
 		}
 	}
+	ctxs := space.MaxContextWindow
+	if len(ctxs) == 0 {
+		ctxs = []int{0}
+	}
+	var thinks []*bool
+	if len(space.EnableThinking) == 0 {
+		thinks = []*bool{nil}
+	} else {
+		for _, v := range space.EnableThinking {
+			b := v
+			thinks = append(thinks, &b)
+		}
+	}
+	var pleSSDs []*bool
+	if len(space.Qwen4PleSSDOffload) == 0 {
+		pleSSDs = []*bool{nil}
+	} else {
+		for _, v := range space.Qwen4PleSSDOffload {
+			b := v
+			pleSSDs = append(pleSSDs, &b)
+		}
+	}
+	temps := space.Temperature
+	if len(temps) == 0 {
+		temps = []string{""}
+	}
 	maxTrials := space.MaxTrials
 	if maxTrials <= 0 {
 		maxTrials = 8
@@ -63,20 +91,59 @@ func BuildTrialMatrix(space v1alpha1.OptimizationSearchSpace) []v1alpha1.Optimiz
 		for _, s := range seqs {
 			for _, d := range dtypes {
 				for _, p := range prefixes {
-					out = append(out, v1alpha1.OptimizationTrialParams{
-						GPUMemoryUtilization: g,
-						MaxNumSeqs:           s,
-						KVCacheDtype:         d,
-						PrefixCaching:        p,
-					})
-					if len(out) >= maxTrials {
-						return out
+					for _, cw := range ctxs {
+						for _, th := range thinks {
+							for _, ple := range pleSSDs {
+								for _, tp := range temps {
+									out = append(out, v1alpha1.OptimizationTrialParams{
+										GPUMemoryUtilization: g,
+										MaxNumSeqs:           s,
+										KVCacheDtype:         d,
+										PrefixCaching:        p,
+										MaxContextWindow:     cw,
+										EnableThinking:       th,
+										Qwen4PleSSDOffload:   ple,
+										Temperature:          tp,
+									})
+									if len(out) >= maxTrials {
+										return out
+									}
+								}
+							}
+						}
 					}
 				}
 			}
 		}
 	}
 	return out
+}
+
+// ApplyTrialParamsToOmlxSettings merges oMLX trial parameters into a Model.spec.omlx.settings JSON payload.
+func ApplyTrialParamsToOmlxSettings(base *apiextensionsv1.JSON, params v1alpha1.OptimizationTrialParams) *apiextensionsv1.JSON {
+	m := map[string]any{}
+	if base != nil && len(base.Raw) > 0 {
+		_ = json.Unmarshal(base.Raw, &m)
+	}
+	if params.MaxContextWindow > 0 {
+		m["max_context_window"] = params.MaxContextWindow
+	}
+	if params.EnableThinking != nil {
+		m["enable_thinking"] = *params.EnableThinking
+	}
+	if params.Qwen4PleSSDOffload != nil {
+		m["qwen4_ple_ssd_offload"] = *params.Qwen4PleSSDOffload
+	}
+	if params.Temperature != "" {
+		if f, err := strconv.ParseFloat(params.Temperature, 64); err == nil {
+			m["temperature"] = f
+		}
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return base.DeepCopy()
+	}
+	return &apiextensionsv1.JSON{Raw: raw}
 }
 
 // ApplyTrialParamsToArgs idempotently patches vLLM/SGLang CLI flags on a container's args slice.
@@ -312,11 +379,6 @@ func (r *ModelOptimizationReconciler) runOptimizationSweep(ctx context.Context, 
 		r.failOpt(nn, "target Model not found: "+err.Error())
 		return
 	}
-	if targetModel.Spec.Kubernetes == nil || len(targetModel.Spec.Kubernetes.Template.Spec.Containers) == 0 {
-		r.failOpt(nn, "ModelOptimization requires a Kubernetes-backed Model with container template")
-		return
-	}
-
 	suite := opt.Spec.BenchmarkSuite
 	if suite == "" {
 		suite = "quick"
@@ -328,6 +390,15 @@ func (r *ModelOptimizationReconciler) runOptimizationSweep(ctx context.Context, 
 		} else if len(targetModel.Spec.ServerRefs) > 0 {
 			srvRef = targetModel.Spec.ServerRefs[0]
 		}
+	}
+
+	if targetModel.Spec.Engine == "omlx" || targetModel.Spec.Omlx != nil {
+		r.runOmlxOptimizationSweep(ctx, nn, &opt, &targetModel, srvRef, suite)
+		return
+	}
+	if targetModel.Spec.Kubernetes == nil || len(targetModel.Spec.Kubernetes.Template.Spec.Containers) == 0 {
+		r.failOpt(nn, "ModelOptimization requires a Kubernetes GPU or oMLX Model")
+		return
 	}
 
 	trials := opt.Status.Trials
@@ -473,13 +544,153 @@ func (r *ModelOptimizationReconciler) runOptimizationSweep(ctx context.Context, 
 	_ = r.Status().Update(ctx, &latest)
 }
 
+func (r *ModelOptimizationReconciler) runOmlxOptimizationSweep(
+	ctx context.Context,
+	nn types.NamespacedName,
+	opt *v1alpha1.ModelOptimization,
+	targetModel *v1alpha1.Model,
+	srvRef, suite string,
+) {
+	modelNN := types.NamespacedName{Namespace: targetModel.Namespace, Name: targetModel.Name}
+	var origSettings *apiextensionsv1.JSON
+	if targetModel.Spec.Omlx != nil && targetModel.Spec.Omlx.Settings != nil {
+		origSettings = targetModel.Spec.Omlx.Settings.DeepCopy()
+	}
+	origState := targetModel.Spec.State
+
+	// Always restore the original oMLX settings & state when the sweep finishes or is cancelled.
+	defer func() {
+		var cur v1alpha1.Model
+		if err := r.Get(context.Background(), modelNN, &cur); err == nil {
+			if cur.Spec.Omlx == nil {
+				cur.Spec.Omlx = &v1alpha1.OmlxModelConfig{}
+			}
+			cur.Spec.Omlx.Settings = origSettings
+			cur.Spec.State = origState
+			_ = r.Update(context.Background(), &cur)
+		}
+	}()
+
+	trials := opt.Status.Trials
+	for i := range trials {
+		if ctx.Err() != nil {
+			return
+		}
+		trials[i].Phase = "Running"
+		r.saveTrials(nn, i, trials, fmt.Sprintf("running oMLX trial %d/%d", i+1, len(trials)))
+
+		var cur v1alpha1.Model
+		if err := r.Get(ctx, modelNN, &cur); err != nil {
+			trials[i].Phase = "Failed"
+			trials[i].Message = "fetch target oMLX model: " + err.Error()
+			continue
+		}
+		if cur.Spec.Omlx == nil {
+			cur.Spec.Omlx = &v1alpha1.OmlxModelConfig{}
+		}
+		cur.Spec.Omlx.Settings = ApplyTrialParamsToOmlxSettings(origSettings, trials[i].Params)
+		cur.Spec.State = "loaded"
+		if err := r.Update(ctx, &cur); err != nil {
+			trials[i].Phase = "Failed"
+			trials[i].Message = "update oMLX trial settings: " + err.Error()
+			continue
+		}
+
+		// Wait briefly for ModelReconciler to push settings & ensure model is loaded in oMLX
+		time.Sleep(4 * time.Second)
+		if err := r.waitModelReady(ctx, modelNN, 3*time.Minute); err != nil {
+			trials[i].Phase = "Failed"
+			trials[i].Message = err.Error()
+			continue
+		}
+
+		benchName := fmt.Sprintf("%s-t%d-b", opt.Name, i)
+		if len(benchName) > 58 {
+			benchName = benchName[:58]
+		}
+		bench := &v1alpha1.ModelBenchmark{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      benchName,
+				Namespace: opt.Namespace,
+				Labels:    map[string]string{"kubeocto.io/optimization": opt.Name},
+			},
+			Spec: v1alpha1.ModelBenchmarkSpec{
+				ModelRef:  targetModel.Name,
+				ServerRef: srvRef,
+				Suite:     suite,
+				Tag:       fmt.Sprintf("opt-%s-t%d", opt.Name, i),
+			},
+		}
+		_ = controllerutil.SetControllerReference(opt, bench, r.Scheme)
+		_ = r.Delete(ctx, bench)
+		if err := r.Create(ctx, bench); err != nil {
+			trials[i].Phase = "Failed"
+			trials[i].Message = "create oMLX trial benchmark: " + err.Error()
+			continue
+		}
+		trials[i].BenchmarkRef = benchName
+
+		doneBench, bErr := r.waitBenchmarkDone(ctx, types.NamespacedName{Namespace: opt.Namespace, Name: benchName}, 15*time.Minute)
+		if bErr != nil || doneBench == nil || doneBench.Status.Phase != "Succeeded" {
+			trials[i].Phase = "Failed"
+			if bErr != nil {
+				trials[i].Message = bErr.Error()
+			} else if doneBench != nil {
+				trials[i].Message = doneBench.Status.Message
+			}
+			continue
+		}
+
+		trials[i].Phase = "Succeeded"
+		if p := doneBench.Status.Performance; p != nil {
+			trials[i].DecodeTokPerSec = p.SingleStreamTokPerSec
+			trials[i].PeakTokPerSec = p.PeakTokPerSec
+			trials[i].TTFTP95Ms = p.TTFTP95Ms
+		}
+		if q := doneBench.Status.Quality; q != nil {
+			trials[i].QualityScore = q.OverallScore
+		}
+		if w := doneBench.Status.Workload; w != nil {
+			trials[i].GoodputRPS = w.GoodputRPS
+			if trials[i].TTFTP95Ms == 0 {
+				trials[i].TTFTP95Ms = w.TTFTP95Ms
+			}
+		}
+		trials[i].Message = "completed"
+	}
+
+	rec := EvaluateTrialsAndPareto(trials, opt.Spec.Objective, opt.Spec.Constraints)
+	var latest v1alpha1.ModelOptimization
+	if err := r.Get(ctx, nn, &latest); err != nil {
+		return
+	}
+	done := metav1.Now()
+	latest.Status.Trials = trials
+	latest.Status.RecommendedTrial = rec
+	latest.Status.CompletedAt = &done
+	latest.Status.Phase = "Completed"
+	if rec != nil {
+		latest.Status.Message = fmt.Sprintf("completed %d oMLX trial(s); recommended trial #%d (original settings restored)", len(trials), *rec)
+	} else {
+		latest.Status.Message = fmt.Sprintf("completed %d oMLX trial(s); no trial satisfied all constraints", len(trials))
+	}
+	_ = r.Status().Update(ctx, &latest)
+}
+
 func (r *ModelOptimizationReconciler) applyTrialToModel(ctx context.Context, opt *v1alpha1.ModelOptimization, trial v1alpha1.OptimizationTrialResult) error {
 	var mdl v1alpha1.Model
 	if err := r.Get(ctx, types.NamespacedName{Namespace: opt.Namespace, Name: opt.Spec.ModelRef}, &mdl); err != nil {
 		return err
 	}
+	if mdl.Spec.Engine == "omlx" || mdl.Spec.Omlx != nil {
+		if mdl.Spec.Omlx == nil {
+			mdl.Spec.Omlx = &v1alpha1.OmlxModelConfig{}
+		}
+		mdl.Spec.Omlx.Settings = ApplyTrialParamsToOmlxSettings(mdl.Spec.Omlx.Settings, trial.Params)
+		return r.Update(ctx, &mdl)
+	}
 	if mdl.Spec.Kubernetes == nil || len(mdl.Spec.Kubernetes.Template.Spec.Containers) == 0 {
-		return fmt.Errorf("target Model has no Kubernetes container template")
+		return fmt.Errorf("target Model has no Kubernetes container template or oMLX spec")
 	}
 	c0 := &mdl.Spec.Kubernetes.Template.Spec.Containers[0]
 	c0.Args = ApplyTrialParamsToArgs(c0.Args, trial.Params)
@@ -494,10 +705,10 @@ func (r *ModelOptimizationReconciler) waitModelReady(ctx context.Context, nn typ
 		}
 		var m v1alpha1.Model
 		if err := r.Get(ctx, nn, &m); err == nil {
-			if m.Status.Phase == "Ready" {
+			if m.Status.Phase == "Ready" || m.Status.Phase == "Loaded" {
 				return nil
 			}
-			if m.Status.Phase == "Failed" || m.Status.Phase == "RolledBack" || m.Status.Phase == "PreFlightFailed" {
+			if m.Status.Phase == "Failed" || m.Status.Phase == "Error" || m.Status.Phase == "RolledBack" || m.Status.Phase == "PreFlightFailed" {
 				return fmt.Errorf("trial model %s: %s", m.Status.Phase, m.Status.Message)
 			}
 		}

@@ -993,12 +993,12 @@
   <div id="optModalWrap" class="modal-wrap">
     <div class="card modal" style="max-width:600px;">
       <div class="modal-head">
-        <div><div style="font-weight:700; font-size:15px;">New Parameter Optimization (<span class="mono">ModelOptimization</span>)</div><div class="muted" style="font-size:12px;">Runs sequential isolated trial Deployments without mutating your live production Model.</div></div>
+        <div><div style="font-weight:700; font-size:15px;">New Parameter Optimization (<span class="mono">ModelOptimization</span>)</div><div class="muted" style="font-size:12px;">Sweeps Kubernetes GPU flags on isolated trial Deployments or oMLX settings with automatic snapshot &amp; restore.</div></div>
         <button class="btn btn-ghost btn-sm" onclick="M3Views.closeOptModal()">✕</button>
       </div>
       <div class="modal-body">
         <div class="grid-2">
-          <div class="field"><label>Target Kubernetes Model</label><select id="optModel" class="input mono"></select></div>
+          <div class="field"><label>Target Model (K8s GPU or oMLX)</label><select id="optModel" class="input mono" onchange="M3Views.syncOptModelType()"></select></div>
           <div class="field"><label>Objective</label>
             <select id="optObjective" class="input mono">
               <option value="maximize-throughput">maximize-throughput</option>
@@ -1019,8 +1019,8 @@
           <div class="field"><label>Max TTFT p95 (ms, opt)</label><input id="optMaxTTFT" class="input mono" type="number" placeholder="e.g. 1500" /></div>
           <div class="field"><label>Min Quality (%, opt)</label><input id="optMinQual" class="input mono" type="number" placeholder="e.g. 85" /></div>
         </div>
-        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
-          <strong style="font-size:12px; color:var(--teal);">Bounded Search Space (comma-separated values)</strong>
+        <div id="optK8sSpace" class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
+          <strong style="font-size:12px; color:var(--teal);">Kubernetes GPU Search Space (comma-separated values)</strong>
           <div class="grid-2">
             <div class="field"><label>GPU Memory Utilization</label><input id="optGpuUtil" class="input mono" value="0.85,0.92" /></div>
             <div class="field"><label>Max Num Seqs</label><input id="optMaxSeqs" class="input mono" value="32,64" /></div>
@@ -1028,6 +1028,32 @@
           <div class="grid-2">
             <div class="field"><label>KV-Cache Dtype (optional)</label><input id="optKvDtype" class="input mono" placeholder="e.g. auto,fp8" /></div>
             <div class="field"><label>Max Trials Cap</label><input id="optMaxTrials" class="input mono" type="number" min="1" max="16" value="4" /></div>
+          </div>
+        </div>
+        <div id="optOmlxSpace" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--orange);">
+          <strong style="font-size:12px; color:var(--orange);">Apple Silicon (oMLX) Search Space (auto-restores original settings after sweep)</strong>
+          <div class="grid-2">
+            <div class="field"><label>Max Context Window (comma-sep)</label><input id="optOmlxCtx" class="input mono" value="16384,32768" /></div>
+            <div class="field"><label>Temperature (optional, comma-sep)</label><input id="optOmlxTemp" class="input mono" placeholder="e.g. 0.0,0.6" /></div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>Enable Thinking</label>
+              <select id="optOmlxThink" class="input mono">
+                <option value="">keep current</option>
+                <option value="true,false">sweep true &amp; false</option>
+                <option value="true">true only</option>
+                <option value="false">false only</option>
+              </select>
+            </div>
+            <div class="field"><label>Qwen4 PLE SSD Offload</label>
+              <select id="optOmlxPle" class="input mono">
+                <option value="">keep current</option>
+                <option value="false,true">sweep false &amp; true</option>
+                <option value="true">true only</option>
+                <option value="false">false only</option>
+              </select>
+            </div>
+            <div class="field"><label>Max Trials Cap</label><input id="optOmlxMaxTrials" class="input mono" type="number" min="1" max="16" value="4" /></div>
           </div>
         </div>
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="optAutoApply" type="checkbox" /> Automatically apply winning trial as a new Model revision (default: require manual approval)</label>

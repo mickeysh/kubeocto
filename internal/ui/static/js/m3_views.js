@@ -245,14 +245,46 @@
 
   function openOptModal() {
     const ns = (window.state?.ns && window.state.ns !== "all") ? window.state.ns : (window.state?.namespaces?.[0] || "models");
-    const mdls = (window.state?.models || []).filter(m => m.metadata.namespace === ns && m.spec?.engine !== "omlx");
+    const mdls = (window.state?.models || []).filter(m => m.metadata.namespace === ns);
     const sel = document.getElementById("optModel");
     if (sel) {
-      sel.innerHTML = mdls.map(m => `<option value="${esc(m.metadata.namespace)}/${esc(m.metadata.name)}">${esc(m.metadata.name)} (${esc(m.spec?.engine || "k8s")})</option>`).join("") || `<option value="">No Kubernetes GPU models</option>`;
+      sel.innerHTML = mdls.map(m => `<option value="${esc(m.metadata.namespace)}/${esc(m.metadata.name)}">${esc(m.metadata.name)} (${esc(m.spec?.engine || "k8s")})</option>`).join("") || `<option value="">No models in namespace</option>`;
     }
     const nsLbl = document.getElementById("optTargetNs");
     if (nsLbl) nsLbl.textContent = `namespace: ${ns}`;
+    syncOptModelType();
     document.getElementById("optModalWrap")?.classList.add("open");
+  }
+
+  function syncOptModelType() {
+    const val = document.getElementById("optModel")?.value || "";
+    const [ns, name] = val.split("/");
+    const m = (window.state?.models || []).find(x => x.metadata.namespace === ns && x.metadata.name === name);
+    const isOmlx = m && (m.spec?.engine === "omlx" || Boolean(m.spec?.omlx));
+    document.getElementById("optK8sSpace")?.classList.toggle("hidden", isOmlx);
+    document.getElementById("optOmlxSpace")?.classList.toggle("hidden", !isOmlx);
+    if (m && !isOmlx) {
+      // Auto-prefill GPU util & max-num-seqs from the model's existing container args to avoid OOM on shared nodes
+      const args = m.spec?.kubernetes?.template?.spec?.containers?.[0]?.args || [];
+      let curGpu = "", curSeqs = "";
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--gpu-memory-utilization" && args[i + 1]) curGpu = args[i + 1];
+        else if (args[i].startsWith("--gpu-memory-utilization=")) curGpu = args[i].split("=")[1];
+        if (args[i] === "--max-num-seqs" && args[i + 1]) curSeqs = args[i + 1];
+        else if (args[i].startsWith("--max-num-seqs=")) curSeqs = args[i].split("=")[1];
+      }
+      const gpuEl = document.getElementById("optGpuUtil");
+      if (gpuEl && curGpu) {
+        const g = parseFloat(curGpu);
+        const g2 = !isNaN(g) ? Math.min(0.95, g + 0.05).toFixed(2) : "";
+        gpuEl.value = g2 && g2 !== curGpu ? `${curGpu},${g2}` : curGpu;
+      }
+      const seqEl = document.getElementById("optMaxSeqs");
+      if (seqEl && curSeqs) {
+        const s = parseInt(curSeqs, 10);
+        seqEl.value = s > 0 ? `${s},${s * 2}` : curSeqs;
+      }
+    }
   }
 
   function closeOptModal() {
@@ -261,15 +293,39 @@
 
   async function submitOptimization() {
     const val = document.getElementById("optModel")?.value || "";
-    if (!val) return showToast("Select a Kubernetes GPU Model first");
+    if (!val) return showToast("Select a Model first");
     const [ns, modelRef] = val.split("/");
+    const m = (window.state?.models || []).find(x => x.metadata.namespace === ns && x.metadata.name === modelRef);
+    const isOmlx = m && (m.spec?.engine === "omlx" || Boolean(m.spec?.omlx));
     const parseCSV = (id) => (document.getElementById(id)?.value || "").split(",").map(s => s.trim()).filter(Boolean);
-    const gpuUtil = parseCSV("optGpuUtil");
-    const maxSeqs = parseCSV("optMaxSeqs").map(Number).filter(n => n > 0);
-    const kvDtypes = parseCSV("optKvDtype");
-    const maxTrials = Number(document.getElementById("optMaxTrials")?.value) || 6;
+    const parseBools = (id) => parseCSV(id).map(v => v === "true");
     const maxTTFT = Number(document.getElementById("optMaxTTFT")?.value) || 0;
     const minQual = Number(document.getElementById("optMinQual")?.value) || 0;
+
+    let searchSpace;
+    if (isOmlx) {
+      const ctxs = parseCSV("optOmlxCtx").map(Number).filter(n => n > 0);
+      const temps = parseCSV("optOmlxTemp");
+      const thinks = parseBools("optOmlxThink");
+      const ples = parseBools("optOmlxPle");
+      searchSpace = {
+        maxContextWindow: ctxs.length ? ctxs : undefined,
+        temperature: temps.length ? temps : undefined,
+        enableThinking: thinks.length ? thinks : undefined,
+        qwen4PleSSDOffload: ples.length ? ples : undefined,
+        maxTrials: Number(document.getElementById("optOmlxMaxTrials")?.value) || 4,
+      };
+    } else {
+      const gpuUtil = parseCSV("optGpuUtil");
+      const maxSeqs = parseCSV("optMaxSeqs").map(Number).filter(n => n > 0);
+      const kvDtypes = parseCSV("optKvDtype");
+      searchSpace = {
+        gpuMemoryUtilization: gpuUtil.length ? gpuUtil : undefined,
+        maxNumSeqs: maxSeqs.length ? maxSeqs : undefined,
+        kvCacheDtype: kvDtypes.length ? kvDtypes : undefined,
+        maxTrials: Number(document.getElementById("optMaxTrials")?.value) || 4,
+      };
+    }
     try {
       await apiReq("/api/v1/optimizations", {
         method: "POST",
@@ -280,12 +336,7 @@
           benchmarkSuite: document.getElementById("optSuite")?.value || "quick",
           autoApply: Boolean(document.getElementById("optAutoApply")?.checked),
           constraints: (maxTTFT > 0 || minQual > 0) ? { maxTTFTP95Ms: maxTTFT || undefined, minQualityScore: minQual || undefined } : undefined,
-          searchSpace: {
-            gpuMemoryUtilization: gpuUtil.length ? gpuUtil : undefined,
-            maxNumSeqs: maxSeqs.length ? maxSeqs : undefined,
-            kvCacheDtype: kvDtypes.length ? kvDtypes : undefined,
-            maxTrials,
-          },
+          searchSpace,
         }),
       });
       closeOptModal();
@@ -322,6 +373,10 @@
                   p.gpuMemoryUtilization ? `gpu=${p.gpuMemoryUtilization}` : "",
                   p.maxNumSeqs ? `seqs=${p.maxNumSeqs}` : "",
                   p.kvCacheDtype ? `kv=${p.kvCacheDtype}` : "",
+                  p.maxContextWindow ? `ctx=${p.maxContextWindow}` : "",
+                  p.enableThinking != null ? `think=${p.enableThinking}` : "",
+                  p.qwen4PleSSDOffload != null ? `ple_ssd=${p.qwen4PleSSDOffload}` : "",
+                  p.temperature ? `temp=${p.temperature}` : "",
                 ].filter(Boolean).join(" · ") || "baseline";
                 const isRec = st.recommendedTrial === t.index;
                 const canApply = t.phase === "Succeeded" && st.phase === "Completed";
@@ -382,6 +437,7 @@
     loadOptimizations,
     renderOptimizations,
     openOptModal,
+    syncOptModelType,
     closeOptModal,
     submitOptimization,
     openOptDrawer,
@@ -389,3 +445,4 @@
     deleteOptimization,
   };
 })();
+
