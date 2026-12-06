@@ -584,6 +584,68 @@
   white-space: nowrap;
 }
 
+/* Overview (Home) Dashboard */
+.ov-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ov-grid-2 {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .ov-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ov-srv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 10px;
+}
+
+.ov-srv-tile {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.14s;
+}
+
+.ov-srv-tile:hover {
+  border-color: var(--teal);
+}
+
+.ov-row {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.ov-row:last-child {
+  border-bottom: none;
+}
+
+.ov-row:hover {
+  background: var(--surface-alt);
+}
+
+
 
 
 

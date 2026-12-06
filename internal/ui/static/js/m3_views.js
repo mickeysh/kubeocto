@@ -212,6 +212,7 @@
     const cnt = document.getElementById("cntOpt");
     if (cnt) cnt.textContent = m3State.optimizations.length;
     renderOptimizations();
+    if (typeof window.renderOverview === "function") window.renderOverview();
   }
 
   function renderOptimizations() {
@@ -433,6 +434,7 @@
   }
 
   window.M3Views = {
+    getState: () => m3State,
     loadEndpoints,
     renderEndpoints,
     openEndpointModal,
