@@ -2,8 +2,8 @@ apiVersion: v2
 name: kubeocto
 description: Lightweight Kubernetes operator for heterogeneous AI inference fleets (Apple Silicon oMLX and Kubernetes GPU/vLLM/NIM nodes).
 type: application
-version: 0.3.5
-appVersion: "0.3.5"
+version: 0.3.6
+appVersion: "0.3.6"
 home: https://github.com/mickeysh/kubeocto
 sources:
   - https://github.com/mickeysh/kubeocto

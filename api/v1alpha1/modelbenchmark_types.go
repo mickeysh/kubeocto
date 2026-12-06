@@ -171,11 +171,17 @@ type BenchmarkWorkloadResult struct {
 
 // S3ArtifactConfig configures optional S3-compatible or Kubernetes COSI artifact upload.
 type S3ArtifactConfig struct {
-	Endpoint            string        `json:"endpoint"`
-	Bucket              string        `json:"bucket"`
-	Prefix              string        `json:"prefix,omitempty"`
-	Region              string        `json:"region,omitempty"`
+	Endpoint             string        `json:"endpoint,omitempty"`
+	Bucket               string        `json:"bucket,omitempty"`
+	Prefix               string        `json:"prefix,omitempty"`
+	Region               string        `json:"region,omitempty"`
 	CredentialsSecretRef *SecretKeyRef `json:"credentialsSecretRef,omitempty"` // Secret with access_key / secret_key
+	// SaveTelemetry enables per-request telemetry offload (requests.parquet or requests.jsonl) alongside reports.
+	// +optional
+	SaveTelemetry *bool `json:"saveTelemetry,omitempty"`
+	// TelemetryFormat selects "parquet" (default) or "jsonl" for per-request telemetry offload.
+	// +optional
+	TelemetryFormat string `json:"telemetryFormat,omitempty"`
 }
 
 // BenchmarkRunnerSpec configures an external pluggable benchmark runner Kubernetes Job.

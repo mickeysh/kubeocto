@@ -13,6 +13,7 @@ import (
 	"time"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/artifacts"
 )
 
 // RunKVCache benchmarks cold prefill vs. warm shared-prefix retrieval across context lengths
@@ -64,7 +65,27 @@ func RunKVCache(ctx context.Context, target TargetConfig, spec *v1alpha1.Benchma
 		prefix := buildSaltedPrefix(salt, ctxLen)
 
 		coldPrompt := prefix + "\nQuestion 0: Summarize the document ID in one sentence."
+		coldStart := artifacts.NowUnixMilli()
 		cold := runStreamingChat(ctx, cli, target, coldPrompt, outToks)
+		coldErr := ""
+		coldCode := int32(200)
+		if cold.err != nil {
+			coldErr = cold.err.Error()
+			coldCode = 500
+		}
+		RecordSample(ctx, artifacts.RequestSample{
+			Stage:        fmt.Sprintf("kv-cold-%dK", ctxLen/1024),
+			Concurrency:  1,
+			StartedAtMs:  coldStart,
+			PromptTokens: int32(ctxLen),
+			OutputTokens: int32(cold.outputTokens),
+			TTFTMs:       round1(cold.ttftMs),
+			TotalMs:      round1(cold.totalMs),
+			CacheHit:     false,
+			SLOMet:       cold.err == nil,
+			StatusCode:   coldCode,
+			Error:        coldErr,
+		})
 		if cold.err != nil {
 			return nil, fmt.Errorf("kv-cache cold prefill @ %d tokens failed: %w", ctxLen, cold.err)
 		}
@@ -84,7 +105,27 @@ func RunKVCache(ctx context.Context, target TargetConfig, spec *v1alpha1.Benchma
 				defer wg.Done()
 				defer func() { <-sem }()
 				q := fmt.Sprintf("%s\nQuestion %d: What is the session salt token? Reply concisely.", prefix, rep)
+				warmStart := artifacts.NowUnixMilli()
 				m := runStreamingChat(ctx, cli, target, q, outToks)
+				warmErr := ""
+				warmCode := int32(200)
+				if m.err != nil {
+					warmErr = m.err.Error()
+					warmCode = 500
+				}
+				RecordSample(ctx, artifacts.RequestSample{
+					Stage:        fmt.Sprintf("kv-warm-%dK", ctxLen/1024),
+					Concurrency:  int32(conc),
+					StartedAtMs:  warmStart,
+					PromptTokens: int32(ctxLen),
+					OutputTokens: int32(m.outputTokens),
+					TTFTMs:       round1(m.ttftMs),
+					TotalMs:      round1(m.totalMs),
+					CacheHit:     true,
+					SLOMet:       m.err == nil,
+					StatusCode:   warmCode,
+					Error:        warmErr,
+				})
 				if m.err == nil && m.ttftMs > 0 {
 					mu.Lock()
 					warmTTFTs = append(warmTTFTs, m.ttftMs)

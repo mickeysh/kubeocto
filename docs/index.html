@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KubeOcto v0.3.5 — Documentation</title>
+  <title>KubeOcto v0.3.6 — Documentation</title>
   <link rel="icon" href="assets/favicon.ico" />
   <style>
     :root {
@@ -47,20 +47,23 @@
     /* Layout */
     .layout { display: grid; grid-template-columns: 268px minmax(0, 1fr); max-width: 1400px; margin: 0 auto; min-height: calc(100vh - 62px); }
     @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } .sidebar { display: none; } .search-box { width: 150px; } }
-    .sidebar { position: sticky; top: 62px; height: calc(100vh - 62px); overflow-y: auto; padding: 20px 16px 40px; border-right: 1px solid var(--border); background: var(--surface); }
-    .nav-group { margin-bottom: 18px; }
-    .nav-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 0 10px 6px; }
-    .nav-link { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--muted); font-weight: 500; transition: all 0.1s; }
-    .nav-link:hover { background: var(--surface-alt); color: var(--text); text-decoration: none; }
-    .nav-link.active { background: var(--teal-soft); color: var(--teal); font-weight: 600; }
+    .sidebar { position: sticky; top: 62px; height: calc(100vh - 62px); overflow-y: auto; padding: 18px 14px 44px; border-right: 1px solid var(--border); background: var(--surface); }
+    .nav-group { margin-bottom: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .nav-group:first-child { padding-top: 0; border-top: none; }
+    .nav-title { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text); padding: 2px 8px 8px; display: flex; align-items: center; gap: 6px; }
+    .nav-title::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: var(--teal); display: inline-block; flex-shrink: 0; }
+    .nav-link { display: flex; align-items: center; gap: 8px; margin-left: 10px; padding: 5.5px 10px 5.5px 12px; border-left: 2px solid var(--border); border-radius: 0 7px 7px 0; font-size: 12.5px; color: var(--muted); font-weight: 500; transition: all 0.1s; }
+    .nav-link:hover { background: var(--surface-alt); color: var(--text); border-left-color: var(--muted); text-decoration: none; }
+    .nav-link.active { background: var(--teal-soft); color: var(--teal); border-left-color: var(--teal); font-weight: 600; }
 
     /* Main content */
     main { padding: 32px 44px 80px; max-width: 980px; width: 100%; }
     @media (max-width: 720px) { main { padding: 20px 18px 64px; } }
-    section { scroll-margin-top: 84px; margin-bottom: 48px; }
+    section { scroll-margin-top: 84px; margin-bottom: 52px; padding-top: 30px; border-top: 2px solid var(--border); }
+    section:first-of-type { padding-top: 0; border-top: none; }
     h1 { font-size: 32px; line-height: 1.2; margin: 0 0 10px; letter-spacing: -0.02em; }
-    h2 { font-size: 22px; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
-    h3 { font-size: 16px; margin: 22px 0 8px; color: var(--text); }
+    h2 { font-size: 25px; font-weight: 800; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 16px; padding: 2px 0 2px 14px; border-left: 4px solid var(--teal); display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    h3 { font-size: 15.5px; font-weight: 700; margin: 26px 0 10px; padding-bottom: 5px; border-bottom: 1px dashed var(--border); color: var(--teal); letter-spacing: -0.005em; }
     p { margin: 0 0 12px; color: var(--text); }
     .muted { color: var(--muted); }
     .hero { border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); margin-bottom: 24px; box-shadow: var(--shadow); }
@@ -118,7 +121,8 @@
     <div class="brand">
       <img src="assets/logo-horizontal.png" alt="KubeOcto" />
       <select id="docVersionSel" class="search-box mono" style="width:auto;padding:5px 10px;font-size:12px;font-weight:600;color:var(--teal);border-color:rgba(20,184,166,.35);" aria-label="Documentation Version" onchange="selectDocVersion(this.value)">
-        <option value="v0.3.5" selected>v0.3.5 (Latest)</option>
+        <option value="v0.3.6" selected>v0.3.6 (Latest)</option>
+        <option value="v0.3.5">v0.3.5</option>
         <option value="v0.3.4">v0.3.4</option>
         <option value="v0.3.3">v0.3.3</option>
         <option value="v0.3.2">v0.3.2</option>
@@ -144,23 +148,32 @@
         <a class="nav-link" href="#deployment">Deployment &amp; Setup</a>
       </div>
       <div class="nav-group">
-        <div class="nav-title">Core Operations</div>
+        <div class="nav-title">Core Fleet Operations</div>
         <a class="nav-link" href="#servers">ModelServers (oMLX &amp; GPU)</a>
         <a class="nav-link" href="#models">Models &amp; Placement</a>
+        <a class="nav-link" href="#sglang-scale" data-since="v0.3.4">Native SGLang &amp; /scale</a>
+        <a class="nav-link" href="#placement-catalog" data-since="v0.3.6">Capacity Planner &amp; Provenance</a>
         <a class="nav-link" href="#services" data-since="v0.2.4">Managed ClusterIP Services</a>
         <a class="nav-link" href="#smoketests" data-since="v0.2.4">Smoke Tests &amp; Rollback</a>
       </div>
       <div class="nav-group">
-        <div class="nav-title">Eval, Cache &amp; Ops</div>
+        <div class="nav-title">Benchmarks &amp; Tuning</div>
         <a class="nav-link" href="#benchmarks" data-since="v0.3.0">Benchmarking &amp; Compare</a>
-        <a class="nav-link" href="#caches" data-since="v0.3.1">Cache Volumes (ModelCache)</a>
-        <a class="nav-link" href="#qualification-schedule" data-since="v0.3.3">Qualification, Cron &amp; Jobs</a>
-        <a class="nav-link" href="#observability-auth" data-since="v0.3.3">Prometheus, Split Mode &amp; Auth</a>
         <a class="nav-link" href="#kvcache-workloads" data-since="v0.3.4">KV-Cache Tiers &amp; Workloads</a>
-        <a class="nav-link" href="#sglang-scale" data-since="v0.3.4">Native SGLang &amp; /scale</a>
         <a class="nav-link" href="#optimization" data-since="v0.3.5">Auto-Tuning (ModelOptimization)</a>
-        <a class="nav-link" href="#endpoints" data-since="v0.3.5">Routing (ModelEndpoint)</a>
+        <a class="nav-link" href="#qualification-schedule" data-since="v0.3.3">Qualification, Cron &amp; Jobs</a>
         <a class="nav-link" href="#cosi-overview" data-since="v0.3.5">COSI Reports &amp; Overview UI</a>
+        <a class="nav-link" href="#telemetry-parquet" data-since="v0.3.6">Parquet Telemetry &amp; DuckDB</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Storage, Routing &amp; Platform</div>
+        <a class="nav-link" href="#caches" data-since="v0.3.1">Cache Volumes (ModelCache)</a>
+        <a class="nav-link" href="#endpoints" data-since="v0.3.5">Routing (ModelEndpoint)</a>
+        <a class="nav-link" href="#observability-auth" data-since="v0.3.3">Prometheus, Split Mode &amp; Auth</a>
+        <a class="nav-link" href="#mcp-server" data-since="v0.3.6">MCP Server (kubeocto-mcp)</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Reference</div>
         <a class="nav-link" href="#activity" data-since="v0.2.4">Activity &amp; Log Sidebar</a>
         <a class="nav-link" href="#api">REST API &amp; RBAC Reference</a>
       </div>
@@ -173,7 +186,7 @@
           <img src="assets/banner.jpg" alt="KubeOcto Banner" />
           <div class="hero-body">
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.5</span>
+              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.6</span>
               <span class="badge badge-orange">Go Operator + Zero-CDN Web UI</span>
               <span class="badge badge-green">Apache-2.0</span>
             </div>
@@ -276,7 +289,7 @@ helm upgrade --install kubeocto ./charts/kubeocto -n kubeocto-system</code></pre
             <thead><tr><th>Parameter</th><th>Default</th><th>Description</th></tr></thead>
             <tbody>
               <tr><td><code>image.repository</code></td><td><code>ghcr.io/mickeysh/kubeocto</code></td><td>Controller &amp; embedded UI container image</td></tr>
-              <tr><td><code>image.tag</code></td><td><code>v0.3.5</code></td><td>Image tag or <code>tag@sha256:...</code> digest</td></tr>
+              <tr><td><code>image.tag</code></td><td><code>v0.3.6</code></td><td>Image tag or <code>tag@sha256:...</code> digest</td></tr>
               <tr><td><code>ui.enabled</code></td><td><code>true</code></td><td>Serves embedded Web UI &amp; REST API on <code>:8090</code></td></tr>
               <tr><td><code>ui.serviceType</code></td><td><code>ClusterIP</code></td><td>Service type for <code>svc/kubeocto-ui</code></td></tr>
               <tr><td><code>metrics.enabled</code></td><td><code>true</code></td><td>Prometheus metrics on <code>:8080</code></td></tr>
@@ -759,6 +772,54 @@ artifacts:
     autoUpload: true</code></pre></div>
       </section>
 
+      <!-- v0.3.6: PER-REQUEST PARQUET TELEMETRY & DUCKDB ANALYTICS -->
+      <section id="telemetry-parquet" data-since="v0.3.6">
+        <h2>Per-Request Parquet Telemetry &amp; DuckDB Analytics Sidecar</h2>
+        <p>Enable optional per-request benchmark telemetry offload at server startup via Helm (<code>artifacts.cosi.saveTelemetry: true</code> or <code>artifacts.s3.saveTelemetry: true</code>) or per benchmark (<code>spec.runner.artifactUpload.saveTelemetry: true</code>). Every individual streaming request across <code>perf</code>, <code>workload</code>, and <code>kv-cache</code> suites is written to S3 as snappy-compressed <strong>Apache Parquet</strong> (<code>requests.parquet</code>, pure Go, zero CGO) or optional <code>requests.jsonl</code>, while Kubernetes <code>etcd</code> stores only the compact summary + <code>status.artifacts.telemetryURI</code>.</p>
+        <p>Enable the optional air-gap-ready <strong>DuckDB Analytics Sidecar</strong> (<code>analytics.enabled: true</code>) to query both per-request Parquet telemetry and external harness <code>results.json</code> runs (<code>lm-eval</code>, custom runners) right inside <strong>Test &amp; Tune → Analytics</strong> — complete with 8 built-in preset queries, read-only SQL guardrails, CSV export, and zero-CDN SVG <strong>Bar Chart</strong> &amp; <strong>Scatter Plot</strong> visualizations.</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Helm values.yaml — opt-in per-request Parquet telemetry + DuckDB Analytics Sidecar
+artifacts:
+  cosi:
+    enabled: true
+    autoUpload: true
+    saveTelemetry: true
+    telemetryFormat: parquet   # parquet (default) | jsonl
+analytics:
+  enabled: true                # enables in-app Test &amp; Tune → Analytics (SQL) sidecar
+
+# Query directly across runs with DuckDB
+SELECT model, server, stage, concurrency,
+       count(*) AS reqs,
+       round(quantile_cont(ttft_ms, 0.99), 1) AS ttft_p99_ms,
+       round(avg(tok_per_s), 1) AS avg_tok_s
+FROM read_parquet('s3://my-bucket/benchmarks/*/*/requests.parquet')
+GROUP BY ALL ORDER BY concurrency;</code></pre></div>
+      </section>
+
+      <!-- v0.3.6: CAPACITY PLANNER, CATALOG & ARTIFACT PROVENANCE -->
+      <section id="placement-catalog" data-since="v0.3.6">
+        <h2>Capacity Planner, Catalog Search &amp; Model Provenance</h2>
+        <p>Before deploying a model, <code>POST /api/v1/placement/recommend</code> (and the inline <strong>Check Best Fit Servers</strong> advisor in the Deploy drawer) fetches Hugging Face <code>config.json</code> (layers, GQA <code>num_key_value_heads</code>, <code>head_dim</code>, quantization bits, MoE experts) to calculate exact weight + KV-cache + runtime overhead GiB against real live server telemetry memory and local <code>ModelCache</code> hits. It ranks compatible servers and computes full model-family + hardware-fit vLLM / SGLang arguments (<code>gpuMemoryUtilization</code>, <code>maxModelLen</code>, <code>maxNumSeqs</code>, <code>kvCacheDtype</code>, <code>reasoningParser</code>, <code>toolCallParser</code>, <code>extraArgs</code>) applied in one click via <strong>Use + Fill Args</strong>.</p>
+        <p>The Deploy Model drawer also adapts arguments per engine (<strong>vLLM</strong>, <strong>SGLang</strong>, <strong>NVIDIA NIM</strong>, <strong>Custom Container</strong>), includes one-click <strong>Quick Templates</strong> (<code>GET /api/v1/catalog/templates</code>), live engine-aware model search (Hugging Face, MLX-filtered <code>library=mlx</code> for oMLX, and live <strong>NVIDIA NGC NIM-only</strong> search via <code>GET /api/v1/catalog/nim-search</code>), and optional <code>spec.provenance</code> (<code>hfRevision</code> + <code>imageDigest</code>) for immutable GitOps pinning.</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>spec:
+  engine: vllm
+  modelId: Qwen/Qwen4-35B-A3B-FP8
+  provenance:
+    hfRevision: "8f3c2a1e9b4d..."
+    imageDigest: "sha256:9f86d081884c7d659a2feaa0c55ad015..."</code></pre></div>
+      </section>
+
+      <!-- v0.3.6: KUBEOCTO MCP SERVER -->
+      <section id="mcp-server" data-since="v0.3.6">
+        <h2>KubeOcto MCP Server (<code>cmd/mcp</code>)</h2>
+        <p><code>kubeocto-mcp</code> is a lightweight, zero-dependency Model Context Protocol (MCP) server (stdio by default, or <code>--http :8095</code>) that exposes KubeOcto's REST API directly to AI coding agents (Antigravity, Claude Code, Cursor, Gemini CLI): <code>get_fleet_status</code>, <code>list_servers</code>, <code>list_models</code>, <code>recommend_placement</code>, <code>list_benchmarks</code>, <code>run_benchmark</code>, <code>list_optimizations</code>, <code>list_endpoints</code>, and <code>get_catalog_templates</code>.</p>
+        <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code># Run over stdio for any MCP client
+KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
+
+# Or expose as Streamable HTTP JSON-RPC endpoint
+./kubeocto-mcp --kubeocto-url http://127.0.0.1:8090 --http :8095</code></pre></div>
+      </section>
+
       <!-- 9. ACTIVITY & LOGS -->
       <section id="activity" data-since="v0.2.4">
         <h2>Activity, Rollbacks &amp; Live Log Sidebar</h2>
@@ -798,6 +859,9 @@ artifacts:
               <tr data-since="v0.3.4"><td><code>GET /api/v1/drivers</code></td><td>Registered capability-based engine drivers (<code>vllm</code>, <code>sglang</code>, <code>omlx</code>, <code>nim</code>)</td></tr>
               <tr data-since="v0.3.5"><td><code>GET|POST /api/v1/optimizations</code> · <code>/{ns}/{name}/apply</code></td><td>Automated parameter sweeps (K8s GPU &amp; oMLX) and winner promotion</td></tr>
               <tr data-since="v0.3.5"><td><code>GET|POST /api/v1/endpoints</code> · <code>DELETE /api/v1/endpoints/{ns}/{name}</code></td><td>Logical model endpoints (LiteLLM ConfigMap &amp; Gateway API HTTPRoute)</td></tr>
+              <tr data-since="v0.3.6"><td><code>POST /api/v1/placement/recommend</code></td><td>Capacity Planner: HF <code>config.json</code> weights + KV-cache footprint &amp; ranked best-fit servers</td></tr>
+              <tr data-since="v0.3.6"><td><code>GET /api/v1/catalog/templates</code> · <code>/api/v1/catalog/nim-search</code></td><td>Curated one-click engine templates &amp; live NVIDIA NGC NIM-only catalog search</td></tr>
+              <tr data-since="v0.3.6"><td><code>GET /api/v1/analytics/status</code> · <code>POST /api/v1/analytics/query</code></td><td>Optional DuckDB Analytics Sidecar status, preset queries &amp; read-only SQL over S3 Parquet</td></tr>
               <tr data-since="v0.2.4"><td><code>GET /api/v1/activity</code> · <code>GET /api/v1/activity/logs</code></td><td>Unified activity feed + pod container logs, Job logs, K8s events, and conditions</td></tr>
             </tbody>
           </table>
@@ -814,7 +878,7 @@ artifacts:
       </section>
 
       <footer>
-        <span id="footerVer">KubeOcto v0.3.5 — Apache-2.0 Open Source License</span>
+        <span id="footerVer">KubeOcto v0.3.6 — Apache-2.0 Open Source License</span>
         <span><a href="https://github.com/mickeysh/kubeocto">github.com/mickeysh/kubeocto</a> · <a href="crds.md">CRD Reference (MD)</a> · <a href="web-ui.md">Web UI (MD)</a></span>
       </footer>
     </main>
@@ -857,7 +921,8 @@ artifacts:
     }
 
     const VERSION_NOTES = {
-      "v0.3.5": { label: "v0.3.5 (Latest)", summary: "Automated ModelOptimization CRD (Kubernetes GPU isolated trial sweeps with auto-tolerated taints & isolated ports + Apple Silicon oMLX snapshot/sweep/restore + Pareto winner approval), ModelEndpoint CRD (LiteLLM ConfigMap & Gateway API HTTPRoute adapters), Kubernetes COSI BucketInfo + S3 HTML & JSON benchmark report upload UI + Helm COSI templates, and a dedicated Overview homepage with full-width static top bar." },
+      "v0.3.6": { label: "v0.3.6 (Latest)", summary: "Optional Per-Request Parquet/JSONL Telemetry Offload to S3/COSI (default: snappy-compressed Apache Parquet via pure-Go parquet-go), Optional DuckDB Analytics Sidecar (analytics.enabled=true) with 8 built-in Parquet & lm-eval/JSON presets + SVG Bar/Scatter Charts, Capacity Planner & Placement Advisor with live telemetry memory and model-family vLLM/SGLang arg recommendations, engine-aware Deploy Model form with Quick Templates, Artifact Provenance (spec.provenance), live HF/MLX/NVIDIA NGC NIM search, KubeOcto MCP Server (cmd/mcp), and controller rollback hardening against transient NodeNotReady blips." },
+      "v0.3.5": { label: "v0.3.5", summary: "Automated ModelOptimization CRD (Kubernetes GPU isolated trial sweeps with auto-tolerated taints & isolated ports + Apple Silicon oMLX snapshot/sweep/restore + Pareto winner approval), ModelEndpoint CRD (LiteLLM ConfigMap & Gateway API HTTPRoute adapters), Kubernetes COSI BucketInfo + S3 HTML & JSON benchmark report upload UI + Helm COSI templates, and a dedicated Overview homepage with full-width static top bar." },
       "v0.3.4": { label: "v0.3.4", summary: "KV-Cache Tier Benchmark suite (cold prefill vs warm prefix speedup & retrieval bandwidth), Realistic Workload profiles (RAG/Agent/Coding/Doc/Chat) with SLO Goodput, custom JSONL datasets & energy/cost estimates, Suite-Aware Adaptive Benchmarks Table & Compare Views (All / Perf & Quality / KV-Cache Tiers / Workloads / Scheduled), Pluggable Benchmark Runner Job contract + zero-dependency SigV4 S3 artifact offload, Capability-Based Engine Drivers with native SGLang deploy & metrics scraping, and Kubernetes /scale subresource on Model for kubectl scale & HPA/KEDA." },
       "v0.3.3": { label: "v0.3.3", summary: "Modular decoupling (internal/domain + --mode=all|operator|api + Helm split mode), 9 kubeocto_* Prometheus metrics + Grafana dashboard & ServiceMonitor, Continuous Qualification Gates (spec.qualification), Cron-Scheduled Benchmarks (spec.schedule), Unified Jobs Console (logs/stop/retry/delete), Collapsible Sidebar UI with right slide-over form drawers, full-width Single & Side-by-Side (A/B) Playground, silhouette icon actions, sanitized Support Bundle export, and optional UI Auth / RBAC (none|token|proxy)." },
       "v0.3.2": { label: "v0.3.2", summary: "Pre-Flight rollout checks & 30s mount-failure fail-fast rollback, Model Revision History with inline diff & one-click Revert, Quick Playground SSE chat with TTFT & tok/s metrics, live node free memory & telemetry sparklines, Cache disk usage scanning & per-model pruning, HF Hub typeahead search, and node-local NVMe ModelCache + declarative spec.kvOffload (LMCache) via local-path-provisioner." },
@@ -873,7 +938,7 @@ artifacts:
     }
 
     function selectDocVersion(ver) {
-      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.5"];
+      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.6"];
       const selNum = parseVer(ver);
       const badge = document.getElementById("heroVerBadge");
       if (badge) badge.textContent = "Release " + ver;
@@ -913,7 +978,7 @@ artifacts:
         grp.classList.toggle("hidden", !anyVis);
       });
     }
-    selectDocVersion("v0.3.5");
+    selectDocVersion("v0.3.6");
 
     // Highlight active sidebar section on scroll
     const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));

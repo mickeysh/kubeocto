@@ -162,6 +162,11 @@ func (in *S3ArtifactConfig) DeepCopyInto(out *S3ArtifactConfig) {
 		*out = new(SecretKeyRef)
 		**out = **in
 	}
+	if in.SaveTelemetry != nil {
+		in, out := &in.SaveTelemetry, &out.SaveTelemetry
+		*out = new(bool)
+		**out = **in
+	}
 }
 
 func (in *BenchmarkRunnerSpec) DeepCopyInto(out *BenchmarkRunnerSpec) {

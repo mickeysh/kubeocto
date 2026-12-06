@@ -202,6 +202,10 @@
             <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span class="sb-label">Optimize</span></span>
             <span class="sb-pill mono" id="cntOpt">0</span>
           </button>
+          <button class="sb-item" data-tab="analytics">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg><span class="sb-label">Analytics</span></span>
+            <span class="sb-pill" style="background:var(--teal-soft);color:var(--teal);">SQL</span>
+          </button>
         </div>
         <div>
           <div class="sb-group-title">System</div>
@@ -471,6 +475,66 @@
       </div>
     </section>
 
+    <section id="panel-analytics" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div>
+          <strong style="font-size:14px;">DuckDB Benchmark Analytics &amp; Parquet Search</strong>
+          <div id="anGlobInfo" class="muted mono" style="font-size:11.5px;">Query offloaded S3 / COSI Parquet telemetry across runs with read-only SQL.</div>
+        </div>
+        <div id="anStatusBadge" style="display:flex; align-items:center; gap:6px;"></div>
+      </div>
+      <div id="anDisabledBanner" class="card hidden" style="padding:14px; font-size:12.5px;"></div>
+      <div id="anWorkspace" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <span class="muted" style="font-size:11.5px; font-weight:600; text-transform:uppercase; letter-spacing:.04em;">Preset Queries</span>
+            <div id="anPresets" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+          </div>
+          <textarea id="anSqlInput" rows="7" class="input mono" style="width:100%; font-size:12px; line-height:1.5;" placeholder="SELECT * FROM read_parquet('{{telemetry_glob}}') LIMIT 50;" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();AnalyticsViews.runQuery();}"></textarea>
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button id="anRunBtn" class="btn btn-teal btn-sm" onclick="AnalyticsViews.runQuery()">▶ Run SQL (⌘↵)</button>
+              <button class="btn btn-ghost btn-sm" onclick="AnalyticsViews.exportCSV()">Export CSV</button>
+              <label class="muted" style="font-size:11.5px; display:flex; align-items:center; gap:4px;">Limit
+                <select id="anRowLimit" class="input mono" style="width:auto; padding:3px 6px; font-size:11.5px;">
+                  <option value="100">100</option>
+                  <option value="200" selected>200</option>
+                  <option value="500">500</option>
+                  <option value="2000">2000</option>
+                </select>
+              </label>
+            </div>
+            <span id="anResultMeta" class="muted mono" style="font-size:11.5px;"></span>
+          </div>
+          <div id="anErrorBox" class="hidden" style="padding:9px 11px; border-radius:8px; background:var(--err-soft); color:var(--err); font-size:12px; font-family:ui-monospace,monospace;"></div>
+        </div>
+        <div class="card">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:10px 12px; border-bottom:1px solid var(--border);">
+            <div class="seg">
+              <button id="anViewTable" class="on" onclick="AnalyticsViews.setView('table')">Table</button>
+              <button id="anViewBar" onclick="AnalyticsViews.setView('bar')">Bar Chart</button>
+              <button id="anViewScatter" onclick="AnalyticsViews.setView('scatter')">Scatter Plot</button>
+            </div>
+            <div id="anChartControls" class="hidden" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11.5px;">
+              <label class="muted" style="display:flex; align-items:center; gap:4px;"><span id="anXLabel">Label</span>
+                <select id="anXCol" class="input mono" style="width:auto; padding:3px 6px; font-size:11px;" onchange="AnalyticsViews.renderChart()"></select>
+              </label>
+              <label class="muted" style="display:flex; align-items:center; gap:4px;"><span id="anYLabel">Metric</span>
+                <select id="anYCol" class="input mono" style="width:auto; padding:3px 6px; font-size:11px;" onchange="AnalyticsViews.renderChart()"></select>
+              </label>
+            </div>
+          </div>
+          <div id="anChartHost" class="hidden" style="padding:14px; overflow-x:auto;"></div>
+          <div id="anTableWrap" class="table-wrap" style="max-height:480px; overflow:auto;">
+            <table>
+              <thead id="anTableHead"></thead>
+              <tbody id="anTableBody"><tr><td class="muted" style="text-align:center; padding:18px;">Click a preset query or press ⌘↵ to run DuckDB SQL over your S3 Parquet telemetry.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="panel-playground" class="hidden pg-workspace">
       <div class="card pg-toolbar">
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -643,11 +707,13 @@
           </div>
 
           <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
-            <div class="grid-2">
-              <div class="field"><label>HuggingFace Repo ID</label><input id="omlxRepo" class="input mono" placeholder="mlx-community/SmolLM2-135M-Instruct-8bit" /></div>
-              <div class="field"><label>Resource Name (optional)</label><input id="omlxName" class="input mono" placeholder="auto-generated" /></div>
+            <div class="field" style="position:relative;">
+              <label>HuggingFace Repo ID <span class="muted" style="font-weight:400;">(MLX autocomplete)</span></label>
+              <input id="omlxRepo" class="input mono" autocomplete="off" placeholder="Search MLX models on Hugging Face, e.g. mlx-community/Qwen3..." oninput="onOmlxHFInput()" onblur="setTimeout(()=>$('omlxHFResults')?.classList.add('hidden'),180)" />
+              <div id="omlxHFResults" class="card hidden" style="position:absolute; top:100%; left:0; right:0; z-index:40; margin-top:4px; padding:0; max-height:260px; overflow-y:auto; box-shadow:0 8px 24px rgba(0,0,0,.35);"></div>
             </div>
-            <div class="grid-2">
+            <div class="grid-3">
+              <div class="field"><label>Resource Name (optional)</label><input id="omlxName" class="input mono" placeholder="auto-generated" /></div>
               <div class="field"><label>Target oMLX Server</label><select id="omlxServer" class="input mono"></select></div>
               <div class="field"><label>Desired State</label><select id="omlxState" class="input"><option value="loaded">loaded</option><option value="on-demand">on-demand</option></select></div>
             </div>
@@ -688,7 +754,16 @@
           </div>
 
           <div id="formK8s" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
-            <div class="grid-3">
+            <div id="k8sTemplateBar" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; padding:7px 10px; border-radius:8px; background:var(--surface-alt); border:1px solid var(--border);">
+              <span class="muted" style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.04em;">Quick Templates</span>
+              <div id="k8sTemplateBtns" style="display:flex; flex-wrap:wrap; gap:5px;"></div>
+            </div>
+            <div class="field" style="position:relative;">
+              <label id="k8sModelIdLabel">Served Model ID <span class="muted" style="font-weight:400;">(Hugging Face autocomplete)</span></label>
+              <input id="k8sModelId" class="input mono" autocomplete="off" placeholder="Search Hugging Face, e.g. Qwen/Qwen3-8B or meta-llama/Llama-3.1-70B-Instruct" oninput="onK8sHFInput()" onblur="setTimeout(()=>$('k8sHFResults')?.classList.add('hidden'),180)" />
+              <div id="k8sHFResults" class="card hidden" style="position:absolute; top:100%; left:0; right:0; z-index:40; margin-top:4px; padding:0; max-height:260px; overflow-y:auto; box-shadow:0 8px 24px rgba(0,0,0,.35);"></div>
+            </div>
+            <div class="grid-2">
               <div class="field"><label>Engine</label>
                 <select id="k8sEngine" class="input mono" onchange="syncK8sEngineDefaults()">
                   <option value="vllm" selected>vLLM</option>
@@ -698,25 +773,38 @@
                 </select>
               </div>
               <div class="field"><label>Resource Name</label><input id="k8sName" class="input mono" placeholder="my-vllm-model" /></div>
-              <div class="field"><label>Served Model ID</label><input id="k8sModelId" class="input mono" placeholder="Qwen/Qwen3-8B" /></div>
             </div>
             <div class="grid-3">
               <div class="field"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
               <div class="field"><label>Port / Mem</label><div style="display:flex; gap:6px;"><input id="k8sPort" class="input mono" type="number" value="8000" style="width:74px;" /><input id="k8sMem" class="input mono" value="16Gi" /></div></div>
               <div class="field"><label>Replicas (/scale)</label><input id="k8sReplicas" class="input mono" type="number" min="0" max="32" value="1" /></div>
             </div>
-            <div class="field"><label>Target GPU Servers</label><div id="k8sServersBox" style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;"></div></div>
-            <details class="acc" open>
-              <summary><span id="k8sArgsTitle">▸ vLLM Arguments</span><span class="mono" style="color:var(--teal);">builds args[]</span></summary>
-              <div class="grid-3" style="margin-top:10px;">
-                <div class="field"><label>--gpu-mem-util</label><input id="k8sGpuUtil" class="input mono" placeholder="0.45" /></div>
-                <div class="field"><label>--max-model-len</label><input id="k8sMaxLen" class="input mono" placeholder="65536" /></div>
-                <div class="field"><label>--max-num-seqs</label><input id="k8sMaxSeqs" class="input mono" placeholder="8" /></div>
-                <div class="field"><label>--kv-cache-dtype</label><select id="k8sKvDtype" class="input mono"><option value="">default</option><option value="fp8">fp8</option><option value="auto">auto</option></select></div>
-                <div class="field"><label>--reasoning-parser</label><input id="k8sReason" class="input mono" placeholder="qwen3" /></div>
-                <div class="field"><label>--tool-call-parser</label><input id="k8sTool" class="input mono" placeholder="qwen3_xml" /></div>
+            <div class="field">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <label style="margin:0;">Target GPU Servers</label>
+                <button type="button" class="btn btn-ghost btn-sm" style="padding:3px 9px; font-size:11px; color:var(--teal); border-color:var(--teal);" onclick="runPlacementAdvisor()">✦ Check Best Fit Servers</button>
               </div>
-              <div class="field" style="margin-top:8px;"><label>Extra CLI args (one per line)</label><textarea id="k8sExtraArgs" rows="2" class="input mono" style="width:100%;" placeholder="--enable-prefix-caching"></textarea></div>
+              <div id="k8sServersBox" style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;"></div>
+              <div id="placementAdvisorBox" class="hidden" style="margin-top:6px; padding:10px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt); font-size:11.5px;"></div>
+            </div>
+            <details class="acc" open>
+              <summary><span id="k8sArgsTitle">▸ vLLM Arguments</span><span id="k8sArgsHint" class="mono" style="color:var(--teal);">builds vllm serve args[]</span></summary>
+              <div id="k8sArgsGrid" class="grid-3" style="margin-top:10px;">
+                <div id="k8sFldGpuUtil" class="field"><label id="k8sLblGpuUtil">--gpu-mem-util</label><input id="k8sGpuUtil" class="input mono" placeholder="0.85" /></div>
+                <div id="k8sFldMaxLen" class="field"><label id="k8sLblMaxLen">--max-model-len</label><input id="k8sMaxLen" class="input mono" placeholder="65536" /></div>
+                <div id="k8sFldMaxSeqs" class="field"><label id="k8sLblMaxSeqs">--max-num-seqs</label><input id="k8sMaxSeqs" class="input mono" placeholder="16" /></div>
+                <div id="k8sFldKvDtype" class="field"><label id="k8sLblKvDtype">--kv-cache-dtype</label><select id="k8sKvDtype" class="input mono"><option value="">default</option><option value="fp8">fp8</option><option value="auto">auto</option></select></div>
+                <div id="k8sFldReason" class="field"><label id="k8sLblReason">--reasoning-parser</label><input id="k8sReason" class="input mono" placeholder="qwen3" /></div>
+                <div id="k8sFldTool" class="field"><label id="k8sLblTool">--tool-call-parser</label><input id="k8sTool" class="input mono" placeholder="qwen3_xml" /></div>
+              </div>
+              <div class="field" style="margin-top:8px;"><label id="k8sLblExtraArgs">Extra CLI args (one per line)</label><textarea id="k8sExtraArgs" rows="2" class="input mono" style="width:100%;" placeholder="--enable-prefix-caching"></textarea></div>
+            </details>
+            <details class="acc">
+              <summary><span>▸ Artifact Provenance (GitOps Pinning)</span><span class="mono muted">optional</span></summary>
+              <div class="grid-2" style="margin-top:10px;">
+                <div class="field"><label>HF Revision (commit SHA / tag)</label><input id="k8sProvRev" class="input mono" placeholder="e.g. main or 8f3c2a1..." /></div>
+                <div class="field"><label>Image Digest (sha256:...)</label><input id="k8sProvDigest" class="input mono" placeholder="sha256:..." /></div>
+              </div>
             </details>
             <details class="acc">
               <summary><span>▸ Memory Guard, Cache Volume &amp; Host Volumes</span><span class="mono muted">optional</span></summary>
@@ -2159,6 +2247,10 @@
           cpuBufferGB: $("k8sKVCPU").value !== "" ? Number($("k8sKVCPU").value) : 4,
           chunkSize: $("k8sKVChunk").value ? Number($("k8sKVChunk").value) : 256,
         } : undefined,
+        provenance: (($("k8sProvRev")?.value.trim()) || ($("k8sProvDigest")?.value.trim())) ? {
+          hfRevision: ($("k8sProvRev")?.value || "").trim(),
+          imageDigest: ($("k8sProvDigest")?.value || "").trim(),
+        } : undefined,
       };
     }
 
@@ -2206,6 +2298,8 @@
         const args = c.args || [];
         $("k8sName").value = nameVal;
         $("k8sModelId").value = m.spec.modelId || "";
+        if ($("k8sProvRev")) $("k8sProvRev").value = m.spec.provenance?.hfRevision || "";
+        if ($("k8sProvDigest")) $("k8sProvDigest").value = m.spec.provenance?.imageDigest || "";
         if (srvs.length) {
           document.querySelectorAll(".k8s-srv-cb").forEach(cb => { cb.checked = srvs.includes(cb.value); });
         }
@@ -2287,16 +2381,310 @@
       const m = state.models.find(x => x.metadata.namespace === ns && x.metadata.name === name);
       openModal(m || null);
     }
+    let omlxHFSearchTimer = null;
+    function onOmlxHFInput() {
+      const inp = $("omlxRepo");
+      const box = $("omlxHFResults");
+      if (!inp || !box) return;
+      const q = inp.value.trim();
+      clearTimeout(omlxHFSearchTimer);
+      if (q.length < 2 || q.startsWith("/")) { box.classList.add("hidden"); return; }
+      omlxHFSearchTimer = setTimeout(async () => {
+        try {
+          const resp = await api(`/api/v1/caches/hf-search?q=${encodeURIComponent(q)}&library=mlx&limit=12`);
+          const items = resp.items || [];
+          if (!items.length) {
+            box.innerHTML = `<div class="muted" style="padding:8px 10px; font-size:11.5px;">No MLX models found on Hugging Face for "${esc(q)}"</div>`;
+          } else {
+            box.innerHTML = items.map(it => `
+              <button type="button" onmousedown="event.preventDefault();selectOmlxHFModel('${esc(it.id)}')" style="width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--border); padding:7px 10px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text);">
+                <span class="mono" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(it.id)}</span>
+                <span style="display:inline-flex; align-items:center; gap:5px; flex-shrink:0; font-size:10px; color:var(--muted);">
+                  <span class="badge" style="color:var(--teal);padding:1px 5px;font-size:9.5px;">MLX</span>
+                  ${it.isMoE ? `<span class="badge" style="padding:1px 5px;font-size:9.5px;">MoE</span>` : ""}
+                  ${it.isVision ? `<span class="badge" style="padding:1px 5px;font-size:9.5px;">VL</span>` : ""}
+                  ${it.estimatedWeightsGiB ? `<span class="mono">~${it.estimatedWeightsGiB.toFixed(0)}G</span>` : ""}
+                  ${it.gated ? `<span style="color:var(--orange); font-weight:600;">gated</span>` : ""}
+                  ${it.downloads ? `<span>↓ ${esc(fmtCompactNum(it.downloads))}</span>` : ""}
+                </span>
+              </button>`).join("");
+          }
+          box.classList.remove("hidden");
+        } catch (e) {
+          box.classList.add("hidden");
+        }
+      }, 260);
+    }
+
+    function selectOmlxHFModel(id) {
+      if ($("omlxRepo")) $("omlxRepo").value = id;
+      $("omlxHFResults")?.classList.add("hidden");
+      if ($("omlxName") && !$("omlxName").value.trim()) {
+        const slug = ("mac-" + (id.split("/").pop() || id)).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+        if (slug) $("omlxName").value = slug;
+      }
+    }
+
+    let k8sHFSearchTimer = null;
+    function onK8sHFInput() {
+      const inp = $("k8sModelId");
+      const box = $("k8sHFResults");
+      if (!inp || !box) return;
+      const q = inp.value.trim();
+      const eng = $("k8sEngine")?.value || "vllm";
+      clearTimeout(k8sHFSearchTimer);
+      if (q.length < 2 || q.startsWith("/")) { box.classList.add("hidden"); return; }
+      k8sHFSearchTimer = setTimeout(async () => {
+        try {
+          if (eng === "nim") {
+            const resp = await api(`/api/v1/catalog/nim-search?q=${encodeURIComponent(q)}`);
+            const items = resp.items || [];
+            if (!items.length) {
+              box.innerHTML = `<div class="muted" style="padding:8px 10px; font-size:11.5px;">No NVIDIA NIM containers found for "${esc(q)}"</div>`;
+            } else {
+              box.innerHTML = items.map(it => `
+                <button type="button" onmousedown="event.preventDefault();selectK8sNIMModel('${esc(it.id)}','${esc(it.image)}')" style="width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--border); padding:7px 10px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text);">
+                  <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                    <span class="mono" style="font-size:12px;">${esc(it.id)}</span>
+                    <span class="muted mono" style="font-size:10.5px; margin-left:6px;">${esc(it.image)}</span>
+                  </span>
+                  <span style="display:inline-flex; align-items:center; gap:5px; flex-shrink:0; font-size:10px; color:var(--muted);">
+                    <span class="badge" style="color:var(--success);padding:1px 5px;font-size:9.5px;">NIM</span>
+                    ${it.estimatedWeightsGiB ? `<span class="mono">~${it.estimatedWeightsGiB.toFixed(0)}G</span>` : ""}
+                  </span>
+                </button>`).join("");
+            }
+            box.classList.remove("hidden");
+            return;
+          }
+          const resp = await api(`/api/v1/caches/hf-search?q=${encodeURIComponent(q)}&limit=10`);
+          const items = resp.items || [];
+          if (!items.length) {
+            box.innerHTML = `<div class="muted" style="padding:8px 10px; font-size:11.5px;">No Hugging Face models found for "${esc(q)}"</div>`;
+          } else {
+            box.innerHTML = items.map(it => `
+              <button type="button" onmousedown="event.preventDefault();selectK8sHFModel('${esc(it.id)}')" style="width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--border); padding:7px 10px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text);">
+                <span class="mono" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(it.id)}</span>
+                <span style="display:inline-flex; align-items:center; gap:5px; flex-shrink:0; font-size:10px; color:var(--muted);">
+                  ${it.cachedInCluster ? `<span class="badge" style="color:var(--teal);padding:1px 5px;font-size:9.5px;">CACHED</span>` : ""}
+                  ${it.isMoE ? `<span class="badge" style="padding:1px 5px;font-size:9.5px;">MoE</span>` : ""}
+                  ${it.isVision ? `<span class="badge" style="padding:1px 5px;font-size:9.5px;">VL</span>` : ""}
+                  ${it.estimatedWeightsGiB ? `<span class="mono">~${it.estimatedWeightsGiB.toFixed(0)}G</span>` : ""}
+                  ${it.gated ? `<span style="color:var(--orange); font-weight:600;">gated</span>` : ""}
+                  ${it.downloads ? `<span>↓ ${esc(fmtCompactNum(it.downloads))}</span>` : ""}
+                </span>
+              </button>`).join("");
+          }
+          box.classList.remove("hidden");
+        } catch (e) {
+          box.classList.add("hidden");
+        }
+      }, 260);
+    }
+
+    function selectK8sNIMModel(id, image) {
+      if ($("k8sModelId")) $("k8sModelId").value = id;
+      if ($("k8sImage") && image) $("k8sImage").value = image;
+      $("k8sHFResults")?.classList.add("hidden");
+      if ($("k8sName") && !$("k8sName").value.trim()) {
+        const slug = ("nim-" + (id.split("/").pop() || id)).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+        if (slug) $("k8sName").value = slug;
+      }
+      runPlacementAdvisor();
+    }
+
+    function selectK8sHFModel(id) {
+      if ($("k8sModelId")) $("k8sModelId").value = id;
+      $("k8sHFResults")?.classList.add("hidden");
+      if ($("k8sName") && !$("k8sName").value.trim()) {
+        const slug = (id.split("/").pop() || id).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+        if (slug) $("k8sName").value = slug;
+      }
+      runPlacementAdvisor();
+    }
+
+    async function runPlacementAdvisor() {
+      const box = $("placementAdvisorBox");
+      if (!box) return;
+      const source = ($("k8sModelId")?.value || "").trim();
+      if (!source) { toast("Enter a Served Model ID (e.g. Qwen/Qwen3-8B) first", "err"); return; }
+      box.classList.remove("hidden");
+      box.innerHTML = `<span class="muted">Calculating weights + KV cache footprint from Hugging Face config.json…</span>`;
+      try {
+        const res = await api("/api/v1/placement/recommend", {
+          method: "POST",
+          body: JSON.stringify({
+            source,
+            engine: $("k8sEngine")?.value || "vllm",
+            maxModelLen: parseInt($("k8sMaxLen")?.value || "8192", 10) || 8192,
+            targetConcurrency: parseInt($("k8sMaxSeqs")?.value || "4", 10) || 4,
+            kvCacheDtype: $("k8sKvDtype")?.value || "auto",
+          }),
+        });
+        const fp = res.footprint || {};
+        const cfg = res.config || {};
+        const fitColor = s => s === "optimal" ? "var(--success)" : s === "tight" ? "var(--orange)" : "var(--err)";
+        window._placementCandidates = (res.candidates || []).filter(c => c.fitStatus !== "incompatible");
+        const rows = window._placementCandidates.map((c, idx) => {
+          const ra = c.recommendedArgs || null;
+          const argSummary = ra ? [
+            ra.gpuMemoryUtilization ? `util=${ra.gpuMemoryUtilization}` : "",
+            ra.maxModelLen ? `len=${ra.maxModelLen}` : "",
+            ra.maxNumSeqs ? `seqs=${ra.maxNumSeqs}` : "",
+            ra.kvCacheDtype ? `kv=${ra.kvCacheDtype}` : "",
+            ra.reasoningParser ? `reason=${ra.reasoningParser}` : "",
+            ra.toolCallParser ? `tool=${ra.toolCallParser}` : "",
+          ].filter(Boolean).join(" · ") : "";
+          return `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 9px; border-radius:6px; background:var(--surface); border:1px solid var(--border); margin-top:5px;">
+            <div style="min-width:0;">
+              <strong class="mono">${esc(c.serverName)}</strong>
+              <span class="badge" style="margin-left:4px; color:${fitColor(c.fitStatus)};">${esc(c.fitStatus.toUpperCase())} · ${c.score}/100</span>
+              ${c.cachedOnServer ? `<span class="badge" style="margin-left:4px; color:var(--teal);">CACHED</span>` : ""}
+              <div class="muted" style="font-size:10.5px; margin-top:2px;">${esc((c.reasons || [])[0] || "")}</div>
+              ${argSummary ? `<div class="mono" style="font-size:10px; color:var(--teal); margin-top:3px;">Recommended: ${esc(argSummary)}</div>` : ""}
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              <span class="mono muted" style="font-size:10.5px;">${(c.freeBeforeGiB||0).toFixed(0)} / ${(c.totalMemoryGiB||0).toFixed(0)} GiB free</span>
+              ${c.fitStatus !== "incompatible" ? `<button type="button" class="btn btn-teal btn-sm" style="padding:3px 9px; font-size:10.5px;" onclick="applyPlacementCandidate(${idx})">Use + Fill Args</button>` : ""}
+            </div>
+          </div>`;
+        }).join("");
+        box.innerHTML = `
+          <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+            <strong style="color:var(--teal);">Capacity Plan (${cfg.fetchedFromHF ? "HF config.json" : "heuristic"}${cfg.isMoE ? " · MoE" : ""}${cfg.isVision ? " · Vision" : ""})</strong>
+            <span class="mono"><strong>${(fp.totalRequiredGiB||0).toFixed(1)} GiB</strong> = ${(fp.weightsGiB||0).toFixed(1)}G weights + ${(fp.kvCacheGiB||0).toFixed(1)}G KV + ${(fp.overheadGiB||0).toFixed(1)}G overhead</span>
+          </div>
+          ${rows || `<div class="muted">No ModelServers registered yet.</div>`}`;
+      } catch (e) {
+        box.innerHTML = `<span style="color:var(--err);">Placement check failed: ${esc(e.message)}</span>`;
+      }
+    }
+
+    function applyPlacementCandidate(idx) {
+      const c = (window._placementCandidates || [])[idx];
+      if (!c) return;
+      document.querySelectorAll("#k8sServersBox input[type=checkbox]").forEach(cb => {
+        cb.checked = (cb.value === c.serverName);
+      });
+      const ra = c.recommendedArgs || {};
+      const gpuUtil = ra.gpuMemoryUtilization || c.recommendedGpuMemUtil || 0;
+      const maxLen = ra.maxModelLen || c.recommendedMaxModelLen || 0;
+      if (gpuUtil > 0 && $("k8sGpuUtil")) $("k8sGpuUtil").value = String(gpuUtil);
+      if (maxLen > 0 && $("k8sMaxLen")) $("k8sMaxLen").value = String(maxLen);
+      if (ra.maxNumSeqs > 0 && $("k8sMaxSeqs")) $("k8sMaxSeqs").value = String(ra.maxNumSeqs);
+      if ($("k8sKvDtype")) $("k8sKvDtype").value = ra.kvCacheDtype || "";
+      if ($("k8sReason")) $("k8sReason").value = ra.reasoningParser || "";
+      if ($("k8sTool")) $("k8sTool").value = ra.toolCallParser || "";
+      if (Array.isArray(ra.extraArgs) && ra.extraArgs.length && $("k8sExtraArgs")) {
+        const existing = $("k8sExtraArgs").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        for (const a of ra.extraArgs) {
+          if (!existing.includes(a)) existing.push(a);
+        }
+        $("k8sExtraArgs").value = existing.join("\n");
+      }
+      toast(`Selected ${c.serverName} and applied recommended ${c.recommendedEngine || "vLLM"} args`, "ok");
+    }
+
+    let _catalogTemplates = null;
+    async function loadCatalogTemplates() {
+      const host = $("k8sTemplateBtns");
+      if (!host) return;
+      if (!_catalogTemplates) {
+        try {
+          const resp = await api("/api/v1/catalog/templates");
+          _catalogTemplates = (resp.items || []).filter(t => t.serverType === "kubernetes");
+        } catch (e) { _catalogTemplates = []; }
+      }
+      host.innerHTML = (_catalogTemplates || []).map(t =>
+        `<button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px; font-size:11px;" title="${esc(t.description || "")}" onclick="applyCatalogTemplate('${esc(t.id)}')">${esc(t.name.split(" ")[0])} (${esc(t.engine)})</button>`
+      ).join("");
+    }
+    function applyCatalogTemplate(id) {
+      const t = (_catalogTemplates || []).find(x => x.id === id);
+      if (!t) return;
+      if ($("k8sEngine")) $("k8sEngine").value = t.engine || "vllm";
+      syncK8sEngineDefaults();
+      if ($("k8sImage") && t.defaultImage) $("k8sImage").value = t.defaultImage;
+      if ($("k8sPort") && t.defaultPort) $("k8sPort").value = String(t.defaultPort);
+      if ($("k8sExtraArgs")) {
+        $("k8sExtraArgs").value = Array.isArray(t.defaultArgs) && t.defaultArgs.length ? t.defaultArgs.join("\n") : "";
+      }
+      toast(`Applied ${t.name} template`, "ok");
+    }
+
     function syncK8sEngineDefaults() {
       const eng = $("k8sEngine")?.value || "vllm";
+      const knownImgs = ["vllm/vllm-openai:latest", "lmsysorg/sglang:latest", "nvcr.io/nim/meta/llama-3.1-8b-instruct:latest", ""];
+      const curImg = ($("k8sImage")?.value || "").trim();
+      const setVis = (id, show) => { const el = $(id); if (el) el.classList.toggle("hidden", !show); };
+      const setTxt = (id, txt) => { const el = $(id); if (el) el.textContent = txt; };
+      if ($("k8sModelIdLabel")) {
+        $("k8sModelIdLabel").innerHTML = eng === "nim"
+          ? `NVIDIA NIM Model <span class="muted" style="font-weight:400;">(NGC NIM catalog search)</span>`
+          : `Served Model ID <span class="muted" style="font-weight:400;">(Hugging Face autocomplete)</span>`;
+      }
+      if ($("k8sModelId")) {
+        $("k8sModelId").placeholder = eng === "nim"
+          ? "Search NVIDIA NIMs on NGC, e.g. llama, nemotron, embed, rerank, qwen"
+          : "Search Hugging Face, e.g. Qwen/Qwen3-8B or meta-llama/Llama-3.1-70B-Instruct";
+      }
+
       if (eng === "sglang") {
-        if ($("k8sImage").value === "vllm/vllm-openai:latest" || !$("k8sImage").value) $("k8sImage").value = "lmsysorg/sglang:latest";
+        if (knownImgs.includes(curImg)) $("k8sImage").value = "lmsysorg/sglang:latest";
         if ($("k8sPort").value === "8000" || !$("k8sPort").value) $("k8sPort").value = "30000";
-        if ($("k8sArgsTitle")) $("k8sArgsTitle").textContent = "▸ SGLang Arguments";
+        setTxt("k8sArgsTitle", "▸ SGLang Arguments");
+        setTxt("k8sArgsHint", "builds sglang.launch_server args[]");
+        setTxt("k8sLblGpuUtil", "--mem-fraction-static");
+        setTxt("k8sLblMaxLen", "--context-length");
+        setTxt("k8sLblMaxSeqs", "--max-running-requests");
+        setTxt("k8sLblKvDtype", "--kv-cache-dtype");
+        setTxt("k8sLblReason", "--reasoning-parser");
+        setTxt("k8sLblTool", "--tool-call-parser");
+        setTxt("k8sLblExtraArgs", "Extra SGLang CLI args (one per line)");
+        if ($("k8sExtraArgs")) $("k8sExtraArgs").placeholder = "--chunked-prefill-size 8192\n--enable-radix-attention";
+        if ($("k8sKvDtype")) $("k8sKvDtype").innerHTML = `<option value="">default</option><option value="fp8_e4m3">fp8_e4m3</option><option value="fp8_e5m2">fp8_e5m2</option><option value="auto">auto</option>`;
+        setVis("k8sArgsGrid", true);
+        ["k8sFldGpuUtil", "k8sFldMaxLen", "k8sFldMaxSeqs", "k8sFldKvDtype", "k8sFldReason", "k8sFldTool"].forEach(id => setVis(id, true));
+      } else if (eng === "nim") {
+        if (knownImgs.includes(curImg)) $("k8sImage").value = "nvcr.io/nim/meta/llama-3.1-8b-instruct:latest";
+        if ($("k8sPort").value === "30000" || !$("k8sPort").value) $("k8sPort").value = "8000";
+        setTxt("k8sArgsTitle", "▸ NVIDIA NIM Environment & Args");
+        setTxt("k8sArgsHint", "uses native NIM entrypoint + env[]");
+        setTxt("k8sLblMaxLen", "NIM_MAX_MODEL_LEN");
+        setTxt("k8sLblMaxSeqs", "NIM_MAX_NUM_SEQS");
+        setTxt("k8sLblExtraArgs", "Optional NIM container args (one per line)");
+        if ($("k8sExtraArgs")) $("k8sExtraArgs").placeholder = "(optional — NIM configures itself via NGC profile)";
+        setVis("k8sArgsGrid", true);
+        setVis("k8sFldGpuUtil", false);
+        setVis("k8sFldMaxLen", true);
+        setVis("k8sFldMaxSeqs", true);
+        setVis("k8sFldKvDtype", false);
+        setVis("k8sFldReason", false);
+        setVis("k8sFldTool", false);
+      } else if (eng === "container") {
+        if ($("k8sPort").value === "30000" || !$("k8sPort").value) $("k8sPort").value = "8000";
+        setTxt("k8sArgsTitle", "▸ Custom Container Arguments");
+        setTxt("k8sArgsHint", "preserves container ENTRYPOINT");
+        setTxt("k8sLblExtraArgs", "Container CLI args (one per line)");
+        if ($("k8sExtraArgs")) $("k8sExtraArgs").placeholder = "--host 0.0.0.0\n--port 8000";
+        setVis("k8sArgsGrid", false);
       } else {
-        if ($("k8sImage").value === "lmsysorg/sglang:latest") $("k8sImage").value = "vllm/vllm-openai:latest";
-        if ($("k8sPort").value === "30000") $("k8sPort").value = "8000";
-        if ($("k8sArgsTitle")) $("k8sArgsTitle").textContent = eng === "vllm" ? "▸ vLLM Arguments" : `▸ ${eng.toUpperCase()} Arguments`;
+        if (knownImgs.includes(curImg)) $("k8sImage").value = "vllm/vllm-openai:latest";
+        if ($("k8sPort").value === "30000" || !$("k8sPort").value) $("k8sPort").value = "8000";
+        setTxt("k8sArgsTitle", "▸ vLLM Arguments");
+        setTxt("k8sArgsHint", "builds vllm serve args[]");
+        setTxt("k8sLblGpuUtil", "--gpu-mem-util");
+        setTxt("k8sLblMaxLen", "--max-model-len");
+        setTxt("k8sLblMaxSeqs", "--max-num-seqs");
+        setTxt("k8sLblKvDtype", "--kv-cache-dtype");
+        setTxt("k8sLblReason", "--reasoning-parser");
+        setTxt("k8sLblTool", "--tool-call-parser");
+        setTxt("k8sLblExtraArgs", "Extra vLLM CLI args (one per line)");
+        if ($("k8sExtraArgs")) $("k8sExtraArgs").placeholder = "--enable-prefix-caching";
+        if ($("k8sKvDtype")) $("k8sKvDtype").innerHTML = `<option value="">default</option><option value="fp8">fp8</option><option value="auto">auto</option>`;
+        setVis("k8sArgsGrid", true);
+        ["k8sFldGpuUtil", "k8sFldMaxLen", "k8sFldMaxSeqs", "k8sFldKvDtype", "k8sFldReason", "k8sFldTool"].forEach(id => setVis(id, true));
       }
     }
 
@@ -2306,6 +2694,7 @@
       $("formK8s").classList.toggle("hidden", mode !== "k8s");
       $("modeOmlx").className = mode === "omlx" ? "btn btn-teal" : "btn btn-ghost";
       $("modeK8s").className = mode === "k8s" ? "btn btn-teal" : "btn btn-ghost";
+      if (mode === "k8s" && typeof loadCatalogTemplates === "function") loadCatalogTemplates();
     }
     async function setDeployView(v) {
       if (v === state.deployView) return;
@@ -2882,32 +3271,45 @@
         : "";
       const repHtmlUrl = `/api/v1/benchmarks/${encodeURIComponent(b.metadata.namespace)}/${encodeURIComponent(b.metadata.name)}/report?format=html`;
       const repJsonUrl = `/api/v1/benchmarks/${encodeURIComponent(b.metadata.namespace)}/${encodeURIComponent(b.metadata.name)}/report?format=json`;
-      const artCard = (st.phase === "Succeeded" || (art && (art.rawResultsURI || art.reportURI)))
+      const artCard = (st.phase === "Succeeded" || (art && (art.rawResultsURI || art.reportURI || art.telemetryURI)))
         ? `<div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <strong style="font-size:12px; color:var(--teal);">Reports &amp; S3 Artifacts</strong>
-              <div style="display:flex; gap:6px;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <a class="btn btn-teal btn-sm" href="${repHtmlUrl}" target="_blank" rel="noopener">Open HTML Report ↗</a>
                 <a class="btn btn-ghost btn-sm" href="${repJsonUrl}" target="_blank" rel="noopener">Download JSON</a>
+                ${art && art.telemetryURI ? `<button class="btn btn-ghost btn-sm" type="button" onclick="window._copyDuckDBQuery('${esc(art.telemetryURI)}')">Copy DuckDB SQL</button>` : ""}
               </div>
             </div>
             ${art && art.rawResultsURI ? `<div class="mono" style="font-size:11px;"><span class="muted">JSON:</span> ${esc(art.rawResultsURI)}</div>` : ""}
             ${art && art.reportURI ? `<div class="mono" style="font-size:11px;"><span class="muted">HTML:</span> ${esc(art.reportURI)}</div>` : ""}
+            ${art && art.telemetryURI ? `<div class="mono" style="font-size:11px;"><span class="muted">Telemetry (Parquet/JSONL):</span> ${esc(art.telemetryURI)}</div>` : ""}
           </div>`
         : "";
       body.innerHTML = `
         ${topCards}
         ${kvCard}
         ${wlCard}
-        ${artCard}
         ${p.mtp ? `<div class="card" style="padding:12px;border-color:var(--teal);"><strong style="font-size:12px;color:var(--teal);">Speculative Decoding / MTP Telemetry</strong><div class="grid-3" style="margin-top:8px;"><div class="mono"><div class="muted" style="font-size:10.5px;">Acceptance</div><div style="font-size:15px;font-weight:700;color:var(--success);">${p.mtp.acceptancePct.toFixed(1)}%</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Mean Accepted Len</div><div style="font-size:15px;font-weight:700;">${p.mtp.meanAcceptedLength.toFixed(3)}</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Accepted / Draft</div><div style="font-size:13px;">${p.mtp.acceptedTokens || 0} / ${p.mtp.draftTokens || 0}</div></div></div></div>` : ""}
         ${p.domainC1 ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Domain-Split C1 Throughput (tok/s)</strong><div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px;text-align:center;" class="mono"><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">CODE</div><strong>${(p.domainC1.codeTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">MATH</div><strong>${(p.domainC1.mathTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">PROSE</div><strong>${(p.domainC1.proseTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--success-soft);color:var(--success);"><div style="font-size:10px;">MEAN</div><strong>${(p.domainC1.meanTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">LOW T=1</div><strong>${p.domainC1.reasoningLowTokPerSec ? p.domainC1.reasoningLowTokPerSec.toFixed(1) : "—"}</strong></div></div></div>` : ""}
         ${lc.keysTotal ? `<div class="card" style="padding:12px;border-color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};"><strong style="font-size:12px;">Long-Context Cold Prefill (${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} exact keys)</strong><div class="grid-3 mono" style="margin-top:8px;"><div><div class="muted" style="font-size:10.5px;">Cold Prefill</div><div style="font-size:14px;font-weight:700;">${(lc.coldPrefillTokPerSec||0).toFixed(1)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">Decode @ Ctx</div><div style="font-size:14px;font-weight:700;">${(lc.decodeTokPerSec||0).toFixed(2)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">TTFT</div><div style="font-size:14px;font-weight:700;">${(lc.ttftSeconds||0).toFixed(2)}s</div></div></div>${lc.error ? `<div style="color:var(--err);font-size:11px;margin-top:6px;">${esc(lc.error)}</div>` : ""}</div>` : ""}
         ${st.message && st.phase === "Failed" ? `<div class="card" style="padding:10px;background:var(--err-soft);color:var(--err);font-size:12px;">${esc(st.message)}</div>` : ""}
         ${(p.levels || []).length ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Concurrency Scaling</strong>${p.levels.map(l => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;"><span class="muted mono">c=${l.concurrency} (${l.completed} ok, ${l.errors} err)</span><span class="mono" style="font-weight:600;">${l.totalTokPerSec.toFixed(1)} t/s${l.streamMedianTokPerSec ? ` · med ${l.streamMedianTokPerSec.toFixed(1)}` : ""} · TTFT ${l.ttftP50Ms.toFixed(0)}ms</span></div><div class="bar-track" style="width:100%;height:7px;"><div class="bar-fill" style="width:${Math.round((l.totalTokPerSec/maxT)*100)}%;background:var(--teal);"></div></div></div>`).join("")}</div>` : ""}
         ${ql.categories ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Quality Categories (${ql.passedCount}/${ql.totalCount})</strong>${Object.entries(ql.categories).map(([k, v]) => `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;"><span>${esc(k)} (${v.passed}/${v.total})</span><div style="display:flex;align-items:center;gap:8px;"><div class="bar-track" style="width:110px;"><div class="bar-fill" style="width:${v.score}%;background:${qColor(v.score)};"></div></div><span class="mono" style="width:38px;text-align:right;font-weight:600;">${v.score.toFixed(0)}%</span></div></div>`).join("")}</div>` : ""}
-        <div class="muted mono" style="font-size:11px;">Endpoint: ${esc(hw.endpoint || "—")}<br/>Auth: ${esc(hw.authSource || "—")}<br/>Duration: ${esc(st.duration || "—")}</div>`;
+        <div class="muted mono" style="font-size:11px;">Endpoint: ${esc(hw.endpoint || "—")}<br/>Auth: ${esc(hw.authSource || "—")}<br/>Duration: ${esc(st.duration || "—")}</div>
+        ${artCard}`;
     }
+
+    window._copyDuckDBQuery = function(uri) {
+      const fn = (uri.toLowerCase().endsWith(".jsonl") || uri.toLowerCase().endsWith(".json")) ? "read_json_auto" : "read_parquet";
+      const sql = `SELECT model, server, stage, concurrency,\n       count(*) AS reqs,\n       round(quantile_cont(ttft_ms, 0.50), 1) AS ttft_p50_ms,\n       round(quantile_cont(ttft_ms, 0.99), 1) AS ttft_p99_ms,\n       round(avg(tok_per_s), 1) AS avg_tok_s\nFROM ${fn}('${uri}')\nGROUP BY ALL ORDER BY concurrency;`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(sql).then(() => toast("DuckDB SQL copied to clipboard", "ok")).catch(() => toast(sql, "info"));
+      } else {
+        toast("DuckDB SQL ready in console", "info");
+        console.log(sql);
+      }
+    };
 
     function renderBenchFieldReport(sel, base) {
       const host = $("benchFieldReportHost");
@@ -3355,6 +3757,10 @@
               <button type="button" onmousedown="event.preventDefault();selectHFSearchResult('${prefix}','${esc(it.id)}')" style="width:100%; text-align:left; background:none; border:none; border-bottom:1px solid var(--border); padding:7px 10px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text);">
                 <span class="mono" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(it.id)}</span>
                 <span style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0; font-size:10.5px; color:var(--muted);">
+                  ${it.cachedInCluster ? `<span class="badge" style="color:var(--teal);padding:1px 5px;font-size:9.5px;">CACHED</span>` : ""}
+                  ${it.isMoE ? `<span class="badge" style="padding:1px 5px;font-size:9.5px;">MoE</span>` : ""}
+                  ${it.isVision ? `<span class="badge" style="padding:1px 5px;font-size:9.5px;">VL</span>` : ""}
+                  ${it.estimatedWeightsGiB ? `<span class="mono">~${it.estimatedWeightsGiB.toFixed(0)}G</span>` : ""}
                   ${it.gated ? `<span style="color:var(--orange); font-weight:600;">gated</span>` : ""}
                   ${it.downloads ? `<span>↓ ${esc(fmtCompactNum(it.downloads))}</span>` : ""}
                 </span>
@@ -3815,11 +4221,11 @@
       } catch (e) { toast("Delete failed: " + e.message); }
     }
 
-    const VIEW_TITLES = { overview: "Overview", models: "Models", servers: "Servers", caches: "Cache Volumes", endpoints: "Endpoints", playground: "Playground", benchmarks: "Benchmarks", optimize: "Optimize", jobs: "Jobs", activity: "Activity & Diagnostics" };
+    const VIEW_TITLES = { overview: "Overview", models: "Models", servers: "Servers", caches: "Cache Volumes", endpoints: "Endpoints", playground: "Playground", benchmarks: "Benchmarks", optimize: "Optimize", analytics: "Analytics (DuckDB)", jobs: "Jobs", activity: "Activity & Diagnostics" };
     function switchTab(tab) {
       state.tab = tab;
       document.querySelectorAll("#sidebar .sb-item").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["overview", "models", "servers", "playground", "benchmarks", "caches", "endpoints", "optimize", "jobs", "activity"].forEach(p => {
+      ["overview", "models", "servers", "playground", "benchmarks", "caches", "endpoints", "optimize", "analytics", "jobs", "activity"].forEach(p => {
         const el = $("panel-" + p);
         if (el) el.classList.toggle("hidden", p !== tab);
       });
@@ -3831,6 +4237,7 @@
       if (tab === "activity" && typeof window.renderDiagnosticsBar === "function") window.renderDiagnosticsBar();
       if (tab === "endpoints" && window.M3Views) window.M3Views.loadEndpoints();
       if (tab === "optimize" && window.M3Views) window.M3Views.loadOptimizations();
+      if (tab === "analytics" && window.AnalyticsViews) window.AnalyticsViews.load();
       $("sidebar")?.classList.remove("mobile-open");
       $("sbBackdrop")?.classList.remove("open");
     }
@@ -3896,6 +4303,7 @@
   <script src="/js/diagnostics.js"></script>
   <script src="/js/jobs.js"></script>
   <script src="/js/m3_views.js"></script>
+  <script src="/js/analytics_views.js"></script>
   <script src="/js/overview.js"></script>
   <script>
     if (typeof window.loadAuthIdentity === "function") window.loadAuthIdentity();

@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.5`)
+# KubeOcto Web UI & REST API (`v0.3.6`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -64,6 +64,11 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 - **Test & Tune → Optimize (`ModelOptimization`):** Auto-adapts search space fields for Kubernetes GPU models (auto-prefilling `gpuMemoryUtilization` & `maxNumSeqs` from existing args) vs. Apple Silicon **oMLX** models (`maxContextWindow`, `enableThinking`, `qwen4PleSSDOffload`, `temperature`), shows trial progress, constraint pass/fail badges, Pareto badges, and one-click **Apply** to promote the winning trial as a new `Model` revision.
 - **Fleet → Endpoints (`ModelEndpoint`):** Create logical aliases backed by weighted healthy `Model`s + fallbacks, inspect resolved backend health, and copy generated LiteLLM router YAML or Gateway API `HTTPRoute` status.
 
+### 12. Capacity Planner, Engine-Aware Deploy & DuckDB Analytics (`v0.3.6`)
+- **Capacity Planner & Model-Family Arg Recommendations:** Full-width **Served Model ID** search in **+ Deploy Model** (Hugging Face for vLLM/SGLang, live **NVIDIA NGC NIM-only** search for NIM, and **MLX-filtered** HF search for Apple Silicon oMLX) automatically runs `POST /api/v1/placement/recommend` against live server telemetry memory and `ModelCache` hits, previewing model-family + hardware-fit serving arguments with one-click **Use + Fill Args**.
+- **Engine-Specific Form, Quick Templates & Artifact Provenance:** Switching between **vLLM**, **SGLang**, **NVIDIA NIM**, and **Custom Container** adapts argument labels, KV cache options, and container entrypoint/env; includes a **Quick Templates** pill bar and **Artifact Provenance** (`hfRevision`, `imageDigest`) accordion.
+- **Test & Tune → Analytics (DuckDB SQL & Charts):** When `analytics.enabled: true` is set in Helm, runs read-only DuckDB SQL across S3/COSI `requests.parquet` and `results.json` (`lm-eval` & built-in suites) with 8 one-click presets, CSV export, and interactive SVG **Bar Chart** & **Scatter Plot** views.
+
 ---
 
 ## REST API Reference
@@ -115,3 +120,7 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `GET /api/v1/telemetry` | Live node free memory & model sparkline series |
 | `GET /api/v1/auth/me` | Current UI Auth mode, username, and role (`admin` \| `viewer`) |
 | `GET /api/v1/support-bundle` | Download sanitized `.tar.gz` diagnostics bundle |
+| `POST /api/v1/placement/recommend` | Capacity Planner: HF `config.json` weights + KV-cache footprint, ranked servers & model-family vLLM/SGLang arg recommendations (`v0.3.6`) |
+| `GET /api/v1/catalog/templates` | Curated one-click engine deployment templates (`v0.3.6`) |
+| `GET /api/v1/catalog/nim-search?q=...` | Live NVIDIA NGC NIM-only container search with offline fallback (`v0.3.6`) |
+| `GET /api/v1/analytics/status` · `POST /api/v1/analytics/query` | Optional DuckDB Analytics Sidecar status, 8 presets & read-only SQL over S3 Parquet/JSON (`v0.3.6`) |
