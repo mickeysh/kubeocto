@@ -144,13 +144,9 @@
     <header class="app-header">
       <div class="app-topbar">
         <div class="topbar-left">
-          <button id="sbMobileBtn" class="btn btn-ghost btn-sm sb-mobile-btn" aria-label="Menu">☰</button>
-          <button id="sbCollapseBtn" class="btn btn-ghost btn-sm" title="Collapse sidebar" style="padding:4px 7px;">‹</button>
           <div class="sb-brand">
             <img src="/logo-horizontal.png" alt="KubeOcto" />
           </div>
-          <span class="topbar-div"></span>
-          <strong id="viewHeading" style="font-size:15px;">Models</strong>
         </div>
         <div class="actions">
           <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
@@ -162,6 +158,10 @@
 
     <div class="app-body">
     <aside id="sidebar" class="sidebar">
+      <div class="sb-collapse-row">
+        <span class="sb-group-title" style="padding:0;">Navigation</span>
+        <button id="sbCollapseBtn" class="btn btn-ghost btn-sm" title="Collapse sidebar" style="padding:3px 8px;">‹</button>
+      </div>
       <nav class="sb-nav">
         <div>
           <div class="sb-group-title">Fleet</div>
@@ -222,6 +222,7 @@
 
     <div class="app-main">
       <main class="app-content">
+        <h1 id="viewHeading" class="frame-heading">Models</h1>
         <section class="kpis" id="kpiStrip"></section>
 
     <section id="panel-models" style="display:flex; flex-direction:column; gap:14px;">
