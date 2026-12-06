@@ -8,10 +8,12 @@ import (
 	"sync"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -355,15 +357,29 @@ func (r *ModelOptimizationReconciler) runOptimizationSweep(ctx context.Context, 
 		trialModel.Spec.ServerRefs = nil
 		trialModel.Spec.State = "loaded"
 		trialModel.Spec.Qualification = nil
+		trialPort := int32(18000 + i)
+		trialModel.Spec.Port = trialPort
 		if trialModel.Spec.Service == nil {
-			trialModel.Spec.Service = &v1alpha1.ModelServiceSpec{Enabled: true}
+			trialModel.Spec.Service = &v1alpha1.ModelServiceSpec{Enabled: true, Port: trialPort, TargetPort: trialPort}
 		} else {
 			trialModel.Spec.Service.Enabled = true
 			trialModel.Spec.Service.Name = ""
+			trialModel.Spec.Service.Port = trialPort
+			trialModel.Spec.Service.TargetPort = trialPort
 		}
 		trialModel.Spec.Kubernetes.DeploymentNames = nil
+		// Auto-tolerate taints on the target ModelServer's Node so isolated trials pass PreFlight on tainted GPU nodes.
+		r.injectNodeTolerations(ctx, opt.Namespace, srvRef, &trialModel.Spec.Kubernetes.Template.Spec)
 		c0 := &trialModel.Spec.Kubernetes.Template.Spec.Containers[0]
-		c0.Args = ApplyTrialParamsToArgs(c0.Args, trials[i].Params)
+		c0.Args = ApplyTrialParamsToArgs(patchPortArg(c0.Args, trialPort), trials[i].Params)
+		if len(c0.Ports) > 0 {
+			c0.Ports[0].ContainerPort = trialPort
+		}
+		for _, pr := range []*corev1.Probe{c0.ReadinessProbe, c0.LivenessProbe, c0.StartupProbe} {
+			if pr != nil && pr.HTTPGet != nil {
+				pr.HTTPGet.Port = intstr.FromInt32(trialPort)
+			}
+		}
 		_ = controllerutil.SetControllerReference(&opt, trialModel, r.Scheme)
 
 		_ = r.Delete(ctx, trialModel)
@@ -481,8 +497,8 @@ func (r *ModelOptimizationReconciler) waitModelReady(ctx context.Context, nn typ
 			if m.Status.Phase == "Ready" {
 				return nil
 			}
-			if m.Status.Phase == "Failed" || m.Status.Phase == "RolledBack" {
-				return fmt.Errorf("trial model failed: %s", m.Status.Message)
+			if m.Status.Phase == "Failed" || m.Status.Phase == "RolledBack" || m.Status.Phase == "PreFlightFailed" {
+				return fmt.Errorf("trial model %s: %s", m.Status.Phase, m.Status.Message)
 			}
 		}
 		time.Sleep(5 * time.Second)
@@ -528,8 +544,65 @@ func (r *ModelOptimizationReconciler) failOpt(nn types.NamespacedName, msg strin
 	_ = r.Status().Update(context.Background(), &latest)
 }
 
+func (r *ModelOptimizationReconciler) injectNodeTolerations(ctx context.Context, ns, serverRef string, podSpec *corev1.PodSpec) {
+	if serverRef == "" || podSpec == nil {
+		return
+	}
+	var srv v1alpha1.ModelServer
+	if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: serverRef}, &srv); err != nil || srv.Spec.Kubernetes == nil || srv.Spec.Kubernetes.NodeName == "" {
+		return
+	}
+	var node corev1.Node
+	if err := r.Get(ctx, types.NamespacedName{Name: srv.Spec.Kubernetes.NodeName}, &node); err != nil {
+		return
+	}
+	for _, t := range node.Spec.Taints {
+		exists := false
+		for _, tol := range podSpec.Tolerations {
+			if tol.Key == t.Key && (tol.Effect == "" || tol.Effect == t.Effect) {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			podSpec.Tolerations = append(podSpec.Tolerations, corev1.Toleration{
+				Key:      t.Key,
+				Operator: corev1.TolerationOpEqual,
+				Value:    t.Value,
+				Effect:   t.Effect,
+			})
+		}
+	}
+}
+
+func patchPortArg(args []string, port int32) []string {
+	pStr := strconv.Itoa(int(port))
+	out := make([]string, 0, len(args)+2)
+	found := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--port" && i+1 < len(args) {
+			out = append(out, "--port", pStr)
+			i++
+			found = true
+			continue
+		}
+		if strings.HasPrefix(a, "--port=") {
+			out = append(out, "--port="+pStr)
+			found = true
+			continue
+		}
+		out = append(out, a)
+	}
+	if !found {
+		out = append(out, "--port", pStr)
+	}
+	return out
+}
+
 func (r *ModelOptimizationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.ModelOptimization{}).
 		Complete(r)
 }
+
