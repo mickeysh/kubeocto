@@ -358,6 +358,26 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 				lines = append(lines, fmt.Sprintf("Context: %d tokens | Keys: %d/%d | TTFT: %.2fs | Prefill: %.1f tok/s | Decode: %.1f tok/s",
 					lc.TargetTokens, lc.KeysFound, lc.KeysTotal, lc.TTFTSeconds, lc.ColdPrefillTokPerSec, lc.DecodeTokPerSec))
 			}
+			if kv := mb.Status.KVCache; kv != nil && len(kv.Points) > 0 {
+				lines = append(lines, "", fmt.Sprintf("--- KV-Cache Tier Benchmark (%s) ---", kv.TierLabel))
+				lines = append(lines, fmt.Sprintf("Avg Speedup: %.2fx | Prefill Saved: %.1f%% | Peak Retrieval: %.1f tok/s",
+					kv.AvgSpeedupFactor, kv.AvgPrefillSavedPct, kv.PeakRetrievalTokPerS))
+				for _, pt := range kv.Points {
+					lines = append(lines, fmt.Sprintf("  %dK  cold=%.0fms  warm=%.0fms  speedup=%.2fx  saved=%.1f%%  hit≈%.0f%%",
+						pt.ContextTokens/1024, pt.ColdTTFTMs, pt.WarmTTFTMs, pt.SpeedupFactor, pt.PrefillSavedPct, pt.EstimatedHitRatePct))
+				}
+			}
+			if wl := mb.Status.Workload; wl != nil && wl.TotalRequests > 0 {
+				lines = append(lines, "", fmt.Sprintf("--- Realistic Workload (%s) ---", wl.Profile))
+				lines = append(lines, fmt.Sprintf("SLO Goodput: %.2f req/s | SLO Met: %.1f%% (%d/%d) | TTFT p50/p95: %.0f/%.0fms | TPOT p50/p95: %.1f/%.1fms",
+					wl.GoodputRPS, wl.SLOCompliancePct, wl.SLOMetRequests, wl.TotalRequests, wl.TTFTP50Ms, wl.TTFTP95Ms, wl.TPOTP50Ms, wl.TPOTP95Ms))
+				if wl.EnergyJPerToken > 0 || wl.CostPer1MTokensUSD > 0 {
+					lines = append(lines, fmt.Sprintf("Efficiency: %.3f J/tok | $%.3f / 1M output tokens", wl.EnergyJPerToken, wl.CostPer1MTokensUSD))
+				}
+			}
+			if art := mb.Status.Artifacts; art != nil && art.RawResultsURI != "" {
+				lines = append(lines, "", "--- Offloaded S3 Artifacts ---", "Raw Results: "+art.RawResultsURI)
+			}
 			if q := mb.Status.Quality; q != nil && q.TotalCount > 0 {
 				lines = append(lines, "", "--- Quality Evaluation ---")
 				lines = append(lines, fmt.Sprintf("Overall: %.1f%% (%d/%d passed)", q.OverallScore, q.PassedCount, q.TotalCount))

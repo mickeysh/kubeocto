@@ -223,6 +223,7 @@
           <button class="pill active" data-engine="all">All</button>
           <button class="pill" data-engine="omlx">Apple oMLX</button>
           <button class="pill" data-engine="vllm">vLLM</button>
+          <button class="pill" data-engine="sglang">SGLang</button>
           <button class="pill" data-engine="nim">NIM</button>
           <button class="pill" data-engine="container">Container</button>
         </div>
@@ -716,6 +717,8 @@
               <option value="deep">Deep (~50 quality cases · 7 categories + Perf)</option>
               <option value="field-report">Field Report (Domain C1 + C8 + MTP + Long-Context)</option>
               <option value="full-qualification">Full Qualification (Field Report + Deep Quality)</option>
+              <option value="kv-cache">KV-Cache Tiers (Cold vs Warm Prefix Reuse)</option>
+              <option value="workload">Realistic Workload &amp; SLO Goodput (RAG / Agent / Coding)</option>
               <option value="lm-eval">Official lm-eval (K8s Job · HuggingFace datasets)</option>
               <option value="quick">Quick Sanity (~11 cases + Perf · ~30s)</option>
               <option value="perf">Performance Sweep Only</option>
@@ -779,6 +782,42 @@
               </select>
             </div>
             <div class="field"><label>Exact Retrieval Keys</label><input id="bmLongKeys" class="input mono" type="number" min="1" max="10" value="3" /></div>
+          </div>
+        </div>
+        <div id="bmKVCacheBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
+          <strong style="font-size:12px; color:var(--teal);">KV-Cache Tier Benchmark (Cold Prefill vs Warm Shared-Prefix Retrieval)</strong>
+          <div class="grid-3">
+            <div class="field"><label>Storage / Cache Tier</label>
+              <select id="bmKvTier" class="input mono">
+                <option value="gpu-prefix">gpu-prefix</option>
+                <option value="cpu-ram">cpu-ram</option>
+                <option value="local-nvme" selected>local-nvme</option>
+                <option value="shared-nfs">shared-nfs</option>
+              </select>
+            </div>
+            <div class="field"><label>Context Lengths</label><input id="bmKvCtx" class="input mono" value="8192,16384,32768" /></div>
+            <div class="field"><label>Warm Repeats</label><input id="bmKvRep" class="input mono" type="number" min="1" max="10" value="3" /></div>
+          </div>
+        </div>
+        <div id="bmWorkloadBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--orange);">
+          <strong style="font-size:12px; color:var(--orange);">Realistic Workload &amp; SLO Goodput Simulation</strong>
+          <div class="grid-3">
+            <div class="field"><label>Profile</label>
+              <select id="bmWlProfile" class="input mono">
+                <option value="rag">rag (long prefix, short out)</option>
+                <option value="agent">agent (multi-turn tool use)</option>
+                <option value="coding">coding (repo context)</option>
+                <option value="doc-processing">doc-processing (batch)</option>
+                <option value="chat">chat (interactive)</option>
+              </select>
+            </div>
+            <div class="field"><label>Arrival Rate (req/s)</label><input id="bmWlRps" class="input mono" type="number" step="0.5" value="1.5" /></div>
+            <div class="field"><label>Total Requests</label><input id="bmWlReqs" class="input mono" type="number" min="2" max="100" value="12" /></div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>TTFT SLO (ms)</label><input id="bmWlTtft" class="input mono" type="number" value="2000" /></div>
+            <div class="field"><label>TPOT SLO (ms)</label><input id="bmWlTpot" class="input mono" type="number" value="45" /></div>
+            <div class="field"><label>Watts / $/hr (opt)</label><div style="display:flex;gap:4px;"><input id="bmWlWatts" class="input mono" type="number" placeholder="W" /><input id="bmWlCost" class="input mono" type="number" step="0.1" placeholder="$/h" /></div></div>
           </div>
         </div>
         <details class="acc" id="bmBuiltinBox">
@@ -2102,10 +2141,12 @@
             : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
           const lc = st.longContext || {};
           const lcBadge = lc.keysTotal ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};">${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} keys</div>` : "";
+          const kvBadge = st.kvCache?.avgSpeedupFactor ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--teal);">KV ${esc(st.kvCache.tierLabel||"")}: ${st.kvCache.avgSpeedupFactor.toFixed(1)}x (${st.kvCache.avgPrefillSavedPct.toFixed(0)}% saved)</div>` : "";
+          const wlBadge = st.workload?.totalRequests ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--orange);">${esc(st.workload.profile||"wl")}: ${st.workload.goodputRPS.toFixed(2)} goodput · ${st.workload.sloCompliancePct.toFixed(0)}% SLO</div>` : "";
           const mtpBadge = p.mtp?.acceptancePct ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--teal);">MTP ${p.mtp.acceptancePct.toFixed(1)}% · ${p.mtp.meanAcceptedLength.toFixed(2)}x</div>` : "";
           return `<tr onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')" style="${isSel?'background:var(--teal-soft);':''}">
             <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
-            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || hw.configLabel || b.spec?.suite || "standard")}</div></td>
+            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || hw.configLabel || b.spec?.suite || "standard")}</div>${kvBadge}${wlBadge}</td>
             <td><span class="tag mono" style="background:${hwBg};color:${hwFg};">${esc(hw.server || b.spec?.serverRef || "—")} · ${esc(hw.engine || "")}</span><div class="muted" style="font-size:11px;margin-top:2px;">${esc(hw.hardwareLabel || "")}</div></td>
             <td>${qHtml}${lcBadge}</td>
             <td class="mono" style="font-weight:600;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) + " t/s" : "—"}${p.domainC1?.meanTokPerSec ? `<div class="muted" style="font-size:10.5px;">dom ${p.domainC1.meanTokPerSec.toFixed(1)}</div>` : ""}</td>
@@ -2564,6 +2605,8 @@
       const isField = s === "field-report" || s === "full-qualification";
       $("bmLmEvalBox").classList.toggle("hidden", !isLm);
       if ($("bmFieldBox")) $("bmFieldBox").classList.toggle("hidden", !isField);
+      if ($("bmKVCacheBox")) $("bmKVCacheBox").classList.toggle("hidden", s !== "kv-cache");
+      if ($("bmWorkloadBox")) $("bmWorkloadBox").classList.toggle("hidden", s !== "workload");
     }
     function openBenchModal(prefillNs = "", prefillModel = "") {
       const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
@@ -2597,6 +2640,21 @@
       const lcTokens = isField && $("bmLongCtx") ? Number($("bmLongCtx").value) || 0 : 0;
       const schedule = ($("bmSchedule")?.value || "").trim();
       const historyLimit = schedule ? (Number($("bmHistoryLimit")?.value) || 5) : undefined;
+      const kvCache = suite === "kv-cache" ? {
+        enabled: true,
+        tierLabel: $("bmKvTier")?.value || "local-nvme",
+        contextLengths: ($("bmKvCtx")?.value || "8192,16384,32768").split(",").map(x => Number(x.trim())).filter(n => n > 0),
+        repeats: Number($("bmKvRep")?.value) || 3,
+      } : undefined;
+      const workload = suite === "workload" ? {
+        profile: $("bmWlProfile")?.value || "rag",
+        arrivalRateRPS: Number($("bmWlRps")?.value) || 1.5,
+        totalRequests: Number($("bmWlReqs")?.value) || 12,
+        ttftBudgetMs: Number($("bmWlTtft")?.value) || 2000,
+        tpotBudgetMs: Number($("bmWlTpot")?.value) || 45,
+        serverWatts: Number($("bmWlWatts")?.value) || 0,
+        costPerHourUSD: Number($("bmWlCost")?.value) || 0,
+      } : undefined;
       try {
         await api("/api/v1/benchmarks", {
           method: "POST",
@@ -2604,6 +2662,8 @@
             namespace: ns, modelRef, serverRef: $("bmServer").value, suite, tag: $("bmTag").value.trim(),
             schedule: schedule || undefined,
             historyLimit,
+            kvCache,
+            workload,
             concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
             requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
             domainSplitC1: isField ? ($("bmDomainC1")?.checked ?? true) : false,

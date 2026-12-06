@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/drivers"
 )
 
 // Sample is a single point-in-time telemetry observation for a Model.
@@ -247,7 +248,9 @@ func (c *Collector) PollOnce(ctx context.Context) {
 		activeModels[key] = true
 
 		sample := Sample{Timestamp: nowUnix}
-		if strings.EqualFold(m.Spec.Engine, "vllm") {
+		drv := drivers.Get(m.Spec.Engine)
+		caps := drv.Capabilities()
+		if caps.SupportsMetrics && caps.MetricsPath != "" {
 			var kvSum, genSum float64
 			var kvN, runSum, waitSum int
 			var hasGen bool
@@ -255,8 +258,8 @@ func (c *Collector) PollOnce(ctx context.Context) {
 				if !st.Ready || st.Address == "" || m.Spec.Port <= 0 {
 					continue
 				}
-				url := fmt.Sprintf("http://%s:%d/metrics", st.Address, m.Spec.Port)
-				if vm, ok := c.scrapeVLLM(ctx, url); ok {
+				url := fmt.Sprintf("http://%s:%d%s", st.Address, m.Spec.Port, caps.MetricsPath)
+				if vm, ok := c.scrapeDriverMetrics(ctx, url, drv); ok {
 					if vm.HasKV {
 						kvSum += vm.KVPct
 						kvN++
@@ -316,6 +319,28 @@ func (c *Collector) PollOnce(ctx context.Context) {
 	c.mu.Unlock()
 
 	updatePrometheusMetrics(nextServers, mdlList.Items, latestSamples, cacheList.Items)
+}
+
+func (c *Collector) scrapeDriverMetrics(ctx context.Context, metricsURL string, drv drivers.EngineDriver) (drivers.EngineMetrics, bool) {
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, metricsURL, nil)
+	if err != nil {
+		return drivers.EngineMetrics{}, false
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return drivers.EngineMetrics{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return drivers.EngineMetrics{}, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return drivers.EngineMetrics{}, false
+	}
+	return drv.ParseMetrics(string(raw)), true
 }
 
 func (c *Collector) scrapeVLLM(ctx context.Context, metricsURL string) (VLLMMetrics, bool) {

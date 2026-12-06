@@ -27,6 +27,7 @@ import (
 	sigyaml "sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/drivers"
 	"github.com/kubeocto/kubeocto/internal/omlx"
 	"github.com/kubeocto/kubeocto/internal/smoke"
 	"github.com/kubeocto/kubeocto/internal/telemetry"
@@ -81,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/drivers", s.handleListDrivers)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	mux.HandleFunc("GET /api/v1/support-bundle", s.handleSupportBundle)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
@@ -143,9 +145,22 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	v := s.Version
 	if v == "" {
-		v = "v0.3.3"
+		v = "v0.3.4"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": v})
+}
+
+func (s *Server) handleListDrivers(w http.ResponseWriter, r *http.Request) {
+	type driverInfo struct {
+		Name         string                     `json:"name"`
+		Capabilities drivers.EngineCapabilities `json:"capabilities"`
+	}
+	all := drivers.All()
+	items := make([]driverInfo, 0, len(all))
+	for _, d := range all {
+		items = append(items, driverInfo{Name: d.Name(), Capabilities: d.Capabilities()})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
@@ -1701,8 +1716,11 @@ type createBenchmarkRequest struct {
 	LMEvalCachePVC string                 `json:"lmEvalCachePVC,omitempty"`
 	CacheRef       *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
 	IncludePerf    *bool                  `json:"includePerf,omitempty"`
-	Schedule       string                 `json:"schedule,omitempty"`
-	HistoryLimit   *int32                 `json:"historyLimit,omitempty"`
+	Schedule       string                          `json:"schedule,omitempty"`
+	HistoryLimit   *int32                          `json:"historyLimit,omitempty"`
+	KVCache        *v1alpha1.BenchmarkKVCacheSpec  `json:"kvCache,omitempty"`
+	Workload       *v1alpha1.BenchmarkWorkloadSpec `json:"workload,omitempty"`
+	Runner         *v1alpha1.BenchmarkRunnerSpec   `json:"runner,omitempty"`
 }
 
 func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
@@ -1744,6 +1762,9 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			Tag:          req.Tag,
 			Schedule:     strings.TrimSpace(req.Schedule),
 			HistoryLimit: req.HistoryLimit,
+			KVCache:      req.KVCache,
+			Workload:     req.Workload,
+			Runner:       req.Runner,
 		},
 	}
 	if len(req.Concurrency) > 0 || req.PromptTokens > 0 || req.OutputTokens > 0 || req.ReqsPerLevel > 0 || req.DomainSplitC1 || req.IncludeReasoningC1 || req.ScrapeMTPMetrics != nil {
