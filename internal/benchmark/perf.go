@@ -92,6 +92,7 @@ func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkP
 		res.DomainC1 = runDomainSplitC1(ctx, cli, target, outputTokens, spec.IncludeReasoningC1)
 	}
 
+	var lastErr error
 	for idx, c := range concurrency {
 		if c < 1 {
 			c = 1
@@ -105,7 +106,10 @@ func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkP
 			totalReqs = c
 		}
 
-		lvl := runConcurrencyLevel(ctx, cli, target, prompt, outputTokens, c, totalReqs)
+		lvl, lvlErr := runConcurrencyLevel(ctx, cli, target, prompt, outputTokens, c, totalReqs)
+		if lvlErr != nil {
+			lastErr = lvlErr
+		}
 		res.Levels = append(res.Levels, lvl)
 
 		if idx == 0 || c == 1 {
@@ -131,6 +135,9 @@ func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkP
 		}
 	}
 	if allFailed {
+		if lastErr != nil {
+			return res, fmt.Errorf("all performance benchmark requests failed (%v)", lastErr)
+		}
 		return res, fmt.Errorf("all performance benchmark requests failed")
 	}
 
@@ -147,7 +154,7 @@ func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkP
 	return res, nil
 }
 
-func runConcurrencyLevel(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, maxTokens, conc, totalReqs int) v1alpha1.BenchmarkConcurrencyLevel {
+func runConcurrencyLevel(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, maxTokens, conc, totalReqs int) (v1alpha1.BenchmarkConcurrencyLevel, error) {
 	jobs := make(chan int, totalReqs)
 	for i := 0; i < totalReqs; i++ {
 		jobs <- i
@@ -179,9 +186,15 @@ func runConcurrencyLevel(ctx context.Context, cli *http.Client, target TargetCon
 
 	var ttfts, tpots, singleRates []float64
 	var totalTokens, completed, errs int
+	var lastErr error
 	for _, r := range results {
 		if r.err != nil || r.outputTokens == 0 {
 			errs++
+			if r.err != nil {
+				lastErr = r.err
+			} else if lastErr == nil {
+				lastErr = fmt.Errorf("empty completion (0 output tokens)")
+			}
 			continue
 		}
 		completed++
@@ -211,7 +224,7 @@ func runConcurrencyLevel(ctx context.Context, cli *http.Client, target TargetCon
 		TPOTP50Ms:           round2(percentile(tpots, 50)),
 		Completed:           completed,
 		Errors:              errs,
-	}
+	}, lastErr
 }
 
 func runStreamingChat(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, maxTokens int) streamMetrics {

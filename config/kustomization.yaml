@@ -3,5 +3,8 @@ kind: Kustomization
 resources:
   - crd/kubeocto.io_modelservers.yaml
   - crd/kubeocto.io_models.yaml
+  - crd/kubeocto.io_modelcaches.yaml
   - crd/kubeocto.io_modelbenchmarks.yaml
+  - crd/kubeocto.io_modeloptimizations.yaml
+  - crd/kubeocto.io_modelendpoints.yaml
   - deploy

@@ -6,7 +6,7 @@
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.4 \
+  --version 0.3.5 \
   --namespace kubeocto-system \
   --create-namespace
 ```
@@ -38,6 +38,8 @@ helm upgrade --install kubeocto ./charts/kubeocto \
 | `ui.enabled` | `true` | Enable the embedded Web UI & REST API server (`--ui-bind-address=:8090`) |
 | `ui.port` | `8090` | Port for the embedded Web UI `Service` (`kubeocto-ui`) |
 | `ui.auth.mode` | `none` | Optional UI/API auth: `none`, `token` (Bearer tokens from `ui.auth.existingSecret`), or `proxy` (`X-Forwarded-User` / `X-Forwarded-Role`) |
+| `artifacts.cosi.enabled` | `false` | Provision a Kubernetes COSI `BucketClaim` + `BucketAccess` (`objectstorage.k8s.io/v1alpha1`) for automatic JSON + HTML benchmark report offload (`v0.3.5`) |
+| `artifacts.s3.enabled` | `false` | Configure a static S3-compatible default bucket (`endpoint`, `bucket`, `prefix`, `existingSecret`, `autoUpload`) for benchmark report offload (`v0.3.5`) |
 | `resources` | `20m/32Mi` req, `200m/128Mi` lim | Container resources |
 
 ### Exposing the Web UI
@@ -80,8 +82,8 @@ KubeOcto communicates with oMLX over standard HTTP — no agent or `kubeconfig` 
 
 ```bash
 # Build for amd64 (default) or arm64
-make docker-build IMG=registry.example.com/kubeocto:v0.3.4 PLATFORM=linux/amd64
-docker push registry.example.com/kubeocto:v0.3.4
+make docker-build IMG=registry.example.com/kubeocto:v0.3.5 PLATFORM=linux/amd64
+docker push registry.example.com/kubeocto:v0.3.5
 ```
 
 ---
@@ -89,7 +91,8 @@ docker push registry.example.com/kubeocto:v0.3.4
 ## 4. Security & RBAC
 
 The controller runs as non-root (`65532:65532`) on `gcr.io/distroless/static:nonroot` with `readOnlyRootFilesystem: true` and all Linux capabilities dropped. Its ClusterRole grants:
-- `kubeocto.io`: `modelservers`, `models`, `models/scale`, `modelcaches`, `modelbenchmarks` (+ `/status`, `/finalizers`)
+- `kubeocto.io`: `modelservers`, `models`, `models/scale`, `modelcaches`, `modelbenchmarks`, `modeloptimizations`, `modelendpoints` (+ `/status`, `/finalizers`)
+- `gateway.networking.k8s.io`: `httproutes` (optional, for `ModelEndpoint` Gateway API adapter)
 - `apps`: `deployments`, `replicasets`
 - `""` (core):
   - `nodes`, `secrets` (read-only; UI exposes only Secret names and keys, never values)

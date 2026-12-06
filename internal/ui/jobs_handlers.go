@@ -375,8 +375,14 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 					lines = append(lines, fmt.Sprintf("Efficiency: %.3f J/tok | $%.3f / 1M output tokens", wl.EnergyJPerToken, wl.CostPer1MTokensUSD))
 				}
 			}
-			if art := mb.Status.Artifacts; art != nil && art.RawResultsURI != "" {
-				lines = append(lines, "", "--- Offloaded S3 Artifacts ---", "Raw Results: "+art.RawResultsURI)
+			if art := mb.Status.Artifacts; art != nil && (art.RawResultsURI != "" || art.ReportURI != "") {
+				lines = append(lines, "", "--- Offloaded S3 Artifacts ---")
+				if art.RawResultsURI != "" {
+					lines = append(lines, "Raw Results: "+art.RawResultsURI)
+				}
+				if art.ReportURI != "" {
+					lines = append(lines, "HTML Report: "+art.ReportURI)
+				}
 			}
 			if q := mb.Status.Quality; q != nil && q.TotalCount > 0 {
 				lines = append(lines, "", "--- Quality Evaluation ---")

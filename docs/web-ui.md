@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.4`)
+# KubeOcto Web UI & REST API (`v0.3.5`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -6,10 +6,11 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 
 ## Key UI Features
 
-### 1. Collapsible Sidebar & Dark-First Fleet Overview
-- **Grouped Left Sidebar (`v0.3.3`):** Collapsible navigation organized into **Fleet** (`Models`, `Servers`, `Cache Volumes`), **Test & Tune** (`Playground`, `Benchmarks`), and **System** (`Jobs`, `Activity & Diagnostics`).
-- **Right Slide-Over Drawers & Silhouette Icons:** All create/action forms (**Deploy Model**, **Add Server**, **Run Benchmark**, **Allocate Cache Volume**) open as full-height right slide-over drawers with full-height YAML editors and backdrop/Escape dismissal; all in-table row actions use compact silhouette SVG icon buttons.
-- **Dark mode by default** with a persistent Light/Dark toggle (`localStorage`), namespace switcher, engine/server filters, and non-destructive 10s auto-refresh.
+### 1. Overview Homepage, Full-Width Top Bar & Collapsible Sidebar (`v0.3.5`)
+- **Dedicated Overview (Home) View (`v0.3.5`):** Landing dashboard featuring clickable **Fleet KPIs** (`Servers Online`, `Models Ready`, `Active Jobs & Sweeps`, `Smoke & Reports`), **Quick Actions**, **Active & Latest Jobs / Benchmarks / Optimizations**, **Fleet Servers** capacity tiles, and **Recent Activity** — keeping all sub-pages (`Models`, `Servers`, `Benchmarks`, `Optimize`, `Endpoints`, `Jobs`) clean and KPI-free.
+- **Full-Width Static Top Bar & Collapsible Sidebar (`v0.3.5`):** Sticky top bar with KubeOcto logo, namespace switcher, refresh, and theme toggle; collapsible sidebar underneath organized into **Overview**, **Fleet** (`Models`, `Servers`, `Cache Volumes`, `Endpoints`), **Test & Tune** (`Playground`, `Benchmarks`, `Optimize`), and **System** (`Jobs`, `Activity & Diagnostics`).
+- **Right Slide-Over Drawers & Silhouette Icons:** All create/action forms open as right slide-over drawers with backdrop/Escape dismissal; all in-table row actions use compact silhouette SVG icon buttons.
+- **Dark mode by default** with a persistent Light/Dark toggle (`localStorage`) and non-destructive 10s auto-refresh.
 
 ### 2. Full Server CRUD (`+ Add Server` & Server Drawer)
 - Register **Apple Silicon (oMLX)** servers (endpoint URL, Secret picker showing names/keys only, `discoverModels` toggle) or **Kubernetes GPU** nodes (cluster Node picker, `runtimeClassName`, `defaultHostNetwork`).
@@ -35,8 +36,8 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 
 ### 6. Suite-Aware Model Benchmarking & Comparison (`Benchmarks` Tab — `v0.3.4`)
 - **Suite-Aware Adaptive Saved Results Table (`v0.3.4`):** Filter persisted `ModelBenchmark` runs with live-counted suite pills — **`All`** (compact suite-adaptive Key Metrics chip strip with zero empty `—` columns), **`Perf & Quality`** (classic scannable `Quality | Decode (c=1) | Peak (t/s) | TTFT p50/p95 | Efficiency` columns with category mini-bars), **`KV-Cache Tiers`** (`Avg Speedup | Prefill Saved | Warm TTFT by Context | Peak Retrieval`), **`Workloads / SLO`** (`SLO Goodput | SLO Met % | Succeeded | TTFT & TPOT p50/p95 | Energy/Cost`), and **`Scheduled`** (`Cron (UTC) | Completed Runs | Next Scheduled Run`) — plus hardware/search filtering, **Select All**, and **Delete Selected (N)** bulk cleanup. Deleting a running benchmark immediately cancels in-flight HTTP sweeps and terminates owned Jobs.
-- **Run Benchmark Drawer:** Pick any model/server, suite preset (`Standard`, `Deep` 7-category 50-case suite, `Field Report`, `Full Qualification`, `KV-Cache Tiers`, `Realistic Workload & SLO Goodput`, `Official lm-eval`, `Quick Sanity`, `Perf Only`, `Quality Only`), optional cron `schedule` & `historyLimit`, concurrency levels, and categories — with automatic auth reuse from `Model/smokeTest` or `ModelServer` and a `>= 2048`-token reasoning budget floor.
-- **Adaptive Benchmark Inspector Drawer:** Clicking any run opens suite-matched KPI cards and detailed breakdowns (KV-Cache per-context cold vs. warm table, Workload/SLO TTFT/TPOT/Energy/Cost grid, Concurrency scaling bars, Quality categories, and S3 artifact URIs).
+- **Run Benchmark Drawer:** Pick any model/server, categorized `<optgroup>` Suite Presets (**Performance & Quality**, **KV-Cache & Storage Tiers**, **Workloads & SLO Goodput**, **External Harness (K8s Job)**), optional cron `schedule` & `historyLimit`, and an **Upload JSON & HTML Report to S3 / COSI** section (auto-checked when cluster COSI/S3 default is configured, with optional per-run COSI `BucketInfo` or S3 Secret override).
+- **Adaptive Benchmark Inspector Drawer:** Clicking any run opens suite-matched KPI cards, detailed breakdowns, S3 artifact URIs (`results.json` & `report.html`), and one-click **Open HTML Report ↗** / **Download JSON** buttons.
 - **Suite-Aware Side-by-Side Compare View:** Select 2+ completed runs to compare them:
   - **KV-Cache Tier Comparison (`v0.3.4`):** Automatically renders horizontal TTFT comparison bars at the largest context length, a winner badge, and a context-by-context warm TTFT / speedup / retrieval matrix when comparing 2+ KV-Cache runs.
   - **Workload / SLO Comparison (`v0.3.4`):** Automatically renders a side-by-side SLO Goodput, SLO Met %, TTFT/TPOT p50/p95, and Energy/Cost matrix with winner highlights when comparing 2+ Workload runs.
@@ -58,6 +59,10 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 ### 10. Diagnostics, Support Bundle & Optional UI Auth (`Activity & Diagnostics` — `v0.3.3`)
 - **Sanitized Support Bundle:** One-click `.tar.gz` export (`GET /api/v1/support-bundle`) containing CRDs, K8s events, and telemetry with sensitive env vars redacted to `[REDACTED]`.
 - **Optional UI Auth / RBAC:** Supports `--ui-auth-mode=none|token|proxy` enforcing `viewer` (read-only) vs. `admin` (mutating) roles, with live identity status in **Activity & Diagnostics**.
+
+### 11. Automated Parameter Optimization & Logical Endpoints (`v0.3.5`)
+- **Test & Tune → Optimize (`ModelOptimization`):** Auto-adapts search space fields for Kubernetes GPU models (auto-prefilling `gpuMemoryUtilization` & `maxNumSeqs` from existing args) vs. Apple Silicon **oMLX** models (`maxContextWindow`, `enableThinking`, `qwen4PleSSDOffload`, `temperature`), shows trial progress, constraint pass/fail badges, Pareto badges, and one-click **Apply** to promote the winning trial as a new `Model` revision.
+- **Fleet → Endpoints (`ModelEndpoint`):** Create logical aliases backed by weighted healthy `Model`s + fallbacks, inspect resolved backend health, and copy generated LiteLLM router YAML or Gateway API `HTTPRoute` status.
 
 ---
 
@@ -91,7 +96,14 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `GET /api/v1/activity/logs` | Fetch pod container logs, Kubernetes events, and conditions for a `Model` or `ModelServer` |
 | `GET /api/v1/benchmarks` | List persisted `ModelBenchmark` runs |
 | `POST /api/v1/benchmarks` | Create a new `ModelBenchmark` CR (supports `kvCache`, `workload`, `runner`, `artifacts`, `schedule` cron & `historyLimit`) |
+| `GET /api/v1/benchmarks/{ns}/{name}/report` | Download/view self-contained HTML (`?format=html`) or JSON (`?format=json`) benchmark report (`v0.3.5`) |
 | `DELETE /api/v1/benchmarks/{ns}/{name}` | Delete a saved `ModelBenchmark` CR |
+| `GET /api/v1/artifacts/config` | Active cluster-wide COSI / S3 default artifact upload configuration (`v0.3.5`, credentials never returned) |
+| `GET/POST /api/v1/optimizations` | List or start `ModelOptimization` sweeps (`v0.3.5`) |
+| `POST /api/v1/optimizations/{ns}/{name}/apply` | Apply a completed optimization trial as a new `Model` revision (`v0.3.5`) |
+| `DELETE /api/v1/optimizations/{ns}/{name}` | Delete a `ModelOptimization` CR (`v0.3.5`) |
+| `GET/POST /api/v1/endpoints` | List or create `ModelEndpoint` routing CRs (`v0.3.5`) |
+| `DELETE /api/v1/endpoints/{ns}/{name}` | Delete a `ModelEndpoint` CR (`v0.3.5`) |
 | `GET /api/v1/jobs` | List KubeOcto `batch/v1` Jobs and in-process `ModelBenchmark` runs |
 | `GET /api/v1/jobs/{ns}/{name}/logs` | Fetch multi-container timestamped logs (or in-process execution trace) and structured K8s events |
 | `POST /api/v1/jobs/{ns}/{name}/stop` | Stop a running K8s Job or cancel an active in-process benchmark (`admin`) |

@@ -1,6 +1,6 @@
 # KubeOcto CRD Reference (`kubeocto.io/v1alpha1`)
 
-KubeOcto defines four namespaced Custom Resource Definitions: **`ModelServer`** (`msrv`), **`Model`** (`mdl`), **`ModelCache`** (`mcache`), and **`ModelBenchmark`** (`mbench`).
+KubeOcto defines six namespaced Custom Resource Definitions: **`ModelServer`** (`msrv`), **`Model`** (`mdl`), **`ModelCache`** (`mcache`), **`ModelBenchmark`** (`mbench`), **`ModelOptimization`** (`mopt`), and **`ModelEndpoint`** (`mep`).
 
 ---
 
@@ -279,4 +279,63 @@ Results are persisted in `status.workload`.
 ## 9. Pluggable Runner Contract & S3 Artifact Offload (`v0.3.4`)
 
 - **Pluggable Runner (`suite: custom-runner`):** Configure `spec.runner` (`image`, `command`, `args`, `env`, `serviceAccountName`) to run any external benchmark harness (e.g., `vllm bench`, `genai-perf`, `guidellm`) as a managed Kubernetes Job labeled `kubeocto.io/job-kind: benchmark-runner`. KubeOcto injects `KUBEOCTO_MODEL_ENDPOINT`, `KUBEOCTO_MODEL_ID`, `KUBEOCTO_BENCHMARK_NAME`, and optional bearer auth, and parses `KUBEOCTO_RESULT_START ... KUBEOCTO_RESULT_END` JSON summaries from container logs.
-- **S3 Artifact Offload (`spec.artifacts`):** Configure `bucket`, `prefix`, `endpoint` (optional S3-compatible URL), `region`, and `credentialsSecretRef` (`accessKeyId`, `secretAccessKey`) to upload raw benchmark JSON reports via zero-dependency AWS SigV4; the uploaded URI is recorded in `status.artifacts.rawResultsURI`.
+- **S3 / Kubernetes COSI Artifact Offload (`spec.runner.artifactUpload`):** Configure `bucket`, `prefix`, `endpoint`, `region`, and `credentialsSecretRef` — or point at a standard Kubernetes **COSI (`objectstorage.k8s.io/v1alpha1`) `BucketInfo` Secret** (which auto-fills endpoint, bucket, region, and keys). KubeOcto uploads both `<ns>/<name>/results.json` (`status.artifacts.rawResultsURI`) and a self-contained HTML report `<ns>/<name>/report.html` (`status.artifacts.reportURI`) via zero-dependency AWS SigV4.
+
+---
+
+## 10. `ModelOptimization` (`modeloptimizations.kubeocto.io`, `mopt`, `v0.3.5`)
+
+Automates bounded parameter sweeps across **Kubernetes GPU models** (using isolated trial `Model`/Deployments with auto-tolerated node taints and isolated `18000+` ports) or **Apple Silicon oMLX models** (snapshotting and restoring `spec.omlx.settings` automatically), evaluates constraints and Pareto optimality, and promotes the approved winner as a tracked `Model` revision:
+
+```yaml
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelOptimization
+metadata:
+  name: opt-qwen4
+  namespace: models
+spec:
+  modelRef: qwen4-35b-a3b
+  objective: maximize-throughput   # maximize-throughput | minimize-ttft | maximize-goodput
+  benchmarkSuite: quick
+  autoApply: false                 # require manual approval by default
+  constraints:
+    maxTTFTP95Ms: 1500
+    minQualityScore: 85
+  searchSpace:
+    # Kubernetes GPU dimensions:
+    gpuMemoryUtilization: ["0.85", "0.92"]
+    maxNumSeqs: [32, 64]
+    kvCacheDtype: ["auto", "fp8"]
+    # Or Apple Silicon oMLX dimensions:
+    # maxContextWindow: [16384, 32768]
+    # enableThinking: [true, false]
+    # qwen4PleSSDOffload: [false, true]
+    maxTrials: 4
+```
+
+---
+
+## 11. `ModelEndpoint` (`modelendpoints.kubeocto.io`, `mep`, `v0.3.5`)
+
+Maps a logical model alias (e.g. `octo/chat-large`) to weighted healthy `Model` backends and fallbacks, reconciling **LiteLLM router `ConfigMap`s** and/or **Gateway API `HTTPRoute`s** while keeping KubeOcto strictly in the control plane:
+
+```yaml
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelEndpoint
+metadata:
+  name: chat-large
+  namespace: models
+spec:
+  logicalName: octo/chat-large
+  adapter: litellm                 # litellm | gateway-api | both
+  backends:
+    - modelRef: qwen4-35b-a3b
+      weight: 70
+      priority: 1
+    - modelRef: mac-qwen3-8b
+      weight: 100
+      priority: 2
+      fallback: true
+  litellm:
+    routerStrategy: latency-based-routing
+```

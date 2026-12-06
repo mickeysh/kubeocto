@@ -15,6 +15,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/artifacts"
 	"github.com/kubeocto/kubeocto/internal/controller"
 	"github.com/kubeocto/kubeocto/internal/telemetry"
 	"github.com/kubeocto/kubeocto/internal/ui"
@@ -48,6 +49,7 @@ func main() {
 	var uiViewerToken string
 	var uiProxyUserHeader string
 	var uiProxyRoleHeader string
+	var defaultS3 artifacts.DefaultS3Options
 
 	flag.StringVar(&mode, "mode", defaultMode, "Process execution mode: all (operator+api/ui), operator (reconcilers only), or api (REST API + Web UI only).")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
@@ -59,6 +61,14 @@ func main() {
 	flag.StringVar(&uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only) role when --ui-auth-mode=token.")
 	flag.StringVar(&uiProxyUserHeader, "ui-proxy-user-header", envOrDefault("KUBEOCTO_UI_PROXY_USER_HEADER", "X-Forwarded-User"), "HTTP header containing authenticated username when --ui-auth-mode=proxy.")
 	flag.StringVar(&uiProxyRoleHeader, "ui-proxy-role-header", envOrDefault("KUBEOCTO_UI_PROXY_ROLE_HEADER", "X-Forwarded-Role"), "HTTP header containing role (admin|viewer) when --ui-auth-mode=proxy.")
+	flag.StringVar(&defaultS3.SecretName, "default-s3-secret", os.Getenv("KUBEOCTO_DEFAULT_S3_SECRET"), "Optional default COSI BucketInfo or S3 credentials Secret name for benchmark report uploads.")
+	flag.StringVar(&defaultS3.SecretNamespace, "default-s3-secret-namespace", envOrDefault("KUBEOCTO_DEFAULT_S3_SECRET_NAMESPACE", envOrDefault("POD_NAMESPACE", "kubeocto-system")), "Namespace containing --default-s3-secret.")
+	flag.StringVar(&defaultS3.Endpoint, "default-s3-endpoint", os.Getenv("KUBEOCTO_DEFAULT_S3_ENDPOINT"), "Optional default S3 endpoint URL (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
+	flag.StringVar(&defaultS3.Bucket, "default-s3-bucket", os.Getenv("KUBEOCTO_DEFAULT_S3_BUCKET"), "Optional default S3 bucket name (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
+	flag.StringVar(&defaultS3.Prefix, "default-s3-prefix", envOrDefault("KUBEOCTO_DEFAULT_S3_PREFIX", "benchmarks"), "Default key prefix for uploaded benchmark reports.")
+	flag.StringVar(&defaultS3.Region, "default-s3-region", os.Getenv("KUBEOCTO_DEFAULT_S3_REGION"), "Optional default S3 region.")
+	flag.BoolVar(&defaultS3.InsecureSkipVerify, "default-s3-insecure", os.Getenv("KUBEOCTO_DEFAULT_S3_INSECURE") == "true", "Skip TLS verification when uploading to default S3 endpoint.")
+	flag.BoolVar(&defaultS3.AutoUpload, "default-s3-auto-upload", os.Getenv("KUBEOCTO_DEFAULT_S3_AUTO_UPLOAD") == "true", "Automatically upload JSON & HTML reports for all completed benchmarks when default S3/COSI is configured.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -120,6 +130,7 @@ func main() {
 			Client:     mgr.GetClient(),
 			Scheme:     mgr.GetScheme(),
 			KubeClient: kubeClient,
+			DefaultS3:  defaultS3,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "ModelBenchmark")
 			os.Exit(1)
@@ -133,6 +144,22 @@ func main() {
 			setupLog.Error(err, "unable to create controller", "controller", "ModelCache")
 			os.Exit(1)
 		}
+
+		if err := (&controller.ModelOptimizationReconciler{
+			Client: mgr.GetClient(),
+			Scheme: mgr.GetScheme(),
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "ModelOptimization")
+			os.Exit(1)
+		}
+
+		if err := (&controller.ModelEndpointReconciler{
+			Client: mgr.GetClient(),
+			Scheme: mgr.GetScheme(),
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "ModelEndpoint")
+			os.Exit(1)
+		}
 	}
 
 	telemetryCollector := telemetry.NewCollector(mgr.GetClient())
@@ -144,10 +171,11 @@ func main() {
 	if runAPI {
 		if err := mgr.Add(&ui.Server{
 			Addr:       uiAddr,
-			Version:    "v0.3.4",
+			Version:    "v0.3.5",
 			Client:     mgr.GetClient(),
 			KubeClient: kubeClient,
 			Telemetry:  telemetryCollector,
+			DefaultS3:  defaultS3,
 			Auth: ui.AuthConfig{
 				Mode:            uiAuthMode,
 				AdminToken:      uiAdminToken,

@@ -27,6 +27,7 @@ import (
 	sigyaml "sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/artifacts"
 	"github.com/kubeocto/kubeocto/internal/drivers"
 	"github.com/kubeocto/kubeocto/internal/omlx"
 	"github.com/kubeocto/kubeocto/internal/smoke"
@@ -43,6 +44,7 @@ type Server struct {
 	Client     client.Client
 	KubeClient kubernetes.Interface
 	Telemetry  *telemetry.Collector
+	DefaultS3  artifacts.DefaultS3Options
 	Auth       AuthConfig
 }
 
@@ -83,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/drivers", s.handleListDrivers)
+	mux.HandleFunc("GET /api/v1/artifacts/config", s.handleArtifactsConfig)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	mux.HandleFunc("GET /api/v1/support-bundle", s.handleSupportBundle)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
@@ -121,7 +124,17 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/benchmarks", s.handleListBenchmarks)
 	mux.HandleFunc("POST /api/v1/benchmarks", s.handleCreateBenchmark)
+	mux.HandleFunc("GET /api/v1/benchmarks/{ns}/{name}/report", s.handleBenchmarkReport)
 	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)
+
+	mux.HandleFunc("GET /api/v1/optimizations", s.handleListOptimizations)
+	mux.HandleFunc("POST /api/v1/optimizations", s.handleCreateOptimization)
+	mux.HandleFunc("POST /api/v1/optimizations/{ns}/{name}/apply", s.handleApplyOptimization)
+	mux.HandleFunc("DELETE /api/v1/optimizations/{ns}/{name}", s.handleDeleteOptimization)
+
+	mux.HandleFunc("GET /api/v1/endpoints", s.handleListEndpoints)
+	mux.HandleFunc("POST /api/v1/endpoints", s.handleCreateEndpoint)
+	mux.HandleFunc("DELETE /api/v1/endpoints/{ns}/{name}", s.handleDeleteEndpoint)
 
 	mux.HandleFunc("GET /api/v1/storageclasses", s.handleListStorageClasses)
 	mux.HandleFunc("GET /api/v1/caches", s.handleListCaches)
@@ -1865,6 +1878,75 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, b)
+}
+
+func (s *Server) handleArtifactsConfig(w http.ResponseWriter, r *http.Request) {
+	cfg := s.DefaultS3
+	resp := map[string]any{
+		"configured":      cfg.Enabled(),
+		"mode":            "none",
+		"secretName":      cfg.SecretName,
+		"secretNamespace": cfg.SecretNamespace,
+		"endpoint":        cfg.Endpoint,
+		"bucket":          cfg.Bucket,
+		"prefix":          cfg.Prefix,
+		"region":          cfg.Region,
+		"autoUpload":      cfg.AutoUpload,
+	}
+	if cfg.Enabled() {
+		mode := "s3"
+		if cfg.SecretName != "" {
+			ns := cfg.SecretNamespace
+			if ns == "" {
+				ns = "kubeocto-system"
+			}
+			var sec corev1.Secret
+			if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: cfg.SecretName}, &sec); err == nil {
+				if _, isCosi := sec.Data["BucketInfo"]; isCosi {
+					mode = "cosi"
+				}
+				merged := artifacts.ParseSecretToS3Config(sec.Data, artifacts.S3Config{
+					Endpoint: cfg.Endpoint,
+					Bucket:   cfg.Bucket,
+					Prefix:   cfg.Prefix,
+					Region:   cfg.Region,
+				})
+				resp["endpoint"] = merged.Endpoint
+				resp["bucket"] = merged.Bucket
+				resp["region"] = merged.Region
+			}
+		}
+		resp["mode"] = mode
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleBenchmarkReport(w http.ResponseWriter, r *http.Request) {
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	var b v1alpha1.ModelBenchmark
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: name}, &b); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "json" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-results.json"`, name))
+		w.WriteHeader(http.StatusOK)
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]any{
+			"benchmark": b.Name,
+			"namespace": b.Namespace,
+			"model":     b.Spec.ModelRef,
+			"suite":     b.Spec.Suite,
+			"status":    b.Status,
+		})
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(artifacts.RenderHTMLReport(&b))
 }
 
 func (s *Server) handleDeleteBenchmark(w http.ResponseWriter, r *http.Request) {

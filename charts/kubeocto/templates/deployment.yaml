@@ -54,6 +54,29 @@ spec:
             {{- else }}
             - --ui-bind-address=0
             {{- end }}
+            {{- if .Values.artifacts.cosi.enabled }}
+            - --default-s3-secret={{ .Values.artifacts.cosi.secretName | default "kubeocto-benchmarks-cosi" }}
+            - --default-s3-secret-namespace={{ .Release.Namespace }}
+            - --default-s3-prefix={{ .Values.artifacts.cosi.prefix | default "benchmarks" }}
+            - --default-s3-auto-upload={{ .Values.artifacts.cosi.autoUpload | default false }}
+            {{- else if .Values.artifacts.s3.enabled }}
+            {{- if .Values.artifacts.s3.existingSecret }}
+            - --default-s3-secret={{ .Values.artifacts.s3.existingSecret }}
+            - --default-s3-secret-namespace={{ .Release.Namespace }}
+            {{- end }}
+            {{- if .Values.artifacts.s3.endpoint }}
+            - --default-s3-endpoint={{ .Values.artifacts.s3.endpoint }}
+            {{- end }}
+            {{- if .Values.artifacts.s3.bucket }}
+            - --default-s3-bucket={{ .Values.artifacts.s3.bucket }}
+            {{- end }}
+            - --default-s3-prefix={{ .Values.artifacts.s3.prefix | default "benchmarks" }}
+            {{- if .Values.artifacts.s3.region }}
+            - --default-s3-region={{ .Values.artifacts.s3.region }}
+            {{- end }}
+            - --default-s3-insecure={{ .Values.artifacts.s3.insecureSkipVerify | default false }}
+            - --default-s3-auto-upload={{ .Values.artifacts.s3.autoUpload | default false }}
+            {{- end }}
             {{- range .Values.extraArgs }}
             - {{ . | quote }}
             {{- end }}
