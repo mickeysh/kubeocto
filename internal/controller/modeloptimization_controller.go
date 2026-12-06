@@ -334,28 +334,33 @@ func (r *ModelOptimizationReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
-	// Initialize trial matrix and kick off sequential isolated runner
-	matrix := BuildTrialMatrix(opt.Spec.SearchSpace)
-	if len(matrix) == 0 {
-		opt.Status.Phase = "Failed"
-		opt.Status.Message = "empty searchSpace"
-		_ = r.Status().Update(ctx, &opt)
-		return ctrl.Result{}, nil
-	}
+	// If resuming after a controller restart, preserve completed trial results instead of resetting to trial 0.
+	if opt.Status.Phase != "Running" || len(opt.Status.Trials) == 0 {
+		matrix := BuildTrialMatrix(opt.Spec.SearchSpace)
+		if len(matrix) == 0 {
+			opt.Status.Phase = "Failed"
+			opt.Status.Message = "empty searchSpace"
+			_ = r.Status().Update(ctx, &opt)
+			return ctrl.Result{}, nil
+		}
 
-	now := metav1.Now()
-	trials := make([]v1alpha1.OptimizationTrialResult, len(matrix))
-	for i, p := range matrix {
-		trials[i] = v1alpha1.OptimizationTrialResult{Index: i, Params: p, Phase: "Pending"}
-	}
-	opt.Status.Phase = "Running"
-	opt.Status.CurrentTrial = 0
-	opt.Status.TotalTrials = len(trials)
-	opt.Status.Trials = trials
-	opt.Status.StartedAt = &now
-	opt.Status.Message = fmt.Sprintf("starting %d isolated trial(s) for Model/%s", len(trials), opt.Spec.ModelRef)
-	if err := r.Status().Update(ctx, &opt); err != nil {
-		return ctrl.Result{}, err
+		now := metav1.Now()
+		trials := make([]v1alpha1.OptimizationTrialResult, len(matrix))
+		for i, p := range matrix {
+			trials[i] = v1alpha1.OptimizationTrialResult{Index: i, Params: p, Phase: "Pending"}
+		}
+		opt.Status.Phase = "Running"
+		opt.Status.CurrentTrial = 0
+		opt.Status.TotalTrials = len(trials)
+		opt.Status.Trials = trials
+		opt.Status.StartedAt = &now
+		opt.Status.Message = fmt.Sprintf("starting %d isolated trial(s) for Model/%s", len(trials), opt.Spec.ModelRef)
+		if err := r.Status().Update(ctx, &opt); err != nil {
+			return ctrl.Result{}, err
+		}
+	} else {
+		opt.Status.Message = fmt.Sprintf("resuming optimization sweep for Model/%s", opt.Spec.ModelRef)
+		_ = r.Status().Update(ctx, &opt)
 	}
 
 	runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
@@ -401,10 +406,17 @@ func (r *ModelOptimizationReconciler) runOptimizationSweep(ctx context.Context, 
 		return
 	}
 
+	// Clean up any orphaned trial Models from an interrupted run before starting/resuming.
+	r.cleanupOrphanTrialModels(ctx, opt.Namespace, opt.Name)
+	defer r.cleanupOrphanTrialModels(context.Background(), opt.Namespace, opt.Name)
+
 	trials := opt.Status.Trials
 	for i := range trials {
 		if ctx.Err() != nil {
 			return
+		}
+		if trials[i].Phase == "Succeeded" || trials[i].Phase == "Failed" {
+			continue
 		}
 		trials[i].Phase = "Running"
 		r.saveTrials(nn, i, trials, fmt.Sprintf("running isolated trial %d/%d", i+1, len(trials)))
@@ -575,6 +587,9 @@ func (r *ModelOptimizationReconciler) runOmlxOptimizationSweep(
 	for i := range trials {
 		if ctx.Err() != nil {
 			return
+		}
+		if trials[i].Phase == "Succeeded" || trials[i].Phase == "Failed" {
+			continue
 		}
 		trials[i].Phase = "Running"
 		r.saveTrials(nn, i, trials, fmt.Sprintf("running oMLX trial %d/%d", i+1, len(trials)))
@@ -753,6 +768,21 @@ func (r *ModelOptimizationReconciler) failOpt(nn types.NamespacedName, msg strin
 	latest.Status.Phase = "Failed"
 	latest.Status.Message = msg
 	_ = r.Status().Update(context.Background(), &latest)
+}
+
+func (r *ModelOptimizationReconciler) cleanupOrphanTrialModels(ctx context.Context, ns, optName string) {
+	var list v1alpha1.ModelList
+	if err := r.List(ctx, &list, client.InNamespace(ns), client.MatchingLabels{"kubeocto.io/optimization": optName}); err != nil {
+		return
+	}
+	if len(list.Items) == 0 {
+		return
+	}
+	for i := range list.Items {
+		_ = r.Delete(ctx, &list.Items[i])
+	}
+	// Give Kubernetes a brief window to start terminating orphaned trial pods so GPU memory frees up.
+	time.Sleep(3 * time.Second)
 }
 
 func (r *ModelOptimizationReconciler) injectNodeTolerations(ctx context.Context, ns, serverRef string, podSpec *corev1.PodSpec) {
