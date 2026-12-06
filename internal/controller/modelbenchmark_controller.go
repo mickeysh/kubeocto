@@ -311,13 +311,15 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 
 	// 5b. Execute Long-Context Cold-Prefill & Multi-Key Retrieval
 	if runLongCtx {
-		lcSpec := bench.Spec.LongContext
-		if lcSpec == nil {
-			lcSpec = &v1alpha1.BenchmarkLongContextSpec{
-				Enabled:      true,
-				TargetTokens: detectModelMaxContext(&mdl),
-				NumKeys:      3,
-			}
+		lcSpec, clamped := resolveLongContextSpec(bench.Spec.LongContext, &mdl)
+		if clamped {
+			log.FromContext(runCtx).Info("clamped longContext.targetTokens to model --max-model-len",
+				"benchmark", nn.String(),
+				"model", mdl.Name,
+				"requestedTokens", bench.Spec.LongContext.TargetTokens,
+				"clampedTokens", lcSpec.TargetTokens,
+				"maxModelLen", detectModelMaxModelLen(&mdl),
+			)
 		}
 		basePct := 5
 		if runPerf {
@@ -428,12 +430,10 @@ func detectModelConfigLabel(mdl *v1alpha1.Model) string {
 					}
 				}
 			}
-			if a == "--max-model-len" && i+1 < len(args) {
-				if n, err := strconv.Atoi(args[i+1]); err == nil && n >= 1024 {
-					parts = append(parts, fmt.Sprintf("%dK", n/1024))
-				}
-			}
 		}
+	}
+	if maxLen := detectModelMaxModelLen(mdl); maxLen >= 1024 {
+		parts = append(parts, fmt.Sprintf("%dK", maxLen/1024))
 	}
 	repo := strings.ToUpper(v1alpha1.DetectHFRepo(mdl) + " " + mdl.Spec.ModelID)
 	switch {
@@ -447,22 +447,90 @@ func detectModelConfigLabel(mdl *v1alpha1.Model) string {
 	return strings.Join(parts, " · ")
 }
 
-func detectModelMaxContext(mdl *v1alpha1.Model) int {
-	if mdl != nil && mdl.Spec.Kubernetes != nil && len(mdl.Spec.Kubernetes.Template.Spec.Containers) > 0 {
-		args := mdl.Spec.Kubernetes.Template.Spec.Containers[0].Args
-		for i, a := range args {
-			if a == "--max-model-len" && i+1 < len(args) {
-				if n, err := strconv.Atoi(args[i+1]); err == nil && n >= 4096 {
-					// Leave headroom for output tokens & prompt overhead
-					if n > 8192 {
-						return n - 4096
-					}
-					return n / 2
+// detectModelMaxModelLen parses --max-model-len from the model's container Command/Args.
+// Returns 0 if not explicitly configured.
+func detectModelMaxModelLen(mdl *v1alpha1.Model) int {
+	if mdl == nil || mdl.Spec.Kubernetes == nil || len(mdl.Spec.Kubernetes.Template.Spec.Containers) == 0 {
+		return 0
+	}
+	c := mdl.Spec.Kubernetes.Template.Spec.Containers[0]
+	for _, list := range [][]string{c.Command, c.Args} {
+		for i, a := range list {
+			if a == "--max-model-len" && i+1 < len(list) {
+				if n, err := strconv.Atoi(strings.TrimSpace(list[i+1])); err == nil && n > 0 {
+					return n
+				}
+			} else if strings.HasPrefix(a, "--max-model-len=") {
+				val := strings.TrimSpace(strings.TrimPrefix(a, "--max-model-len="))
+				if n, err := strconv.Atoi(val); err == nil && n > 0 {
+					return n
 				}
 			}
 		}
 	}
+	return 0
+}
+
+// safeLongContextLimit computes the maximum safe input prompt length given a model's
+// --max-model-len and reserved output tokens, leaving headroom for output & tokenizer variance.
+func safeLongContextLimit(maxModelLen, reservedOutputTokens int) int {
+	if maxModelLen <= 0 {
+		return 0
+	}
+	reserved := reservedOutputTokens
+	if reserved <= 0 {
+		reserved = 512
+	}
+	headroom := 4096
+	if reserved+2048 > headroom {
+		headroom = reserved + 2048
+	}
+	if maxModelLen > headroom*2 {
+		return maxModelLen - headroom
+	}
+	if maxModelLen > reserved+1024 {
+		return maxModelLen - reserved - 1024
+	}
+	if maxModelLen > 1024 {
+		return maxModelLen / 2
+	}
+	return maxModelLen
+}
+
+func detectModelMaxContext(mdl *v1alpha1.Model) int {
+	if maxLen := detectModelMaxModelLen(mdl); maxLen >= 4096 {
+		return safeLongContextLimit(maxLen, 0)
+	}
 	return 65536
+}
+
+// resolveLongContextSpec returns a copy of the BenchmarkLongContextSpec with TargetTokens
+// defaulted from or clamped to the target Model's --max-model-len (minus output/tokenizer headroom).
+// The boolean return is true if an explicitly requested TargetTokens was clamped down.
+func resolveLongContextSpec(spec *v1alpha1.BenchmarkLongContextSpec, mdl *v1alpha1.Model) (*v1alpha1.BenchmarkLongContextSpec, bool) {
+	if spec == nil {
+		return &v1alpha1.BenchmarkLongContextSpec{
+			Enabled:      true,
+			TargetTokens: detectModelMaxContext(mdl),
+			NumKeys:      3,
+		}, false
+	}
+	cp := *spec
+	maxLen := detectModelMaxModelLen(mdl)
+	limit := safeLongContextLimit(maxLen, cp.ReservedOutputTokens)
+	if cp.TargetTokens <= 0 {
+		if limit > 0 {
+			cp.TargetTokens = limit
+		} else {
+			cp.TargetTokens = 65536
+		}
+		return &cp, false
+	}
+	if limit > 0 && cp.TargetTokens > limit {
+		cp.TargetTokens = limit
+		return &cp, true
+	}
+	return &cp, false
 }
 
 func (r *ModelBenchmarkReconciler) detectHardwareLabel(ctx context.Context, srv *v1alpha1.ModelServer, mdl *v1alpha1.Model) string {
