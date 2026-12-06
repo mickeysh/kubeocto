@@ -538,7 +538,7 @@
         <div id="dmFormPane" style="display:flex; flex-direction:column; gap:12px;">
           <div class="grid-2">
             <button id="modeOmlx" class="btn btn-teal" onclick="setDeployMode('omlx')">Apple Silicon (oMLX)</button>
-            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">Kubernetes GPU (vLLM)</button>
+            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">Kubernetes GPU (vLLM / SGLang / NIM)</button>
           </div>
 
           <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
@@ -587,17 +587,26 @@
           </div>
 
           <div id="formK8s" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
-            <div class="grid-2">
+            <div class="grid-3">
+              <div class="field"><label>Engine</label>
+                <select id="k8sEngine" class="input mono" onchange="syncK8sEngineDefaults()">
+                  <option value="vllm" selected>vLLM</option>
+                  <option value="sglang">SGLang (native)</option>
+                  <option value="nim">NVIDIA NIM</option>
+                  <option value="container">Custom Container</option>
+                </select>
+              </div>
               <div class="field"><label>Resource Name</label><input id="k8sName" class="input mono" placeholder="my-vllm-model" /></div>
               <div class="field"><label>Served Model ID</label><input id="k8sModelId" class="input mono" placeholder="Qwen/Qwen3-8B" /></div>
             </div>
             <div class="grid-3">
-              <div class="field" style="grid-column: span 2;"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
+              <div class="field"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
               <div class="field"><label>Port / Mem</label><div style="display:flex; gap:6px;"><input id="k8sPort" class="input mono" type="number" value="8000" style="width:74px;" /><input id="k8sMem" class="input mono" value="16Gi" /></div></div>
+              <div class="field"><label>Replicas (/scale)</label><input id="k8sReplicas" class="input mono" type="number" min="0" max="32" value="1" /></div>
             </div>
             <div class="field"><label>Target GPU Servers</label><div id="k8sServersBox" style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;"></div></div>
             <details class="acc" open>
-              <summary><span>▸ vLLM Arguments</span><span class="mono" style="color:var(--teal);">builds args[]</span></summary>
+              <summary><span id="k8sArgsTitle">▸ vLLM Arguments</span><span class="mono" style="color:var(--teal);">builds args[]</span></summary>
               <div class="grid-3" style="margin-top:10px;">
                 <div class="field"><label>--gpu-mem-util</label><input id="k8sGpuUtil" class="input mono" placeholder="0.45" /></div>
                 <div class="field"><label>--max-model-len</label><input id="k8sMaxLen" class="input mono" placeholder="65536" /></div>
@@ -1445,6 +1454,30 @@
               <button class="btn ${desired==='unloaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'unloaded'})">Unloaded</button>
             </div>
           </div>
+          ${!isOmlx ? (() => {
+            const curRep = m.spec?.replicas != null ? m.spec.replicas : (desired === "unloaded" ? 0 : 1);
+            const rdyRep = st.replicas ?? 0;
+            const hpaYaml = `apiVersion: autoscaling/v2\\nkind: HorizontalPodAutoscaler\\nmetadata:\\n  name: ${name}-hpa\\n  namespace: ${ns}\\nspec:\\n  scaleTargetRef:\\n    apiVersion: kubeocto.io/v1alpha1\\n    kind: Model\\n    name: ${name}\\n  minReplicas: 1\\n  maxReplicas: 4`;
+            return `<div class="card" style="padding:12px 14px; display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">Replicas (/scale · HPA / KEDA)</span>
+                <span class="mono" style="font-size:12px; color:var(--teal);">${rdyRep} ready / ${curRep} desired</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <button class="btn btn-ghost btn-sm" onclick="const el=$('drawerRepInput'); el.value=Math.max(0,(Number(el.value)||0)-1);">−</button>
+                <input id="drawerRepInput" class="input mono" type="number" min="0" max="32" value="${curRep}" style="width:72px; text-align:center;" />
+                <button class="btn btn-ghost btn-sm" onclick="const el=$('drawerRepInput'); el.value=Math.min(32,(Number(el.value)||0)+1);">+</button>
+                <button class="btn btn-teal btn-sm" style="margin-left:auto;" onclick="patchModel('${ns}','${name}',{replicas:Number($('drawerRepInput').value)||0})">Apply Scale</button>
+              </div>
+              <details style="font-size:11.5px;">
+                <summary class="muted" style="cursor:pointer;">Copy HPA / kubectl scale snippet</summary>
+                <div style="display:flex; gap:6px; margin-top:6px;">
+                  <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('kubectl -n ${ns} scale model/${name} --replicas=2');toast('Copied kubectl scale')">Copy kubectl scale</button>
+                  <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${hpaYaml}');toast('Copied HPA YAML')">Copy HPA YAML</button>
+                </div>
+              </details>
+            </div>`;
+          })() : ""}
           <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <span class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">Target Servers (Scale Up / Down)</span>
@@ -1831,10 +1864,13 @@
         };
       }
       const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+      const eng = $("k8sEngine")?.value || "vllm";
+      const repVal = $("k8sReplicas") ? Number($("k8sReplicas").value) : 1;
       return {
-        namespace: targetNs, name: $("k8sName").value.trim(), engine: "vllm",
-        modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: "loaded",
-        image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || 8000,
+        namespace: targetNs, name: $("k8sName").value.trim(), engine: eng,
+        modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: repVal === 0 ? "unloaded" : "loaded",
+        replicas: isNaN(repVal) ? 1 : repVal,
+        image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || (eng === "sglang" ? 30000 : 8000),
         memoryRequest: $("k8sMem").value.trim(), enableSmokeTest: $("k8sSmoke").checked,
         smokeType: $("k8sSmokeType").value,
         smokePath: $("k8sSmokePath").value.trim(),
@@ -1996,6 +2032,19 @@
       const m = state.models.find(x => x.metadata.namespace === ns && x.metadata.name === name);
       openModal(m || null);
     }
+    function syncK8sEngineDefaults() {
+      const eng = $("k8sEngine")?.value || "vllm";
+      if (eng === "sglang") {
+        if ($("k8sImage").value === "vllm/vllm-openai:latest" || !$("k8sImage").value) $("k8sImage").value = "lmsysorg/sglang:latest";
+        if ($("k8sPort").value === "8000" || !$("k8sPort").value) $("k8sPort").value = "30000";
+        if ($("k8sArgsTitle")) $("k8sArgsTitle").textContent = "▸ SGLang Arguments";
+      } else {
+        if ($("k8sImage").value === "lmsysorg/sglang:latest") $("k8sImage").value = "vllm/vllm-openai:latest";
+        if ($("k8sPort").value === "30000") $("k8sPort").value = "8000";
+        if ($("k8sArgsTitle")) $("k8sArgsTitle").textContent = eng === "vllm" ? "▸ vLLM Arguments" : `▸ ${eng.toUpperCase()} Arguments`;
+      }
+    }
+
     function setDeployMode(mode) {
       state.deployMode = mode;
       $("formOmlx").classList.toggle("hidden", mode !== "omlx");
