@@ -123,6 +123,11 @@ type KubernetesModelConfig struct {
 	// RolloutTimeout limits how long to wait for a Deployment to become Ready before triggering rollback (default: "25m").
 	// +optional
 	RolloutTimeout string `json:"rolloutTimeout,omitempty"`
+
+	// FailFastOnMountError triggers automatic rollback after a 30s grace window when FailedMount or FailedAttachVolume
+	// events are observed on rollout pods (default: true).
+	// +optional
+	FailFastOnMountError *bool `json:"failFastOnMountError,omitempty"`
 }
 
 // ModelServiceSpec configures an optional Kubernetes Service exposing the Model inside the cluster.
@@ -151,6 +156,46 @@ type ModelServiceSpec struct {
 	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
+// KVOffloadSpec configures declarative node-local NVMe / disk KV-cache offloading (e.g., via LMCache).
+type KVOffloadSpec struct {
+	// Enabled activates per-server KV cache offloading for this Model.
+	Enabled bool `json:"enabled"`
+
+	// Backend selects the offload backend: "lmcache-mp" (LMCacheMPConnector, recommended for LMCache 0.5.9+),
+	// "lmcache" (single-process LMCACHE_LOCAL_DISK env vars), or "disk" (mount volume only).
+	// +optional
+	Backend string `json:"backend,omitempty"`
+
+	// MPServerURL optionally sets the LMCache MP server address (e.g., "grpc://127.0.0.1:6555")
+	// when Backend is "lmcache-mp".
+	// +optional
+	MPServerURL string `json:"mpServerURL,omitempty"`
+
+	// StorageClassName selects the StorageClass for the per-server RWO PVC (e.g., "local-nvme" via local-path-provisioner).
+	// +optional
+	StorageClassName string `json:"storageClassName,omitempty"`
+
+	// Size of the per-server KV offload PVC (default: "100Gi").
+	// +optional
+	Size string `json:"size,omitempty"`
+
+	// MountPath inside the container (default: "/kv-cache").
+	// +optional
+	MountPath string `json:"mountPath,omitempty"`
+
+	// MaxDiskGB caps the local disk KV cache footprint in GiB (optional; defaults to ~80% of Size if omitted).
+	// +optional
+	MaxDiskGB int32 `json:"maxDiskGB,omitempty"`
+
+	// CPUBufferGB sets the LMCache CPU staging buffer size in GiB (default: 4; keep small on unified-memory GPU nodes).
+	// +optional
+	CPUBufferGB *int32 `json:"cpuBufferGB,omitempty"`
+
+	// ChunkSize sets the LMCache KV chunk size in tokens (default: 256).
+	// +optional
+	ChunkSize int32 `json:"chunkSize,omitempty"`
+}
+
 // ModelSpec defines the desired state of a model across one or more ModelServers.
 type ModelSpec struct {
 	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "nim", "container").
@@ -168,6 +213,10 @@ type ModelSpec struct {
 	// CacheRef optionally attaches a managed ModelCache PVC (HF weights, kernel caches, HF_TOKEN) to this Model.
 	// +optional
 	CacheRef *CacheRefSpec `json:"cacheRef,omitempty"`
+
+	// KVOffload optionally provisions a per-server node-local NVMe/disk PVC and injects LMCache KV offload settings.
+	// +optional
+	KVOffload *KVOffloadSpec `json:"kvOffload,omitempty"`
 
 	// ServerRef references a single ModelServer in the same namespace.
 	// +optional
@@ -196,6 +245,10 @@ type ModelSpec struct {
 	// Omlx holds oMLX-specific configuration.
 	// +optional
 	Omlx *OmlxModelConfig `json:"omlx,omitempty"`
+
+	// RevisionHistoryLimit controls how many Model spec revisions are kept in status.revisions (default: 10, max: 20).
+	// +optional
+	RevisionHistoryLimit *int32 `json:"revisionHistoryLimit,omitempty"`
 
 	// Kubernetes holds Kubernetes Deployment configuration for vLLM / NIM / containerized models.
 	// +optional
@@ -234,6 +287,16 @@ type ServerModelStatus struct {
 	Message        string `json:"message,omitempty"`
 }
 
+// ModelRevision records a historical ModelSpec snapshot for diffing and one-click manual rollback.
+type ModelRevision struct {
+	Revision  int32       `json:"revision"`
+	SpecHash  string      `json:"specHash"`
+	Timestamp metav1.Time `json:"timestamp"`
+	Summary   string      `json:"summary,omitempty"`
+	Outcome   string      `json:"outcome,omitempty"`
+	SpecJSON  string      `json:"specJSON,omitempty"`
+}
+
 // ModelStatus reports the observed state of a Model across its target servers.
 type ModelStatus struct {
 	Phase              string              `json:"phase,omitempty"`
@@ -255,6 +318,7 @@ type ModelStatus struct {
 	Message            string              `json:"message,omitempty"`
 	LastSyncTime       *metav1.Time        `json:"lastSyncTime,omitempty"`
 	Conditions         []metav1.Condition  `json:"conditions,omitempty"`
+	Revisions          []ModelRevision     `json:"revisions,omitempty"`
 }
 
 // Model declares a model managed by KubeOcto on one or more ModelServers.

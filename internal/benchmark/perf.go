@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -74,7 +75,23 @@ func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkP
 		}
 	}
 
+	scrapeMTP := spec == nil || spec.ScrapeMTPMetrics == nil || *spec.ScrapeMTPMetrics
+	var mtpBefore specDecodeCounters
+	var hasMTPBefore bool
+	if scrapeMTP {
+		mtpBefore, hasMTPBefore = scrapeSpecDecodeCounters(ctx, cli, target.BaseURL)
+	}
+
 	res := &v1alpha1.BenchmarkPerfResult{}
+
+	// Optional Domain-Split C1 probes (Code / Math / Prose at T=0.0 + optional Reasoning Low at T=1.0)
+	if spec != nil && spec.DomainSplitC1 {
+		if onProgress != nil {
+			onProgress("Perf C1 domain probes (Code / Math / Prose)", 0.12)
+		}
+		res.DomainC1 = runDomainSplitC1(ctx, cli, target, outputTokens, spec.IncludeReasoningC1)
+	}
+
 	for idx, c := range concurrency {
 		if c < 1 {
 			c = 1
@@ -119,6 +136,13 @@ func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkP
 
 	if target.MemoryGiB > 0 && res.SingleStreamTokPerSec > 0 {
 		res.EfficiencyTokPerSecGiB = round2(res.SingleStreamTokPerSec / target.MemoryGiB)
+	}
+	if scrapeMTP && hasMTPBefore {
+		if mtpAfter, ok := scrapeSpecDecodeCounters(ctx, cli, target.BaseURL); ok {
+			if m := computeMTPDelta(mtpBefore, mtpAfter); m != nil {
+				res.MTP = m
+			}
+		}
 	}
 	return res, nil
 }
@@ -178,25 +202,33 @@ func runConcurrencyLevel(ctx context.Context, cli *http.Client, target TargetCon
 	}
 
 	return v1alpha1.BenchmarkConcurrencyLevel{
-		Concurrency:   conc,
-		TotalTokPerS:  round1(float64(totalTokens) / wallSec),
-		SingleTokPerS: round1(mean(singleRates)),
-		TTFTP50Ms:     round1(percentile(ttfts, 50)),
-		TTFTP95Ms:     round1(percentile(ttfts, 95)),
-		TPOTP50Ms:     round2(percentile(tpots, 50)),
-		Completed:     completed,
-		Errors:        errs,
+		Concurrency:         conc,
+		TotalTokPerS:        round1(float64(totalTokens) / wallSec),
+		SingleTokPerS:       round1(mean(singleRates)),
+		StreamMedianTokPerS: round2(percentile(singleRates, 50)),
+		TTFTP50Ms:           round1(percentile(ttfts, 50)),
+		TTFTP95Ms:           round1(percentile(ttfts, 95)),
+		TPOTP50Ms:           round2(percentile(tpots, 50)),
+		Completed:           completed,
+		Errors:              errs,
 	}
 }
 
 func runStreamingChat(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, maxTokens int) streamMetrics {
+	return runStreamingChatOpts(ctx, cli, target, prompt, maxTokens, 0.0, nil)
+}
+
+func runStreamingChatOpts(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, maxTokens int, temperature float64, enableThinking *bool) streamMetrics {
 	payload := map[string]any{
 		"model":          target.ModelID,
 		"messages":       []map[string]string{{"role": "user", "content": prompt}},
 		"max_tokens":     maxTokens,
-		"temperature":    0.0,
+		"temperature":    temperature,
 		"stream":         true,
 		"stream_options": map[string]bool{"include_usage": true},
+	}
+	if enableThinking != nil {
+		payload["chat_template_kwargs"] = map[string]any{"enable_thinking": *enableThinking}
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
@@ -342,4 +374,143 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func runDomainSplitC1(ctx context.Context, cli *http.Client, target TargetConfig, maxTokens int, includeReasoningLow bool) *v1alpha1.BenchmarkDomainC1Result {
+	if maxTokens < 128 {
+		maxTokens = 256
+	}
+	thinkOff := false
+	thinkOn := true
+	measure := func(prompt string, temp float64, think *bool) float64 {
+		m := runStreamingChatOpts(ctx, cli, target, prompt, maxTokens, temp, think)
+		if m.err != nil || m.outputTokens == 0 || m.totalMs <= 0 {
+			return 0
+		}
+		decodeMs := m.totalMs - m.ttftMs
+		if decodeMs < 10 {
+			decodeMs = m.totalMs
+		}
+		return round2(float64(m.outputTokens) / (decodeMs / 1000.0))
+	}
+
+	codePrompt := "Write a clean, idiomatic Go implementation of a thread-safe generic LRU cache with Get, Put, Evict, and unit test examples."
+	mathPrompt := "Derive the closed-form solution for the sum of squares 1^2 + 2^2 + ... + n^2 using mathematical induction, showing every algebraic step clearly."
+	prosePrompt := "Write a detailed technical essay explaining how KV-cache prefix sharing and continuous batching improve throughput in modern LLM serving engines."
+
+	res := &v1alpha1.BenchmarkDomainC1Result{
+		CodeTokPerS:  measure(codePrompt, 0.0, &thinkOff),
+		MathTokPerS:  measure(mathPrompt, 0.0, &thinkOff),
+		ProseTokPerS: measure(prosePrompt, 0.0, &thinkOff),
+	}
+	var vals []float64
+	for _, v := range []float64{res.CodeTokPerS, res.MathTokPerS, res.ProseTokPerS} {
+		if v > 0 {
+			vals = append(vals, v)
+		}
+	}
+	if len(vals) > 0 {
+		res.MeanTokPerS = round2(mean(vals))
+	}
+	if includeReasoningLow {
+		var rVals []float64
+		for _, p := range []string{codePrompt, mathPrompt} {
+			if v := measure(p, 1.0, &thinkOn); v > 0 {
+				rVals = append(rVals, v)
+			}
+		}
+		if len(rVals) > 0 {
+			res.ReasoningLowTokPerS = round2(mean(rVals))
+		}
+	}
+	if res.MeanTokPerS == 0 && res.ReasoningLowTokPerS == 0 {
+		return nil
+	}
+	return res
+}
+
+type specDecodeCounters struct {
+	accepted float64
+	draft    float64
+	drafts   float64
+}
+
+func scrapeSpecDecodeCounters(ctx context.Context, cli *http.Client, baseURL string) (specDecodeCounters, bool) {
+	u := strings.TrimRight(baseURL, "/") + "/metrics"
+	reqCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
+	if err != nil {
+		return specDecodeCounters{}, false
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return specDecodeCounters{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return specDecodeCounters{}, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		return specDecodeCounters{}, false
+	}
+	var out specDecodeCounters
+	var found bool
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		metricName := fields[0]
+		if idx := strings.IndexByte(metricName, '{'); idx >= 0 {
+			metricName = metricName[:idx]
+		}
+		val, err := strconv.ParseFloat(fields[len(fields)-1], 64)
+		if err != nil {
+			continue
+		}
+		switch metricName {
+		case "vllm:spec_decode_num_accepted_tokens_total":
+			out.accepted += val
+			found = true
+		case "vllm:spec_decode_num_draft_tokens_total":
+			out.draft += val
+			found = true
+		case "vllm:spec_decode_num_drafts_total":
+			out.drafts += val
+			found = true
+		}
+	}
+	return out, found
+}
+
+func computeMTPDelta(before, after specDecodeCounters) *v1alpha1.BenchmarkMTPMetrics {
+	dDraft := after.draft - before.draft
+	dAcc := after.accepted - before.accepted
+	dDrafts := after.drafts - before.drafts
+	if dDraft <= 0 {
+		return nil
+	}
+	accPct := round1((dAcc / dDraft) * 100.0)
+	if accPct < 0 {
+		accPct = 0
+	}
+	if accPct > 100 {
+		accPct = 100
+	}
+	meanLen := 1.0
+	if dDrafts > 0 && dAcc >= 0 {
+		meanLen = math.Round((1.0+(dAcc/dDrafts))*1000) / 1000
+	}
+	return &v1alpha1.BenchmarkMTPMetrics{
+		AcceptancePct:      accPct,
+		MeanAcceptedLength: meanLen,
+		DraftTokens:        int64(dDraft),
+		AcceptedTokens:     int64(dAcc),
+	}
 }

@@ -70,7 +70,7 @@ spec:
                 suite:
                   type: string
                   default: standard
-                  enum: [standard, deep, perf, quality, quick, lm-eval]
+                  enum: [standard, deep, field-report, full-qualification, perf, quality, quick, lm-eval]
                 tag:
                   type: string
                 timeout:
@@ -91,6 +91,16 @@ spec:
                     outputTokens: {type: integer}
                     requestsPerLevel: {type: integer}
                     warmupRequests: {type: integer}
+                    domainSplitC1: {type: boolean}
+                    includeReasoningC1: {type: boolean}
+                    scrapeMTPMetrics: {type: boolean}
+                longContext:
+                  type: object
+                  properties:
+                    enabled: {type: boolean}
+                    targetTokens: {type: integer}
+                    numKeys: {type: integer}
+                    reservedOutputTokens: {type: integer}
                 quality:
                   type: object
                   properties:

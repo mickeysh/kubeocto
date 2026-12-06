@@ -11,6 +11,11 @@ func (in *BenchmarkPerfSpec) DeepCopyInto(out *BenchmarkPerfSpec) {
 		*out = make([]int, len(*in))
 		copy(*out, *in)
 	}
+	if in.ScrapeMTPMetrics != nil {
+		in, out := &in.ScrapeMTPMetrics, &out.ScrapeMTPMetrics
+		*out = new(bool)
+		**out = **in
+	}
 }
 
 func (in *BenchmarkPerfSpec) DeepCopy() *BenchmarkPerfSpec {
@@ -85,6 +90,11 @@ func (in *ModelBenchmarkSpec) DeepCopyInto(out *ModelBenchmarkSpec) {
 		*out = new(BenchmarkPerfSpec)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.LongContext != nil {
+		in, out := &in.LongContext, &out.LongContext
+		*out = new(BenchmarkLongContextSpec)
+		**out = **in
+	}
 	if in.Quality != nil {
 		in, out := &in.Quality, &out.Quality
 		*out = new(BenchmarkQualitySpec)
@@ -136,6 +146,30 @@ func (in *BenchmarkPerfResult) DeepCopyInto(out *BenchmarkPerfResult) {
 		*out = make([]BenchmarkConcurrencyLevel, len(*in))
 		copy(*out, *in)
 	}
+	if in.DomainC1 != nil {
+		in, out := &in.DomainC1, &out.DomainC1
+		*out = new(BenchmarkDomainC1Result)
+		**out = **in
+	}
+	if in.MTP != nil {
+		in, out := &in.MTP, &out.MTP
+		*out = new(BenchmarkMTPMetrics)
+		**out = **in
+	}
+}
+
+func (in *BenchmarkLongContextResult) DeepCopyInto(out *BenchmarkLongContextResult) {
+	*out = *in
+	if in.KeysExpected != nil {
+		in, out := &in.KeysExpected, &out.KeysExpected
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.KeysMatched != nil {
+		in, out := &in.KeysMatched, &out.KeysMatched
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 }
 
 func (in *BenchmarkPerfResult) DeepCopy() *BenchmarkPerfResult {
@@ -182,6 +216,11 @@ func (in *ModelBenchmarkStatus) DeepCopyInto(out *ModelBenchmarkStatus) {
 	if in.Performance != nil {
 		in, out := &in.Performance, &out.Performance
 		*out = new(BenchmarkPerfResult)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.LongContext != nil {
+		in, out := &in.LongContext, &out.LongContext
+		*out = new(BenchmarkLongContextResult)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.Quality != nil {

@@ -84,6 +84,19 @@ spec:
                     mountPath: {type: string}
                     mountKernels: {type: boolean}
                     injectHFToken: {type: boolean}
+                kvOffload:
+                  type: object
+                  required: [enabled]
+                  properties:
+                    enabled: {type: boolean}
+                    backend: {type: string}
+                    mpServerURL: {type: string}
+                    storageClassName: {type: string}
+                    size: {type: string}
+                    mountPath: {type: string}
+                    maxDiskGB: {type: integer}
+                    cpuBufferGB: {type: integer}
+                    chunkSize: {type: integer}
                 serverRef:
                   type: string
                 serverRefs:
@@ -146,6 +159,8 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                     deleteFromDiskOnDelete: {type: boolean, default: false}
                     unloadOnDelete: {type: boolean, default: false}
+                revisionHistoryLimit:
+                  type: integer
                 kubernetes:
                   type: object
                   required:
@@ -171,6 +186,8 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                     rolloutTimeout:
                       type: string
+                    failFastOnMountError:
+                      type: boolean
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

@@ -12,6 +12,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -128,9 +129,13 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// 3. Track attached Models and ModelBenchmarks
 	mc.Status.AttachedModels, mc.Status.AttachedBenchmarks = r.findAttachedWorkloads(ctx, mc.Namespace, mc.Name, pvc.Name)
 
+	pinnedNode, _ := ResolveCacheNodeScheduling(ctx, r.Client, &mc, pvc)
+	mc.Status.NodeName = pinnedNode
+
 	bound := pvc.Status.Phase == corev1.ClaimBound
-	mc.Status.Ready = bound
-	if !bound {
+	wfc := !bound && IsWaitForFirstConsumer(ctx, r.Client, mc.Status.StorageClassName)
+	mc.Status.Ready = bound || wfc
+	if !bound && !wfc {
 		mc.Status.Phase = "Pending"
 		mc.Status.Message = fmt.Sprintf("Waiting for PVC %s to bind (current: %s)", pvc.Name, pvc.Status.Phase)
 		_ = r.Status().Update(ctx, &mc)
@@ -158,7 +163,7 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 					if used != "" {
 						mc.Status.UsedHuman = used
 					}
-					if len(items) > 0 {
+					if items != nil {
 						mc.Status.CachedItems = items
 					}
 				}
@@ -185,7 +190,7 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			}
 		}
 		if shouldWarm {
-			jobName, jerr := r.launchPrewarmJob(ctx, &mc, pvc.Name)
+			jobName, jerr := r.launchPrewarmJob(ctx, &mc, pvc)
 			if jerr != nil {
 				mc.Status.Phase = "Failed"
 				mc.Status.LastWarmStatus = "Failed"
@@ -197,6 +202,13 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				mc.Status.Phase = "Warming"
 				mc.Status.Message = fmt.Sprintf("Pre-warming cache via Job/%s", jobName)
 				requeueAfter = 10 * time.Second
+			}
+		} else if wfc {
+			mc.Status.Phase = "WaitingForConsumer"
+			if pinnedNode != "" {
+				mc.Status.Message = fmt.Sprintf("PVC %s ready to bind on %s upon first pod or pre-warm (%s)", pvc.Name, pinnedNode, mc.Status.Capacity)
+			} else {
+				mc.Status.Message = fmt.Sprintf("PVC %s waiting for first consumer (%s)", pvc.Name, mc.Status.Capacity)
 			}
 		} else if mc.Status.LastWarmStatus == "Succeeded" {
 			mc.Status.Phase = "Ready"
@@ -263,7 +275,14 @@ func (r *ModelCacheReconciler) ensurePVC(ctx context.Context, mc *v1alpha1.Model
 		}
 	}
 	if len(modes) == 0 {
-		modes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+		scName := strings.TrimSpace(mc.Spec.Storage.StorageClassName)
+		if strings.TrimSpace(mc.Spec.Storage.ServerRef) != "" ||
+			strings.TrimSpace(mc.Spec.Storage.NodeName) != "" ||
+			IsWaitForFirstConsumer(ctx, r.Client, scName) {
+			modes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
+		} else {
+			modes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+		}
 	}
 
 	pvc := &corev1.PersistentVolumeClaim{
@@ -353,7 +372,8 @@ func hasWarmContents(c *v1alpha1.ModelCacheContentsSpec) bool {
 	return len(c.Models) > 0 || len(c.Datasets) > 0 || c.CacheLmEvalWheels
 }
 
-func (r *ModelCacheReconciler) launchPrewarmJob(ctx context.Context, mc *v1alpha1.ModelCache, pvcName string) (string, error) {
+func (r *ModelCacheReconciler) launchPrewarmJob(ctx context.Context, mc *v1alpha1.ModelCache, pvc *corev1.PersistentVolumeClaim) (string, error) {
+	pvcName := pvc.Name
 	image := "python:3.11-slim"
 	if mc.Spec.Prewarm != nil && strings.TrimSpace(mc.Spec.Prewarm.Image) != "" {
 		image = strings.TrimSpace(mc.Spec.Prewarm.Image)
@@ -388,6 +408,12 @@ func (r *ModelCacheReconciler) launchPrewarmJob(ctx context.Context, mc *v1alpha
 		})
 	}
 
+	nodeName, tolerations := ResolveCacheNodeScheduling(ctx, r.Client, mc, pvc)
+	var nodeSelector map[string]string
+	if nodeName != "" {
+		nodeSelector = map[string]string{"kubernetes.io/hostname": nodeName}
+	}
+
 	backoff := int32(0)
 	ttl := int32(3600)
 	job := &batchv1.Job{
@@ -412,6 +438,8 @@ func (r *ModelCacheReconciler) launchPrewarmJob(ctx context.Context, mc *v1alpha
 				},
 				Spec: corev1.PodSpec{
 					RestartPolicy: corev1.RestartPolicyNever,
+					NodeSelector:  nodeSelector,
+					Tolerations:   tolerations,
 					Volumes: []corev1.Volume{{
 						Name: "cache",
 						VolumeSource: corev1.VolumeSource{
@@ -506,6 +534,106 @@ if models or datasets:
 
 items = []
 hub = "/cache/huggingface/hub"
+if os.path.isdir(hub):
+    for entry in sorted(os.listdir(hub)):
+        full = os.path.join(hub, entry)
+        if not os.path.isdir(full): continue
+        if entry.startswith("models--"):
+            sz = dir_size(full)
+            items.append({"kind": "model", "id": entry[len("models--"):].replace("--", "/"), "sizeBytes": sz, "sizeHuman": fmt_bytes(sz)})
+        elif entry.startswith("datasets--"):
+            sz = dir_size(full)
+            items.append({"kind": "dataset", "id": entry[len("datasets--"):].replace("--", "/"), "sizeBytes": sz, "sizeHuman": fmt_bytes(sz)})
+if os.path.isdir("/cache/pip/wheels") and os.listdir("/cache/pip/wheels"):
+    sz = dir_size("/cache/pip/wheels")
+    items.append({"kind": "wheels", "id": "lm-eval[api,ifeval,math]", "sizeBytes": sz, "sizeHuman": fmt_bytes(sz)})
+if os.path.isdir("/cache/kernels"):
+    sz = dir_size("/cache/kernels")
+    if sz > 0:
+        items.append({"kind": "kernels", "id": "triton/vllm/flashinfer", "sizeBytes": sz, "sizeHuman": fmt_bytes(sz)})
+total_used = dir_size("/cache")
+print("` + CacheSummaryStart + `")
+print(json.dumps({"usedHuman": fmt_bytes(total_used), "items": items}))
+print("` + CacheSummaryEnd + `")
+PY
+`)
+	return sb.String()
+}
+
+// BuildPruneScanScript generates a Python script that optionally deletes specific cached models,
+// datasets, kernel caches, or pip wheels from /cache and then prints the refreshed JSON inventory.
+func BuildPruneScanScript(models, datasets []string, clearKernels, clearWheels bool) string {
+	cleanModels := []string{}
+	for _, m := range models {
+		if s := strings.TrimSpace(m); v1alpha1.IsValidHFRepoID(s) {
+			cleanModels = append(cleanModels, s)
+		}
+	}
+	cleanDatasets := []string{}
+	for _, d := range datasets {
+		if s := strings.TrimSpace(d); v1alpha1.IsValidHFRepoID(s) {
+			cleanDatasets = append(cleanDatasets, s)
+		}
+	}
+	modelsJSON, _ := json.Marshal(cleanModels)
+	datasetsJSON, _ := json.Marshal(cleanDatasets)
+
+	var sb strings.Builder
+	sb.WriteString("set -euo pipefail\n")
+	sb.WriteString("python3 - <<'PY'\n")
+	sb.WriteString("import json, os, shutil\n")
+	sb.WriteString(fmt.Sprintf("prune_models = %s\n", string(modelsJSON)))
+	sb.WriteString(fmt.Sprintf("prune_datasets = %s\n", string(datasetsJSON)))
+	pyBool := func(b bool) string {
+		if b {
+			return "True"
+		}
+		return "False"
+	}
+	sb.WriteString(fmt.Sprintf("clear_kernels = %s\n", pyBool(clearKernels)))
+	sb.WriteString(fmt.Sprintf("clear_wheels = %s\n", pyBool(clearWheels)))
+	sb.WriteString(`
+def dir_size(p):
+    total = 0
+    for root, _, files in os.walk(p):
+        for f in files:
+            fp = os.path.join(root, f)
+            if not os.path.islink(fp):
+                try: total += os.path.getsize(fp)
+                except OSError: pass
+    return total
+
+def fmt_bytes(b):
+    for u in ["B", "KiB", "MiB", "GiB", "TiB"]:
+        if b < 1024 or u == "TiB":
+            return f"{b:.1f} {u}"
+        b /= 1024.0
+
+hub = "/cache/huggingface/hub"
+for m in prune_models:
+    target = os.path.join(hub, "models--" + m.replace("/", "--"))
+    if os.path.isdir(target):
+        print(f"[kubeocto] Pruning model {m} ({target})...", flush=True)
+        shutil.rmtree(target, ignore_errors=True)
+for ds in prune_datasets:
+    target = os.path.join(hub, "datasets--" + ds.replace("/", "--"))
+    if os.path.isdir(target):
+        print(f"[kubeocto] Pruning dataset {ds} ({target})...", flush=True)
+        shutil.rmtree(target, ignore_errors=True)
+if clear_kernels and os.path.isdir("/cache/kernels"):
+    print("[kubeocto] Pruning kernel caches...", flush=True)
+    for e in os.listdir("/cache/kernels"):
+        p = os.path.join("/cache/kernels", e)
+        if os.path.isdir(p): shutil.rmtree(p, ignore_errors=True)
+        else:
+            try: os.remove(p)
+            except OSError: pass
+if clear_wheels and os.path.isdir("/cache/pip/wheels"):
+    print("[kubeocto] Pruning pip wheelhouse...", flush=True)
+    shutil.rmtree("/cache/pip/wheels", ignore_errors=True)
+    os.makedirs("/cache/pip/wheels", exist_ok=True)
+
+items = []
 if os.path.isdir(hub):
     for entry in sorted(os.listdir(hub)):
         full = os.path.join(hub, entry)
@@ -682,6 +810,197 @@ func InjectCacheIntoPodSpec(podSpec *corev1.PodSpec, ref *v1alpha1.CacheRefSpec,
 		}
 	}
 	return ""
+}
+
+// IsWaitForFirstConsumer returns true when scName names a StorageClass with WaitForFirstConsumer volume binding.
+func IsWaitForFirstConsumer(ctx context.Context, c client.Client, scName string) bool {
+	scName = strings.TrimSpace(scName)
+	if c == nil || scName == "" {
+		return false
+	}
+	var sc storagev1.StorageClass
+	if err := c.Get(ctx, types.NamespacedName{Name: scName}, &sc); err != nil {
+		return false
+	}
+	return sc.VolumeBindingMode != nil && *sc.VolumeBindingMode == storagev1.VolumeBindingWaitForFirstConsumer
+}
+
+// ResolveCacheNodeScheduling resolves the pinned or bound Kubernetes node for a node-local ModelCache
+// and derives matching taint tolerations from the target Node so pre-warm, scan, and prune Jobs can schedule on GPU nodes.
+func ResolveCacheNodeScheduling(ctx context.Context, c client.Client, mc *v1alpha1.ModelCache, pvc *corev1.PersistentVolumeClaim) (string, []corev1.Toleration) {
+	if mc == nil {
+		return "", nil
+	}
+	nodeName := strings.TrimSpace(mc.Spec.Storage.NodeName)
+	if nodeName == "" && strings.TrimSpace(mc.Spec.Storage.ServerRef) != "" && c != nil {
+		var srv v1alpha1.ModelServer
+		if err := c.Get(ctx, types.NamespacedName{Namespace: mc.Namespace, Name: strings.TrimSpace(mc.Spec.Storage.ServerRef)}, &srv); err == nil {
+			if srv.Spec.Kubernetes != nil && strings.TrimSpace(srv.Spec.Kubernetes.NodeName) != "" {
+				nodeName = strings.TrimSpace(srv.Spec.Kubernetes.NodeName)
+			}
+		}
+	}
+	if nodeName == "" && pvc != nil && pvc.Annotations != nil {
+		if sel := strings.TrimSpace(pvc.Annotations["volume.kubernetes.io/selected-node"]); sel != "" {
+			nodeName = sel
+		}
+	}
+	if nodeName == "" || c == nil {
+		return nodeName, nil
+	}
+	var node corev1.Node
+	if err := c.Get(ctx, types.NamespacedName{Name: nodeName}, &node); err != nil {
+		return nodeName, nil
+	}
+	var tolerations []corev1.Toleration
+	for _, t := range node.Spec.Taints {
+		if t.Effect != corev1.TaintEffectNoSchedule && t.Effect != corev1.TaintEffectNoExecute {
+			continue
+		}
+		tol := corev1.Toleration{
+			Key:    t.Key,
+			Effect: t.Effect,
+		}
+		if t.Value != "" {
+			tol.Operator = corev1.TolerationOpEqual
+			tol.Value = t.Value
+		} else {
+			tol.Operator = corev1.TolerationOpExists
+		}
+		tolerations = append(tolerations, tol)
+	}
+	return nodeName, tolerations
+}
+
+// InjectKVOffloadIntoPodSpec mounts a per-server node-local NVMe/disk PVC and injects LMCache env vars
+// onto the primary container of a Model PodSpec.
+func InjectKVOffloadIntoPodSpec(podSpec *corev1.PodSpec, kv *v1alpha1.KVOffloadSpec, pvcName string) {
+	if podSpec == nil || kv == nil || !kv.Enabled || pvcName == "" || len(podSpec.Containers) == 0 {
+		return
+	}
+	mountPath := strings.TrimSpace(kv.MountPath)
+	if mountPath == "" {
+		mountPath = "/kv-cache"
+	}
+	const volName = "kubeocto-kv-offload"
+	hasVol := false
+	for i := range podSpec.Volumes {
+		if podSpec.Volumes[i].Name == volName {
+			podSpec.Volumes[i].PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}
+			hasVol = true
+			break
+		}
+	}
+	if !hasVol {
+		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
+			Name: volName,
+			VolumeSource: corev1.VolumeSource{
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName},
+			},
+		})
+	}
+
+	c := &podSpec.Containers[0]
+	hasMount := false
+	for i := range c.VolumeMounts {
+		if c.VolumeMounts[i].Name == volName {
+			c.VolumeMounts[i].MountPath = mountPath
+			hasMount = true
+			break
+		}
+	}
+	if !hasMount {
+		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
+			Name:      volName,
+			MountPath: mountPath,
+		})
+	}
+
+	backend := strings.ToLower(strings.TrimSpace(kv.Backend))
+	if backend == "" {
+		if strings.TrimSpace(kv.MPServerURL) != "" {
+			backend = "lmcache-mp"
+		} else {
+			backend = "lmcache"
+		}
+	}
+	if backend == "lmcache-mp" {
+		hasKVT := false
+		for _, a := range c.Args {
+			if a == "--kv-transfer-config" || strings.HasPrefix(a, "--kv-transfer-config=") {
+				hasKVT = true
+				break
+			}
+		}
+		if !hasKVT {
+			cfg := map[string]any{
+				"kv_connector":             "LMCacheMPConnector",
+				"kv_connector_module_path": "lmcache.integration.vllm.lmcache_mp_connector",
+				"kv_role":                  "kv_both",
+			}
+			if mpURL := strings.TrimSpace(kv.MPServerURL); mpURL != "" {
+				cfg["kv_connector_extra_config"] = map[string]string{
+					"lmcache.mp.server": mpURL,
+				}
+			}
+			if raw, err := json.Marshal(cfg); err == nil {
+				c.Args = append(c.Args, "--kv-transfer-config", string(raw))
+			}
+		}
+		return
+	}
+	if backend != "lmcache" {
+		return
+	}
+
+	setEnv := func(ev corev1.EnvVar) {
+		for i := range c.Env {
+			if c.Env[i].Name == ev.Name {
+				c.Env[i] = ev
+				return
+			}
+		}
+		c.Env = append(c.Env, ev)
+	}
+
+	cpuGB := int32(4)
+	if kv.CPUBufferGB != nil && *kv.CPUBufferGB >= 0 {
+		cpuGB = *kv.CPUBufferGB
+	}
+	chunkSize := kv.ChunkSize
+	if chunkSize <= 0 {
+		chunkSize = 256
+	}
+	maxDiskGB := kv.MaxDiskGB
+	if maxDiskGB <= 0 {
+		sizeStr := strings.TrimSpace(kv.Size)
+		if sizeStr == "" {
+			sizeStr = "100Gi"
+		}
+		if qty, err := resource.ParseQuantity(sizeStr); err == nil {
+			gib := qty.Value() / (1024 * 1024 * 1024)
+			if gib > 0 {
+				maxDiskGB = int32(gib * 80 / 100)
+			}
+		}
+		if maxDiskGB <= 0 {
+			maxDiskGB = 80
+		}
+	}
+
+	diskURI := "file://" + strings.TrimRight(mountPath, "/") + "/"
+	setEnv(corev1.EnvVar{Name: "LMCACHE_USE_EXPERIMENTAL", Value: "True"})
+	setEnv(corev1.EnvVar{Name: "LMCACHE_LOCAL_DISK", Value: diskURI})
+	setEnv(corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_DISK_SIZE", Value: fmt.Sprintf("%d", maxDiskGB)})
+	localCPU := "False"
+	if cpuGB > 0 {
+		localCPU = "True"
+	}
+	setEnv(corev1.EnvVar{Name: "LMCACHE_LOCAL_CPU", Value: localCPU})
+	if cpuGB > 0 {
+		setEnv(corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_CPU_SIZE", Value: fmt.Sprintf("%d", cpuGB)})
+	}
+	setEnv(corev1.EnvVar{Name: "LMCACHE_CHUNK_SIZE", Value: fmt.Sprintf("%d", chunkSize)})
 }
 
 func (r *ModelCacheReconciler) SetupWithManager(mgr ctrl.Manager) error {

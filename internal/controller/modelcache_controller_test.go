@@ -75,6 +75,36 @@ func TestDetectHFRepo(t *testing.T) {
 			want: "",
 		},
 		{
+			name: "vllm serve subcommand in args",
+			m: &v1alpha1.Model{Spec: v1alpha1.ModelSpec{
+				ModelID: "qwen4",
+				Kubernetes: &v1alpha1.KubernetesModelConfig{
+					Template: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Containers: []corev1.Container{{
+							Name: "vllm",
+							Args: []string{"serve", "Qwen/Qwen4-35B-A3B-FP8", "--served-model-name", "qwen4"},
+						}}},
+					},
+				},
+			}},
+			want: "Qwen/Qwen4-35B-A3B-FP8",
+		},
+		{
+			name: "vllm repo in command",
+			m: &v1alpha1.Model{Spec: v1alpha1.ModelSpec{
+				ModelID: "llama3",
+				Kubernetes: &v1alpha1.KubernetesModelConfig{
+					Template: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Containers: []corev1.Container{{
+							Name:    "vllm",
+							Command: []string{"vllm", "serve", "meta-llama/Llama-3.3-70B-Instruct"},
+						}}},
+					},
+				},
+			}},
+			want: "meta-llama/Llama-3.3-70B-Instruct",
+		},
+		{
 			name: "omlx hfRepo",
 			m:    &v1alpha1.Model{Spec: v1alpha1.ModelSpec{ModelID: "qwen3", Omlx: &v1alpha1.OmlxModelConfig{HFRepo: "mlx-community/Qwen3-8B-4bit"}}},
 			want: "mlx-community/Qwen3-8B-4bit",

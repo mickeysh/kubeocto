@@ -69,6 +69,10 @@ spec:
                       type: string
                       default: Retain
                       enum: [Retain, Delete]
+                    serverRef:
+                      type: string
+                    nodeName:
+                      type: string
                 hfTokenSecretRef:
                   type: object
                   required: [name, key]

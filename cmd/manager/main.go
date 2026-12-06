@@ -15,6 +15,7 @@ import (
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/controller"
+	"github.com/kubeocto/kubeocto/internal/telemetry"
 	"github.com/kubeocto/kubeocto/internal/ui"
 )
 
@@ -98,12 +99,19 @@ func main() {
 		os.Exit(1)
 	}
 
+	telemetryCollector := telemetry.NewCollector(mgr.GetClient())
+	if err := mgr.Add(telemetryCollector); err != nil {
+		setupLog.Error(err, "unable to add telemetry collector")
+		os.Exit(1)
+	}
+
 	if uiAddr != "" && uiAddr != "0" {
 		if err := mgr.Add(&ui.Server{
 			Addr:       uiAddr,
-			Version:    "v0.3.1",
+			Version:    "v0.3.2",
 			Client:     mgr.GetClient(),
 			KubeClient: kubeClient,
+			Telemetry:  telemetryCollector,
 		}); err != nil {
 			setupLog.Error(err, "unable to add Web UI server")
 			os.Exit(1)

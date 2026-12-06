@@ -219,3 +219,57 @@ func TestParseLMEvalOutputGroupAndSubtasks(t *testing.T) {
 		t.Fatalf("unexpected overall score (sample_len leaked?): %.1f", res.OverallScore)
 	}
 }
+
+func TestFieldReportMTPDeltaAndLongContext(t *testing.T) {
+	m := computeMTPDelta(
+		specDecodeCounters{accepted: 100, draft: 200, drafts: 100},
+		specDecodeCounters{accepted: 879, draft: 1200, drafts: 600},
+	)
+	if m == nil || m.AcceptancePct != 77.9 || m.MeanAcceptedLength != 2.558 {
+		t.Fatalf("unexpected MTP delta: %+v", m)
+	}
+
+	prompt, keys, est := BuildSaltedLongContextPrompt(4096, 3)
+	if len(keys) != 3 || est < 1000 {
+		t.Fatalf("unexpected prompt keys=%v est=%d", keys, est)
+	}
+	for _, k := range keys {
+		if !strings.Contains(prompt, k) {
+			t.Fatalf("expected key %q in salted prompt", k)
+		}
+	}
+
+	// Mock SSE server that extracts KEY-... from the incoming prompt and streams them back.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct{ Content string } `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var found []string
+		for _, word := range strings.Fields(body.Messages[0].Content) {
+			word = strings.TrimRight(word, ".,:")
+			if strings.HasPrefix(word, "KEY-") {
+				found = append(found, word)
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"choices": []map[string]any{{"delta": map[string]string{"content": strings.Join(found, "\n")}}},
+			"usage":   map[string]int{"prompt_tokens": 4096, "completion_tokens": 32},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+	}))
+	defer srv.Close()
+
+	res, err := RunLongContext(context.Background(), TargetConfig{BaseURL: srv.URL, ModelID: "test-model"}, &v1alpha1.BenchmarkLongContextSpec{
+		Enabled:      true,
+		TargetTokens: 4096,
+		NumKeys:      3,
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunLongContext failed: %v", err)
+	}
+	if res.KeysFound != 3 || res.KeysTotal != 3 || res.InputTokens != 4096 || res.ColdPrefillTokPerSec <= 0 {
+		t.Fatalf("unexpected long-context result: %+v", res)
+	}
+}

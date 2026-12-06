@@ -25,6 +25,37 @@ type BenchmarkPerfSpec struct {
 	// WarmupRequests is the number of unmeasured warmup requests before sweeping (default: 1).
 	// +optional
 	WarmupRequests int `json:"warmupRequests,omitempty"`
+
+	// DomainSplitC1 runs tagged C1 probes across Code, Math, and Prose at T=0.0 (Reasoning None).
+	// +optional
+	DomainSplitC1 bool `json:"domainSplitC1,omitempty"`
+
+	// IncludeReasoningC1 also runs a C1 Reasoning Low (T=1.0) pass when DomainSplitC1 is enabled.
+	// +optional
+	IncludeReasoningC1 bool `json:"includeReasoningC1,omitempty"`
+
+	// ScrapeMTPMetrics delta-scrapes vLLM /metrics before and after the perf sweep to report
+	// speculative decoding / MTP acceptance rate and mean accepted length (default: true).
+	// +optional
+	ScrapeMTPMetrics *bool `json:"scrapeMTPMetrics,omitempty"`
+}
+
+// BenchmarkLongContextSpec configures a salted cold-prefill & multi-key retrieval benchmark.
+type BenchmarkLongContextSpec struct {
+	// Enabled activates the long-context cold-prefill retrieval stage.
+	Enabled bool `json:"enabled,omitempty"`
+
+	// TargetTokens is the approximate input context length in tokens (e.g., 65536, 131072, 262144, 524288).
+	// +optional
+	TargetTokens int `json:"targetTokens,omitempty"`
+
+	// NumKeys is the number of exact random keys embedded at evenly spaced depths (default: 3).
+	// +optional
+	NumKeys int `json:"numKeys,omitempty"`
+
+	// ReservedOutputTokens sets max_tokens for the retrieval completion (default: 512).
+	// +optional
+	ReservedOutputTokens int `json:"reservedOutputTokens,omitempty"`
 }
 
 // BenchmarkQualitySpec configures the deterministic embedded quality evaluation suites.
@@ -91,17 +122,21 @@ type ModelBenchmarkSpec struct {
 	// +optional
 	CacheRef *CacheRefSpec `json:"cacheRef,omitempty"`
 
-	// Suite selects a preset: "standard" (perf + quality), "perf", "quality", or "quick".
+	// Suite selects a preset: "standard", "deep", "field-report", "full-qualification", "perf", "quality", "quick", or "lm-eval".
 	// +optional
 	Suite string `json:"suite,omitempty"`
 
-	// Tag is an optional label/note (e.g. "mlx-4bit-kv-q8", "vllm-fp8") for comparing configurations.
+	// Tag is an optional label/note (e.g. "MTP-2 · NVFP4 draft", "vllm-fp8") for comparing configurations.
 	// +optional
 	Tag string `json:"tag,omitempty"`
 
 	// Performance configures the throughput & latency sweep.
 	// +optional
 	Performance *BenchmarkPerfSpec `json:"performance,omitempty"`
+
+	// LongContext configures the salted cold-prefill & exact-key retrieval stage.
+	// +optional
+	LongContext *BenchmarkLongContextSpec `json:"longContext,omitempty"`
 
 	// Quality configures the deterministic quality evaluation suites.
 	// +optional
@@ -131,18 +166,53 @@ type BenchmarkHardwareSnapshot struct {
 	MemoryGiB     float64 `json:"memoryGiB,omitempty"`
 	Endpoint      string  `json:"endpoint,omitempty"`
 	AuthSource    string  `json:"authSource,omitempty"`
+	ConfigLabel   string  `json:"configLabel,omitempty"`
+	ModelSpecHash string  `json:"modelSpecHash,omitempty"`
 }
 
 // BenchmarkConcurrencyLevel holds throughput and latency metrics for one concurrency level.
 type BenchmarkConcurrencyLevel struct {
-	Concurrency   int     `json:"concurrency"`
-	TotalTokPerS  float64 `json:"totalTokPerSec"`
-	SingleTokPerS float64 `json:"singleTokPerSec"`
-	TTFTP50Ms     float64 `json:"ttftP50Ms"`
-	TTFTP95Ms     float64 `json:"ttftP95Ms"`
-	TPOTP50Ms     float64 `json:"tpotP50Ms"`
-	Completed     int     `json:"completed"`
-	Errors        int     `json:"errors"`
+	Concurrency         int     `json:"concurrency"`
+	TotalTokPerS        float64 `json:"totalTokPerSec"`
+	SingleTokPerS       float64 `json:"singleTokPerSec"`
+	StreamMedianTokPerS float64 `json:"streamMedianTokPerSec,omitempty"`
+	TTFTP50Ms           float64 `json:"ttftP50Ms"`
+	TTFTP95Ms           float64 `json:"ttftP95Ms"`
+	TPOTP50Ms           float64 `json:"tpotP50Ms"`
+	Completed           int     `json:"completed"`
+	Errors              int     `json:"errors"`
+}
+
+// BenchmarkDomainC1Result records per-domain C1 throughput (Code / Math / Prose / Mean) and Reasoning Low (T=1.0).
+type BenchmarkDomainC1Result struct {
+	CodeTokPerS         float64 `json:"codeTokPerSec"`
+	MathTokPerS         float64 `json:"mathTokPerSec"`
+	ProseTokPerS        float64 `json:"proseTokPerSec"`
+	MeanTokPerS         float64 `json:"meanTokPerSec"`
+	ReasoningLowTokPerS float64 `json:"reasoningLowTokPerSec,omitempty"`
+}
+
+// BenchmarkMTPMetrics records speculative decoding / MTP acceptance deltas scraped from vLLM /metrics.
+type BenchmarkMTPMetrics struct {
+	AcceptancePct      float64 `json:"acceptancePct"`
+	MeanAcceptedLength float64 `json:"meanAcceptedLength"`
+	DraftTokens        int64   `json:"draftTokens,omitempty"`
+	AcceptedTokens     int64   `json:"acceptedTokens,omitempty"`
+}
+
+// BenchmarkLongContextResult records cold-prefill throughput, decode speed at context, and exact-key retrieval accuracy.
+type BenchmarkLongContextResult struct {
+	TargetTokens         int      `json:"targetTokens"`
+	InputTokens          int      `json:"inputTokens"`
+	ReservedOutputTokens int      `json:"reservedOutputTokens,omitempty"`
+	KeysFound            int      `json:"keysFound"`
+	KeysTotal            int      `json:"keysTotal"`
+	ColdPrefillTokPerSec float64  `json:"coldPrefillTokPerSec"`
+	DecodeTokPerSec      float64  `json:"decodeTokPerSec"`
+	TTFTSeconds          float64  `json:"ttftSeconds"`
+	KeysExpected         []string `json:"keysExpected,omitempty"`
+	KeysMatched          []string `json:"keysMatched,omitempty"`
+	Error                string   `json:"error,omitempty"`
 }
 
 // BenchmarkPerfResult aggregates performance metrics across all swept concurrency levels.
@@ -155,6 +225,8 @@ type BenchmarkPerfResult struct {
 	TPOTP50Ms              float64                     `json:"tpotP50Ms"`
 	EfficiencyTokPerSecGiB float64                     `json:"efficiencyTokPerSecPerGiB,omitempty"`
 	Levels                 []BenchmarkConcurrencyLevel `json:"levels,omitempty"`
+	DomainC1               *BenchmarkDomainC1Result    `json:"domainC1,omitempty"`
+	MTP                    *BenchmarkMTPMetrics        `json:"mtp,omitempty"`
 }
 
 // BenchmarkCategoryScore summarizes pass rate for a single quality category.
@@ -192,9 +264,10 @@ type ModelBenchmarkStatus struct {
 	Phase       string                     `json:"phase,omitempty"`
 	Progress    int                        `json:"progress,omitempty"`
 	CurrentStep string                     `json:"currentStep,omitempty"`
-	Hardware    *BenchmarkHardwareSnapshot `json:"hardware,omitempty"`
-	Performance *BenchmarkPerfResult       `json:"performance,omitempty"`
-	Quality     *BenchmarkQualityResult    `json:"quality,omitempty"`
+	Hardware    *BenchmarkHardwareSnapshot  `json:"hardware,omitempty"`
+	Performance *BenchmarkPerfResult        `json:"performance,omitempty"`
+	LongContext *BenchmarkLongContextResult `json:"longContext,omitempty"`
+	Quality     *BenchmarkQualityResult     `json:"quality,omitempty"`
 	StartedAt   *metav1.Time               `json:"startedAt,omitempty"`
 	CompletedAt *metav1.Time               `json:"completedAt,omitempty"`
 	Duration    string                     `json:"duration,omitempty"`
