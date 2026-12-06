@@ -169,7 +169,7 @@ type BenchmarkWorkloadResult struct {
 	CostPer1MTokensUSD float64 `json:"costPer1MTokensUSD,omitempty"`
 }
 
-// S3ArtifactConfig configures optional S3-compatible artifact upload (MinIO / VAST S3 / AWS S3).
+// S3ArtifactConfig configures optional S3-compatible or Kubernetes COSI artifact upload.
 type S3ArtifactConfig struct {
 	Endpoint            string        `json:"endpoint"`
 	Bucket              string        `json:"bucket"`

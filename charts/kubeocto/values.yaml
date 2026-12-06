@@ -73,4 +73,25 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
+# Optional cluster-wide default S3 / Kubernetes COSI target for benchmark reports (JSON + HTML)
+artifacts:
+  cosi:
+    enabled: false
+    bucketClassName: ""
+    bucketAccessClassName: ""
+    bucketClaimName: "kubeocto-benchmarks"
+    bucketAccessName: "kubeocto-benchmarks-access"
+    secretName: "kubeocto-benchmarks-cosi"
+    prefix: "benchmarks"
+    autoUpload: false
+  s3:
+    enabled: false
+    endpoint: ""
+    bucket: ""
+    prefix: "benchmarks"
+    region: ""
+    existingSecret: ""
+    insecureSkipVerify: false
+    autoUpload: false
+
 extraArgs: []

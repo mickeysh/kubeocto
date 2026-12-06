@@ -854,6 +854,27 @@
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="bm-cat" value="needle" checked /> Needle (4k/16k)</label>
           </div>
         </details>
+        <div id="bmS3Box" class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <label style="display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; cursor:pointer;">
+              <input id="bmS3Enable" type="checkbox" onchange="$('bmS3Details').classList.toggle('hidden', !this.checked)" />
+              Upload JSON &amp; HTML Report to S3 / COSI
+            </label>
+            <span id="bmS3StatusBadge" class="tag mono" style="font-size:11px; background:var(--surface-alt); border:1px solid var(--border);">Checking cluster default…</span>
+          </div>
+          <div id="bmS3Details" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+            <div class="muted" style="font-size:11px;">Leave overrides blank to use the cluster COSI/S3 default, or pick any COSI <span class="mono">BucketInfo</span> / S3 credentials Secret in this namespace.</div>
+            <div class="grid-2">
+              <div class="field"><label>COSI / S3 Credentials Secret (optional)</label><select id="bmS3Secret" class="input mono"><option value="">Use cluster default</option></select></div>
+              <div class="field"><label>Key Prefix</label><input id="bmS3Prefix" class="input mono" placeholder="benchmarks" /></div>
+            </div>
+            <div class="grid-3">
+              <div class="field"><label>S3 Endpoint (override)</label><input id="bmS3Endpoint" class="input mono" placeholder="auto from COSI Secret" /></div>
+              <div class="field"><label>Bucket (override)</label><input id="bmS3Bucket" class="input mono" placeholder="auto from COSI Secret" /></div>
+              <div class="field"><label>Region (override)</label><input id="bmS3Region" class="input mono" placeholder="us-east-1" /></div>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="modal-foot">
         <span class="muted mono" style="font-size:11px;" id="bmTargetNs"></span>
@@ -2634,8 +2655,20 @@
             ${(wl.energyJPerToken || wl.costPer1MTokensUSD) ? `<div class="mono muted" style="font-size:11px;margin-top:8px;">Energy: <strong>${(wl.energyJPerToken||0).toFixed(3)} J/tok</strong> · Cost: <strong>$${(wl.costPer1MTokensUSD||0).toFixed(3)} / 1M output tokens</strong></div>` : ""}
           </div>`
         : "";
-      const artCard = art && art.rawResultsURI
-        ? `<div class="card" style="padding:10px 12px;font-size:11.5px;" class="mono"><strong>S3 Artifacts:</strong> <span class="mono">${esc(art.rawResultsURI)}</span></div>`
+      const repHtmlUrl = `/api/v1/benchmarks/${encodeURIComponent(b.metadata.namespace)}/${encodeURIComponent(b.metadata.name)}/report?format=html`;
+      const repJsonUrl = `/api/v1/benchmarks/${encodeURIComponent(b.metadata.namespace)}/${encodeURIComponent(b.metadata.name)}/report?format=json`;
+      const artCard = (st.phase === "Succeeded" || (art && (art.rawResultsURI || art.reportURI)))
+        ? `<div class="card" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <strong style="font-size:12px; color:var(--teal);">Reports &amp; S3 Artifacts</strong>
+              <div style="display:flex; gap:6px;">
+                <a class="btn btn-teal btn-sm" href="${repHtmlUrl}" target="_blank" rel="noopener">Open HTML Report ↗</a>
+                <a class="btn btn-ghost btn-sm" href="${repJsonUrl}" target="_blank" rel="noopener">Download JSON</a>
+              </div>
+            </div>
+            ${art && art.rawResultsURI ? `<div class="mono" style="font-size:11px;"><span class="muted">JSON:</span> ${esc(art.rawResultsURI)}</div>` : ""}
+            ${art && art.reportURI ? `<div class="mono" style="font-size:11px;"><span class="muted">HTML:</span> ${esc(art.reportURI)}</div>` : ""}
+          </div>`
         : "";
       body.innerHTML = `
         ${topCards}
@@ -2749,7 +2782,7 @@
       if ($("bmKVCacheBox")) $("bmKVCacheBox").classList.toggle("hidden", s !== "kv-cache");
       if ($("bmWorkloadBox")) $("bmWorkloadBox").classList.toggle("hidden", s !== "workload");
     }
-    function openBenchModal(prefillNs = "", prefillModel = "") {
+    async function openBenchModal(prefillNs = "", prefillModel = "") {
       const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
       $("bmTargetNs").textContent = `target namespace: ${targetNs}`;
       const mdls = state.models.filter(m => targetNs === "all" || m.metadata.namespace === targetNs);
@@ -2757,6 +2790,34 @@
       if (prefillNs && prefillModel) $("bmModel").value = `${prefillNs}/${prefillModel}`;
       syncBenchModalModel(); syncBenchSuiteUI();
       $("benchModalWrap").classList.add("open");
+      try {
+        const [artCfg, secs] = await Promise.all([
+          api("/api/v1/artifacts/config").catch(() => null),
+          api(`/api/v1/secrets?namespace=${encodeURIComponent(targetNs)}`).catch(() => []),
+        ]);
+        const badge = $("bmS3StatusBadge");
+        const chk = $("bmS3Enable");
+        const det = $("bmS3Details");
+        if (artCfg && artCfg.configured) {
+          const modeLbl = artCfg.mode === "cosi" ? "COSI" : "S3";
+          const targetLbl = artCfg.bucket ? `${artCfg.bucket}${artCfg.prefix ? "/" + artCfg.prefix : ""}` : (artCfg.secretName || "configured");
+          badge.textContent = `${modeLbl} Default: ${targetLbl}`;
+          badge.style.background = "var(--success-soft)";
+          badge.style.color = "var(--success)";
+          chk.checked = true;
+          det.classList.remove("hidden");
+          if (!$("bmS3Prefix").value && artCfg.prefix) $("bmS3Prefix").placeholder = artCfg.prefix;
+        } else {
+          badge.textContent = "Manual S3 / COSI config";
+          badge.style.background = "var(--surface-alt)";
+          badge.style.color = "var(--muted)";
+          chk.checked = false;
+          det.classList.add("hidden");
+        }
+        const secList = Array.isArray(secs) ? secs : [];
+        $("bmS3Secret").innerHTML = `<option value="">${artCfg && artCfg.configured ? "Use cluster default (" + esc(artCfg.secretName || artCfg.bucket || "default") + ")" : "Select Secret (COSI BucketInfo or S3 keys)"}</option>` +
+          secList.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${(s.keys || []).includes("BucketInfo") ? " (COSI BucketInfo)" : ""}</option>`).join("");
+      } catch (_) {}
     }
     function closeBenchModal() { $("benchModalWrap").classList.remove("open"); }
     function syncBenchModalModel() {
@@ -2796,6 +2857,16 @@
         serverWatts: Number($("bmWlWatts")?.value) || 0,
         costPerHourUSD: Number($("bmWlCost")?.value) || 0,
       } : undefined;
+      const s3Enabled = $("bmS3Enable")?.checked;
+      const runner = s3Enabled ? {
+        artifactUpload: {
+          endpoint: ($("bmS3Endpoint")?.value || "").trim() || undefined,
+          bucket: ($("bmS3Bucket")?.value || "").trim() || undefined,
+          prefix: ($("bmS3Prefix")?.value || "").trim() || undefined,
+          region: ($("bmS3Region")?.value || "").trim() || undefined,
+          credentialsSecretRef: ($("bmS3Secret")?.value || "").trim() ? { name: $("bmS3Secret").value.trim() } : undefined,
+        },
+      } : undefined;
       try {
         await api("/api/v1/benchmarks", {
           method: "POST",
@@ -2805,6 +2876,7 @@
             historyLimit,
             kvCache,
             workload,
+            runner,
             concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
             requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
             domainSplitC1: isField ? ($("bmDomainC1")?.checked ?? true) : false,

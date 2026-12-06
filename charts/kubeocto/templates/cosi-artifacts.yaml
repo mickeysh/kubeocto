@@ -1,0 +1,26 @@
+{{- if .Values.artifacts.cosi.enabled }}
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketClaim
+metadata:
+  name: {{ .Values.artifacts.cosi.bucketClaimName | default "kubeocto-benchmarks" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubeocto.labels" . | nindent 4 }}
+spec:
+  bucketClassName: {{ required "artifacts.cosi.bucketClassName is required when artifacts.cosi.enabled=true" .Values.artifacts.cosi.bucketClassName }}
+  protocols:
+    - s3
+---
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketAccess
+metadata:
+  name: {{ .Values.artifacts.cosi.bucketAccessName | default "kubeocto-benchmarks-access" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubeocto.labels" . | nindent 4 }}
+spec:
+  bucketClaimName: {{ .Values.artifacts.cosi.bucketClaimName | default "kubeocto-benchmarks" }}
+  bucketAccessClassName: {{ required "artifacts.cosi.bucketAccessClassName is required when artifacts.cosi.enabled=true" .Values.artifacts.cosi.bucketAccessClassName }}
+  credentialsSecretName: {{ .Values.artifacts.cosi.secretName | default "kubeocto-benchmarks-cosi" }}
+  protocol: s3
+{{- end }}
