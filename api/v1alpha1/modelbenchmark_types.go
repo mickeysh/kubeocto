@@ -109,6 +109,90 @@ type BenchmarkLMEvalSpec struct {
 	IncludePerf *bool `json:"includePerf,omitempty"`
 }
 
+// BenchmarkKVCacheSpec configures a KV-cache tier benchmark comparing cold prefill vs. warm prefix reuse.
+type BenchmarkKVCacheSpec struct {
+	Enabled            bool   `json:"enabled,omitempty"`
+	TierLabel          string `json:"tierLabel,omitempty"`          // e.g. "gpu-prefix", "cpu-ram", "local-nvme", "shared-nfs"
+	ContextLengths     []int  `json:"contextLengths,omitempty"`     // default: [8192, 16384, 32768]
+	Repeats            int    `json:"repeats,omitempty"`            // warm replays per context length (default: 3)
+	Concurrency        int    `json:"concurrency,omitempty"`        // concurrent warm replays (default: 1)
+	ReservedOutputToks int    `json:"reservedOutputTokens,omitempty"` // default: 64
+}
+
+// BenchmarkKVCachePoint holds cold vs warm KV-cache metrics at a single context length.
+type BenchmarkKVCachePoint struct {
+	ContextTokens        int     `json:"contextTokens"`
+	ColdTTFTMs           float64 `json:"coldTTFTMs"`
+	WarmTTFTMs           float64 `json:"warmTTFTMs"`
+	SpeedupFactor        float64 `json:"speedupFactor"`
+	PrefillSavedPct      float64 `json:"prefillSavedPct"`
+	RetrievalTokPerSec   float64 `json:"retrievalTokPerSec"`
+	EstimatedHitRatePct  float64 `json:"estimatedHitRatePct"`
+}
+
+// BenchmarkKVCacheResult aggregates KV-cache tier benchmark results.
+type BenchmarkKVCacheResult struct {
+	TierLabel            string                  `json:"tierLabel,omitempty"`
+	AvgSpeedupFactor     float64                 `json:"avgSpeedupFactor"`
+	AvgPrefillSavedPct   float64                 `json:"avgPrefillSavedPct"`
+	PeakRetrievalTokPerS float64                 `json:"peakRetrievalTokPerSec"`
+	Points               []BenchmarkKVCachePoint `json:"points,omitempty"`
+}
+
+// BenchmarkWorkloadSpec configures realistic workload arrival-rate simulation and SLO goodput.
+type BenchmarkWorkloadSpec struct {
+	Profile                string  `json:"profile,omitempty"`                // rag | agent | coding | doc-processing | chat
+	ArrivalRateRPS         float64 `json:"arrivalRateRPS,omitempty"`         // target requests/sec (default: 1.0)
+	TotalRequests          int     `json:"totalRequests,omitempty"`          // total simulated requests (default: 12)
+	SharedPrefixRatio      float64 `json:"sharedPrefixRatio,omitempty"`      // 0..1 fraction of prompt shared across requests
+	TTFTBudgetMs           float64 `json:"ttftBudgetMs,omitempty"`           // SLO TTFT budget in ms (default: 2000)
+	TPOTBudgetMs           float64 `json:"tpotBudgetMs,omitempty"`           // SLO TPOT budget in ms (default: 50)
+	CustomDatasetConfigMap string  `json:"customDatasetConfigMap,omitempty"` // optional ConfigMap with prompts.jsonl
+	ServerWatts            float64 `json:"serverWatts,omitempty"`            // optional power draw in watts for energy/token
+	CostPerHourUSD         float64 `json:"costPerHourUSD,omitempty"`         // optional hourly infra cost for $/1M tokens
+}
+
+// BenchmarkWorkloadResult reports realistic workload throughput, SLO goodput, energy, and cost.
+type BenchmarkWorkloadResult struct {
+	Profile            string  `json:"profile,omitempty"`
+	TotalRequests      int     `json:"totalRequests"`
+	SuccessfulRequests int     `json:"successfulRequests"`
+	SLOMetRequests     int     `json:"sloMetRequests"`
+	SLOCompliancePct   float64 `json:"sloCompliancePct"`
+	GoodputRPS         float64 `json:"goodputRPS"`
+	TTFTP50Ms          float64 `json:"ttftP50Ms"`
+	TTFTP95Ms          float64 `json:"ttftP95Ms"`
+	TPOTP50Ms          float64 `json:"tpotP50Ms"`
+	TPOTP95Ms          float64 `json:"tpotP95Ms"`
+	OutputTokensTotal  int64   `json:"outputTokensTotal"`
+	EnergyJPerToken    float64 `json:"energyJPerToken,omitempty"`
+	CostPer1MTokensUSD float64 `json:"costPer1MTokensUSD,omitempty"`
+}
+
+// S3ArtifactConfig configures optional S3-compatible artifact upload (MinIO / VAST S3 / AWS S3).
+type S3ArtifactConfig struct {
+	Endpoint            string        `json:"endpoint"`
+	Bucket              string        `json:"bucket"`
+	Prefix              string        `json:"prefix,omitempty"`
+	Region              string        `json:"region,omitempty"`
+	CredentialsSecretRef *SecretKeyRef `json:"credentialsSecretRef,omitempty"` // Secret with access_key / secret_key
+}
+
+// BenchmarkRunnerSpec configures an external pluggable benchmark runner Kubernetes Job.
+type BenchmarkRunnerSpec struct {
+	Image          string            `json:"image"`
+	Command        []string          `json:"command,omitempty"`
+	Args           []string          `json:"args,omitempty"`
+	ArtifactUpload *S3ArtifactConfig `json:"artifactUpload,omitempty"`
+}
+
+// BenchmarkArtifactsStatus stores S3 URIs of offloaded raw benchmark results and reports.
+type BenchmarkArtifactsStatus struct {
+	RawResultsURI string `json:"rawResultsURI,omitempty"`
+	ReportURI     string `json:"reportURI,omitempty"`
+	TelemetryURI  string `json:"telemetryURI,omitempty"`
+}
+
 // ModelBenchmarkSpec defines a benchmark run against a Model managed by KubeOcto.
 type ModelBenchmarkSpec struct {
 	// ModelRef is the name of the Model CR in the same namespace to benchmark.
@@ -145,6 +229,18 @@ type ModelBenchmarkSpec struct {
 	// LMEval configures an official EleutherAI lm-evaluation-harness Job when suite is "lm-eval".
 	// +optional
 	LMEval *BenchmarkLMEvalSpec `json:"lmEval,omitempty"`
+
+	// KVCache configures the KV-cache tier benchmark comparing cold prefill vs warm prefix hits.
+	// +optional
+	KVCache *BenchmarkKVCacheSpec `json:"kvCache,omitempty"`
+
+	// Workload configures realistic workload simulation (RAG/Agent/Coding/Doc/Chat) and SLO goodput.
+	// +optional
+	Workload *BenchmarkWorkloadSpec `json:"workload,omitempty"`
+
+	// Runner configures an external pluggable Job runner and optional S3 artifact offload.
+	// +optional
+	Runner *BenchmarkRunnerSpec `json:"runner,omitempty"`
 
 	// AuthSecretRef optionally overrides the Bearer token Secret. When omitted, KubeOcto
 	// automatically reuses Model.spec.smokeTest.authSecretRef or ModelServer.spec.omlx.authSecretRef.
@@ -275,8 +371,11 @@ type ModelBenchmarkStatus struct {
 	CurrentStep string                     `json:"currentStep,omitempty"`
 	Hardware    *BenchmarkHardwareSnapshot  `json:"hardware,omitempty"`
 	Performance *BenchmarkPerfResult        `json:"performance,omitempty"`
-	LongContext *BenchmarkLongContextResult `json:"longContext,omitempty"`
-	Quality     *BenchmarkQualityResult     `json:"quality,omitempty"`
+	LongContext     *BenchmarkLongContextResult `json:"longContext,omitempty"`
+	KVCache         *BenchmarkKVCacheResult     `json:"kvCache,omitempty"`
+	Workload        *BenchmarkWorkloadResult    `json:"workload,omitempty"`
+	Artifacts       *BenchmarkArtifactsStatus   `json:"artifacts,omitempty"`
+	Quality         *BenchmarkQualityResult     `json:"quality,omitempty"`
 	StartedAt   *metav1.Time               `json:"startedAt,omitempty"`
 	CompletedAt     *metav1.Time               `json:"completedAt,omitempty"`
 	Duration        string                     `json:"duration,omitempty"`

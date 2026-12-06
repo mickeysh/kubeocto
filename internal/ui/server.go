@@ -27,6 +27,7 @@ import (
 	sigyaml "sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/drivers"
 	"github.com/kubeocto/kubeocto/internal/omlx"
 	"github.com/kubeocto/kubeocto/internal/smoke"
 	"github.com/kubeocto/kubeocto/internal/telemetry"
@@ -81,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/drivers", s.handleListDrivers)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	mux.HandleFunc("GET /api/v1/support-bundle", s.handleSupportBundle)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
@@ -143,9 +145,22 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	v := s.Version
 	if v == "" {
-		v = "v0.3.3"
+		v = "v0.3.4"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": v})
+}
+
+func (s *Server) handleListDrivers(w http.ResponseWriter, r *http.Request) {
+	type driverInfo struct {
+		Name         string                     `json:"name"`
+		Capabilities drivers.EngineCapabilities `json:"capabilities"`
+	}
+	all := drivers.All()
+	items := make([]driverInfo, 0, len(all))
+	for _, d := range all {
+		items = append(items, driverInfo{Name: d.Name(), Capabilities: d.Capabilities()})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
@@ -612,8 +627,9 @@ type serviceParams struct {
 }
 
 type patchModelRequest struct {
-	State      *v1alpha1.ModelState   `json:"state,omitempty"`
-	ServerRefs []string               `json:"serverRefs,omitempty"`
+	State          *v1alpha1.ModelState    `json:"state,omitempty"`
+	Replicas       *int32                  `json:"replicas,omitempty"`
+	ServerRefs     []string                `json:"serverRefs,omitempty"`
 	Pinned     *bool                  `json:"pinned,omitempty"`
 	Settings   map[string]any         `json:"settings,omitempty"`
 	VLLM       *vllmParams            `json:"vllm,omitempty"`
@@ -648,6 +664,18 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid state %q", *req.State))
 			return
+		}
+	}
+	if req.Replicas != nil {
+		rVal := *req.Replicas
+		if rVal < 0 {
+			rVal = 0
+		}
+		m.Spec.Replicas = &rVal
+		if rVal == 0 {
+			m.Spec.State = v1alpha1.ModelStateUnloaded
+		} else if m.Spec.State == v1alpha1.ModelStateUnloaded || m.Spec.State == "" {
+			m.Spec.State = v1alpha1.ModelStateLoaded
 		}
 	}
 
@@ -767,7 +795,8 @@ type createModelRequest struct {
 	Engine                 string         `json:"engine"`
 	ModelID                string         `json:"modelId"`
 	ServerRefs             []string       `json:"serverRefs"`
-	State                  string         `json:"state"`
+	State                  string                  `json:"state"`
+	Replicas               *int32                  `json:"replicas,omitempty"`
 	HFRepo                 string         `json:"hfRepo,omitempty"`
 	Pinned                 bool           `json:"pinned,omitempty"`
 	DeleteFromDiskOnDelete bool           `json:"deleteFromDiskOnDelete,omitempty"`
@@ -885,6 +914,7 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 			SourceRepo: strings.TrimSpace(req.SourceRepo),
 			ServerRefs: req.ServerRefs,
 			State:      state,
+			Replicas:   req.Replicas,
 			Port:       req.Port,
 		},
 	}
@@ -912,48 +942,87 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 			m.Spec.SmokeTest = buildSmokeTestSpec(req.SmokeType, req.SmokePath, req.SmokeExpect)
 		}
 	} else {
+		isSGLang := strings.EqualFold(req.Engine, "sglang")
 		port := req.Port
 		if port <= 0 {
-			port = 8000
+			if isSGLang {
+				port = 30000
+			} else {
+				port = 8000
+			}
 		}
+		m.Spec.Port = port
 		img := req.Image
 		if req.VLLM != nil && req.VLLM.Image != "" {
 			img = req.VLLM.Image
 		}
 		if img == "" {
-			img = "vllm/vllm-openai:latest"
+			if isSGLang {
+				img = "lmsysorg/sglang:latest"
+			} else {
+				img = "vllm/vllm-openai:latest"
+			}
 		}
 		modelArg := req.ModelID
 		if req.VLLM != nil && req.VLLM.ModelsHostDir != "" {
 			modelArg = "/models"
 		}
-		args := []string{modelArg, "--served-model-name", req.ModelID, "--host", "0.0.0.0", "--port", fmt.Sprintf("%d", port)}
-		if req.VLLM != nil {
-			addArg := func(k, v string) {
-				if v != "" {
-					args = append(args, k, v)
+		var cmd []string
+		var args []string
+		ctrName := "vllm"
+		if isSGLang {
+			ctrName = "sglang"
+			cmd = []string{"python3", "-m", "sglang.launch_server"}
+			args = []string{"--model-path", modelArg, "--served-model-name", req.ModelID, "--host", "0.0.0.0", "--port", fmt.Sprintf("%d", port), "--enable-metrics"}
+			if req.VLLM != nil {
+				addArg := func(k, v string) {
+					if v != "" {
+						args = append(args, k, v)
+					}
+				}
+				addArg("--mem-fraction-static", req.VLLM.GpuMemUtil)
+				addArg("--context-length", req.VLLM.MaxModelLen)
+				addArg("--max-running-requests", req.VLLM.MaxNumSeqs)
+				addArg("--kv-cache-dtype", req.VLLM.KvCacheDtype)
+				addArg("--reasoning-parser", req.VLLM.Reasoning)
+				addArg("--tool-call-parser", req.VLLM.ToolParser)
+				for _, line := range strings.Split(req.VLLM.ExtraArgs, "\n") {
+					line = strings.TrimSpace(line)
+					if line != "" {
+						args = append(args, strings.Fields(line)...)
+					}
 				}
 			}
-			addArg("--gpu-memory-utilization", req.VLLM.GpuMemUtil)
-			addArg("--max-model-len", req.VLLM.MaxModelLen)
-			addArg("--max-num-seqs", req.VLLM.MaxNumSeqs)
-			addArg("--kv-cache-dtype", req.VLLM.KvCacheDtype)
-			addArg("--reasoning-parser", req.VLLM.Reasoning)
-			if req.VLLM.ToolParser != "" {
-				args = append(args, "--enable-auto-tool-choice", "--tool-call-parser", req.VLLM.ToolParser)
-			}
-			for _, line := range strings.Split(req.VLLM.ExtraArgs, "\n") {
-				line = strings.TrimSpace(line)
-				if line != "" {
-					args = append(args, strings.Fields(line)...)
+		} else {
+			cmd = []string{"vllm", "serve"}
+			args = []string{modelArg, "--served-model-name", req.ModelID, "--host", "0.0.0.0", "--port", fmt.Sprintf("%d", port)}
+			if req.VLLM != nil {
+				addArg := func(k, v string) {
+					if v != "" {
+						args = append(args, k, v)
+					}
+				}
+				addArg("--gpu-memory-utilization", req.VLLM.GpuMemUtil)
+				addArg("--max-model-len", req.VLLM.MaxModelLen)
+				addArg("--max-num-seqs", req.VLLM.MaxNumSeqs)
+				addArg("--kv-cache-dtype", req.VLLM.KvCacheDtype)
+				addArg("--reasoning-parser", req.VLLM.Reasoning)
+				if req.VLLM.ToolParser != "" {
+					args = append(args, "--enable-auto-tool-choice", "--tool-call-parser", req.VLLM.ToolParser)
+				}
+				for _, line := range strings.Split(req.VLLM.ExtraArgs, "\n") {
+					line = strings.TrimSpace(line)
+					if line != "" {
+						args = append(args, strings.Fields(line)...)
+					}
 				}
 			}
 		}
 
 		container := corev1.Container{
-			Name:    "vllm",
+			Name:    ctrName,
 			Image:   img,
-			Command: []string{"vllm", "serve"},
+			Command: cmd,
 			Args:    args,
 			Ports:   []corev1.ContainerPort{{Name: "http", ContainerPort: port}},
 			ReadinessProbe: &corev1.Probe{
@@ -1701,8 +1770,11 @@ type createBenchmarkRequest struct {
 	LMEvalCachePVC string                 `json:"lmEvalCachePVC,omitempty"`
 	CacheRef       *v1alpha1.CacheRefSpec `json:"cacheRef,omitempty"`
 	IncludePerf    *bool                  `json:"includePerf,omitempty"`
-	Schedule       string                 `json:"schedule,omitempty"`
-	HistoryLimit   *int32                 `json:"historyLimit,omitempty"`
+	Schedule       string                          `json:"schedule,omitempty"`
+	HistoryLimit   *int32                          `json:"historyLimit,omitempty"`
+	KVCache        *v1alpha1.BenchmarkKVCacheSpec  `json:"kvCache,omitempty"`
+	Workload       *v1alpha1.BenchmarkWorkloadSpec `json:"workload,omitempty"`
+	Runner         *v1alpha1.BenchmarkRunnerSpec   `json:"runner,omitempty"`
 }
 
 func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
@@ -1744,6 +1816,9 @@ func (s *Server) handleCreateBenchmark(w http.ResponseWriter, r *http.Request) {
 			Tag:          req.Tag,
 			Schedule:     strings.TrimSpace(req.Schedule),
 			HistoryLimit: req.HistoryLimit,
+			KVCache:      req.KVCache,
+			Workload:     req.Workload,
+			Runner:       req.Runner,
 		},
 	}
 	if len(req.Concurrency) > 0 || req.PromptTokens > 0 || req.OutputTokens > 0 || req.ReqsPerLevel > 0 || req.DomainSplitC1 || req.IncludeReasoningC1 || req.ScrapeMTPMetrics != nil {

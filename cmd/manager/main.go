@@ -144,7 +144,7 @@ func main() {
 	if runAPI {
 		if err := mgr.Add(&ui.Server{
 			Addr:       uiAddr,
-			Version:    "v0.3.3",
+			Version:    "v0.3.4",
 			Client:     mgr.GetClient(),
 			KubeClient: kubeClient,
 			Telemetry:  telemetryCollector,

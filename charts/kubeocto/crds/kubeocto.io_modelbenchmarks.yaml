@@ -70,7 +70,7 @@ spec:
                 suite:
                   type: string
                   default: standard
-                  enum: [standard, deep, field-report, full-qualification, perf, quality, quick, lm-eval]
+                  enum: [standard, deep, field-report, full-qualification, perf, quality, quick, lm-eval, kv-cache, workload, custom-runner]
                 tag:
                   type: string
                 timeout:
@@ -135,6 +135,55 @@ spec:
                       properties:
                         name: {type: string}
                         key: {type: string}
+                kvCache:
+                  type: object
+                  properties:
+                    enabled: {type: boolean}
+                    tierLabel: {type: string}
+                    contextLengths:
+                      type: array
+                      items: {type: integer}
+                    repeats: {type: integer}
+                    concurrency: {type: integer}
+                    reservedOutputTokens: {type: integer}
+                workload:
+                  type: object
+                  properties:
+                    profile:
+                      type: string
+                      enum: [rag, agent, coding, doc-processing, chat]
+                    arrivalRateRPS: {type: number}
+                    totalRequests: {type: integer}
+                    sharedPrefixRatio: {type: number}
+                    ttftBudgetMs: {type: number}
+                    tpotBudgetMs: {type: number}
+                    customDatasetConfigMap: {type: string}
+                    serverWatts: {type: number}
+                    costPerHourUSD: {type: number}
+                runner:
+                  type: object
+                  properties:
+                    image: {type: string}
+                    command:
+                      type: array
+                      items: {type: string}
+                    args:
+                      type: array
+                      items: {type: string}
+                    artifactUpload:
+                      type: object
+                      required: [endpoint, bucket]
+                      properties:
+                        endpoint: {type: string}
+                        bucket: {type: string}
+                        prefix: {type: string}
+                        region: {type: string}
+                        credentialsSecretRef:
+                          type: object
+                          required: [name, key]
+                          properties:
+                            name: {type: string}
+                            key: {type: string}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

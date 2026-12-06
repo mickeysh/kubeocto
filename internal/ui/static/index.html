@@ -223,6 +223,7 @@
           <button class="pill active" data-engine="all">All</button>
           <button class="pill" data-engine="omlx">Apple oMLX</button>
           <button class="pill" data-engine="vllm">vLLM</button>
+          <button class="pill" data-engine="sglang">SGLang</button>
           <button class="pill" data-engine="nim">NIM</button>
           <button class="pill" data-engine="container">Container</button>
         </div>
@@ -287,13 +288,18 @@
         </div>
       </div>
 
+      <div id="benchSuiteBar" class="bm-suite-bar">
+        <div id="benchSuitePills" class="pills"></div>
+        <span id="benchSuiteHint" class="bm-suite-hint"></span>
+      </div>
+
       <div id="benchResultsPane" class="card">
         <div class="table-wrap">
           <table>
-            <thead>
+            <thead id="benchHead">
               <tr>
                 <th style="width:32px;"><input type="checkbox" id="benchSelectAll" onchange="toggleBenchSelectAll(this.checked)" title="Select all visible" /></th>
-                <th>Model &amp; Tag</th><th>Hardware / Server</th><th>Quality</th><th>Decode (c=1)</th><th>Peak (t/s)</th><th>TTFT p50/p95</th><th>Efficiency</th><th>Status</th><th style="text-align:right;">Actions</th>
+                <th>Model &amp; Suite</th><th>Hardware / Server</th><th>Key Metrics (Suite-Adaptive)</th><th>Status</th><th style="text-align:right;">Actions</th>
               </tr>
             </thead>
             <tbody id="benchBody"></tbody>
@@ -311,6 +317,8 @@
             </button>
           </div>
         </div>
+        <div id="benchSuiteCompareHost" class="hidden" style="display:flex; flex-direction:column; gap:14px;"></div>
+        <div id="benchPerfCompareWrap" style="display:flex; flex-direction:column; gap:14px;">
         <div id="benchFieldReportHost"></div>
         <div class="card" style="padding:16px;">
           <div class="toolbar" style="margin-bottom:10px;">
@@ -341,6 +349,7 @@
           </div>
           <div id="benchPromptMeta" style="padding:10px 12px; border-radius:8px; background:var(--surface-alt); font-size:12px;"></div>
           <div id="benchPromptDiffGrid" class="diff-grid"></div>
+        </div>
         </div>
       </div>
     </section>
@@ -537,7 +546,7 @@
         <div id="dmFormPane" style="display:flex; flex-direction:column; gap:12px;">
           <div class="grid-2">
             <button id="modeOmlx" class="btn btn-teal" onclick="setDeployMode('omlx')">Apple Silicon (oMLX)</button>
-            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">Kubernetes GPU (vLLM)</button>
+            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">Kubernetes GPU (vLLM / SGLang / NIM)</button>
           </div>
 
           <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
@@ -586,17 +595,26 @@
           </div>
 
           <div id="formK8s" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
-            <div class="grid-2">
+            <div class="grid-3">
+              <div class="field"><label>Engine</label>
+                <select id="k8sEngine" class="input mono" onchange="syncK8sEngineDefaults()">
+                  <option value="vllm" selected>vLLM</option>
+                  <option value="sglang">SGLang (native)</option>
+                  <option value="nim">NVIDIA NIM</option>
+                  <option value="container">Custom Container</option>
+                </select>
+              </div>
               <div class="field"><label>Resource Name</label><input id="k8sName" class="input mono" placeholder="my-vllm-model" /></div>
               <div class="field"><label>Served Model ID</label><input id="k8sModelId" class="input mono" placeholder="Qwen/Qwen3-8B" /></div>
             </div>
             <div class="grid-3">
-              <div class="field" style="grid-column: span 2;"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
+              <div class="field"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
               <div class="field"><label>Port / Mem</label><div style="display:flex; gap:6px;"><input id="k8sPort" class="input mono" type="number" value="8000" style="width:74px;" /><input id="k8sMem" class="input mono" value="16Gi" /></div></div>
+              <div class="field"><label>Replicas (/scale)</label><input id="k8sReplicas" class="input mono" type="number" min="0" max="32" value="1" /></div>
             </div>
             <div class="field"><label>Target GPU Servers</label><div id="k8sServersBox" style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;"></div></div>
             <details class="acc" open>
-              <summary><span>▸ vLLM Arguments</span><span class="mono" style="color:var(--teal);">builds args[]</span></summary>
+              <summary><span id="k8sArgsTitle">▸ vLLM Arguments</span><span class="mono" style="color:var(--teal);">builds args[]</span></summary>
               <div class="grid-3" style="margin-top:10px;">
                 <div class="field"><label>--gpu-mem-util</label><input id="k8sGpuUtil" class="input mono" placeholder="0.45" /></div>
                 <div class="field"><label>--max-model-len</label><input id="k8sMaxLen" class="input mono" placeholder="65536" /></div>
@@ -716,6 +734,8 @@
               <option value="deep">Deep (~50 quality cases · 7 categories + Perf)</option>
               <option value="field-report">Field Report (Domain C1 + C8 + MTP + Long-Context)</option>
               <option value="full-qualification">Full Qualification (Field Report + Deep Quality)</option>
+              <option value="kv-cache">KV-Cache Tiers (Cold vs Warm Prefix Reuse)</option>
+              <option value="workload">Realistic Workload &amp; SLO Goodput (RAG / Agent / Coding)</option>
               <option value="lm-eval">Official lm-eval (K8s Job · HuggingFace datasets)</option>
               <option value="quick">Quick Sanity (~11 cases + Perf · ~30s)</option>
               <option value="perf">Performance Sweep Only</option>
@@ -779,6 +799,42 @@
               </select>
             </div>
             <div class="field"><label>Exact Retrieval Keys</label><input id="bmLongKeys" class="input mono" type="number" min="1" max="10" value="3" /></div>
+          </div>
+        </div>
+        <div id="bmKVCacheBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
+          <strong style="font-size:12px; color:var(--teal);">KV-Cache Tier Benchmark (Cold Prefill vs Warm Shared-Prefix Retrieval)</strong>
+          <div class="grid-3">
+            <div class="field"><label>Storage / Cache Tier</label>
+              <select id="bmKvTier" class="input mono">
+                <option value="gpu-prefix">gpu-prefix</option>
+                <option value="cpu-ram">cpu-ram</option>
+                <option value="local-nvme" selected>local-nvme</option>
+                <option value="shared-nfs">shared-nfs</option>
+              </select>
+            </div>
+            <div class="field"><label>Context Lengths</label><input id="bmKvCtx" class="input mono" value="8192,16384,32768" /></div>
+            <div class="field"><label>Warm Repeats</label><input id="bmKvRep" class="input mono" type="number" min="1" max="10" value="3" /></div>
+          </div>
+        </div>
+        <div id="bmWorkloadBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--orange);">
+          <strong style="font-size:12px; color:var(--orange);">Realistic Workload &amp; SLO Goodput Simulation</strong>
+          <div class="grid-3">
+            <div class="field"><label>Profile</label>
+              <select id="bmWlProfile" class="input mono">
+                <option value="rag">rag (long prefix, short out)</option>
+                <option value="agent">agent (multi-turn tool use)</option>
+                <option value="coding">coding (repo context)</option>
+                <option value="doc-processing">doc-processing (batch)</option>
+                <option value="chat">chat (interactive)</option>
+              </select>
+            </div>
+            <div class="field"><label>Arrival Rate (req/s)</label><input id="bmWlRps" class="input mono" type="number" step="0.5" value="1.5" /></div>
+            <div class="field"><label>Total Requests</label><input id="bmWlReqs" class="input mono" type="number" min="2" max="100" value="12" /></div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>TTFT SLO (ms)</label><input id="bmWlTtft" class="input mono" type="number" value="2000" /></div>
+            <div class="field"><label>TPOT SLO (ms)</label><input id="bmWlTpot" class="input mono" type="number" value="45" /></div>
+            <div class="field"><label>Watts / $/hr (opt)</label><div style="display:flex;gap:4px;"><input id="bmWlWatts" class="input mono" type="number" placeholder="W" /><input id="bmWlCost" class="input mono" type="number" step="0.1" placeholder="$/h" /></div></div>
           </div>
         </div>
         <details class="acc" id="bmBuiltinBox">
@@ -922,13 +978,14 @@
 
   <div id="toast" class="toast"><span class="dot" style="background:var(--orange);"></span><span id="toastMsg"></span></div>
 
+  <script src="/js/benchmarks_views.js"></script>
   <script>
     const state = {
       ns: "all", namespaces: [], servers: [], models: [], activity: [], jobs: [], benchmarks: [], caches: [], storageClasses: [], modelRepos: [], nodes: [], secrets: [],
       tab: "models", engine: "all", server: "all", search: "",
       drawerKind: null, selected: null, dtab: "placement",
       srvMode: "omlx", deployMode: "omlx", deployView: "form",
-      benchSub: "results", benchSel: new Set(), benchBase: "",
+      benchSub: "results", benchSuite: "all", benchSel: new Set(), benchBase: "",
     };
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -1406,6 +1463,30 @@
               <button class="btn ${desired==='unloaded'?'btn-teal':'btn-ghost'}" onclick="patchModel('${ns}','${name}',{state:'unloaded'})">Unloaded</button>
             </div>
           </div>
+          ${!isOmlx ? (() => {
+            const curRep = m.spec?.replicas != null ? m.spec.replicas : (desired === "unloaded" ? 0 : 1);
+            const rdyRep = st.replicas ?? 0;
+            const hpaYaml = `apiVersion: autoscaling/v2\\nkind: HorizontalPodAutoscaler\\nmetadata:\\n  name: ${name}-hpa\\n  namespace: ${ns}\\nspec:\\n  scaleTargetRef:\\n    apiVersion: kubeocto.io/v1alpha1\\n    kind: Model\\n    name: ${name}\\n  minReplicas: 1\\n  maxReplicas: 4`;
+            return `<div class="card" style="padding:12px 14px; display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">Replicas (/scale · HPA / KEDA)</span>
+                <span class="mono" style="font-size:12px; color:var(--teal);">${rdyRep} ready / ${curRep} desired</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <button class="btn btn-ghost btn-sm" onclick="const el=$('drawerRepInput'); el.value=Math.max(0,(Number(el.value)||0)-1);">−</button>
+                <input id="drawerRepInput" class="input mono" type="number" min="0" max="32" value="${curRep}" style="width:72px; text-align:center;" />
+                <button class="btn btn-ghost btn-sm" onclick="const el=$('drawerRepInput'); el.value=Math.min(32,(Number(el.value)||0)+1);">+</button>
+                <button class="btn btn-teal btn-sm" style="margin-left:auto;" onclick="patchModel('${ns}','${name}',{replicas:Number($('drawerRepInput').value)||0})">Apply Scale</button>
+              </div>
+              <details style="font-size:11.5px;">
+                <summary class="muted" style="cursor:pointer;">Copy HPA / kubectl scale snippet</summary>
+                <div style="display:flex; gap:6px; margin-top:6px;">
+                  <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('kubectl -n ${ns} scale model/${name} --replicas=2');toast('Copied kubectl scale')">Copy kubectl scale</button>
+                  <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard?.writeText('${hpaYaml}');toast('Copied HPA YAML')">Copy HPA YAML</button>
+                </div>
+              </details>
+            </div>`;
+          })() : ""}
           <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <span class="muted" style="font-size:11px; font-weight:700; text-transform:uppercase;">Target Servers (Scale Up / Down)</span>
@@ -1792,10 +1873,13 @@
         };
       }
       const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+      const eng = $("k8sEngine")?.value || "vllm";
+      const repVal = $("k8sReplicas") ? Number($("k8sReplicas").value) : 1;
       return {
-        namespace: targetNs, name: $("k8sName").value.trim(), engine: "vllm",
-        modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: "loaded",
-        image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || 8000,
+        namespace: targetNs, name: $("k8sName").value.trim(), engine: eng,
+        modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: repVal === 0 ? "unloaded" : "loaded",
+        replicas: isNaN(repVal) ? 1 : repVal,
+        image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || (eng === "sglang" ? 30000 : 8000),
         memoryRequest: $("k8sMem").value.trim(), enableSmokeTest: $("k8sSmoke").checked,
         smokeType: $("k8sSmokeType").value,
         smokePath: $("k8sSmokePath").value.trim(),
@@ -1957,6 +2041,19 @@
       const m = state.models.find(x => x.metadata.namespace === ns && x.metadata.name === name);
       openModal(m || null);
     }
+    function syncK8sEngineDefaults() {
+      const eng = $("k8sEngine")?.value || "vllm";
+      if (eng === "sglang") {
+        if ($("k8sImage").value === "vllm/vllm-openai:latest" || !$("k8sImage").value) $("k8sImage").value = "lmsysorg/sglang:latest";
+        if ($("k8sPort").value === "8000" || !$("k8sPort").value) $("k8sPort").value = "30000";
+        if ($("k8sArgsTitle")) $("k8sArgsTitle").textContent = "▸ SGLang Arguments";
+      } else {
+        if ($("k8sImage").value === "lmsysorg/sglang:latest") $("k8sImage").value = "vllm/vllm-openai:latest";
+        if ($("k8sPort").value === "30000") $("k8sPort").value = "8000";
+        if ($("k8sArgsTitle")) $("k8sArgsTitle").textContent = eng === "vllm" ? "▸ vLLM Arguments" : `▸ ${eng.toUpperCase()} Arguments`;
+      }
+    }
+
     function setDeployMode(mode) {
       state.deployMode = mode;
       $("formOmlx").classList.toggle("hidden", mode !== "omlx");
@@ -2016,9 +2113,14 @@
     function setBenchSub(sub) {
       state.benchSub = sub;
       $("benchSubSeg").querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", (i === 0 && sub === "results") || (i === 1 && sub === "compare")));
+      if ($("benchSuiteBar")) $("benchSuiteBar").classList.toggle("hidden", sub !== "results");
       $("benchResultsPane").classList.toggle("hidden", sub !== "results");
       $("benchComparePane").classList.toggle("hidden", sub !== "compare");
       if (sub === "compare") renderBenchCompare();
+    }
+    function setBenchSuite(suite) {
+      state.benchSuite = suite || "all";
+      renderBenchmarks();
     }
     function toggleBenchSel(key, checked) {
       if (checked) state.benchSel.add(key); else state.benchSel.delete(key);
@@ -2049,25 +2151,50 @@
         await loadAll();
       } catch (e) { toast("Bulk delete failed: " + e.message); }
     }
-    function filteredBenchmarks() {
+    function baseFilteredBenchmarks() {
       const hwF = $("benchHwFilter")?.value || "all";
       const q = ($("benchSearch")?.value || "").trim().toLowerCase();
       return state.benchmarks.filter(b => {
         const hw = b.status?.hardware || {};
         if (hwF !== "all" && hw.serverType !== hwF) return false;
         if (q) {
-          const hay = `${b.spec?.modelRef||""} ${b.spec?.tag||""} ${hw.server||""} ${hw.hardwareLabel||""} ${b.metadata.name}`.toLowerCase();
+          const hay = `${b.spec?.modelRef||""} ${b.spec?.tag||""} ${b.spec?.suite||""} ${b.status?.kvCache?.tierLabel||b.spec?.kvCache?.tierLabel||""} ${b.status?.workload?.profile||b.spec?.workload?.profile||""} ${hw.server||""} ${hw.hardwareLabel||""} ${b.metadata.name}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       });
     }
+    function filteredBenchmarks() {
+      const base = baseFilteredBenchmarks();
+      if (window.BenchViews) {
+        return base.filter(b => window.BenchViews.matchesBenchSuite(b, state.benchSuite));
+      }
+      return base;
+    }
 
     function renderBenchmarks() {
+      const baseList = baseFilteredBenchmarks();
+      if (window.BenchViews) {
+        window.BenchViews.renderBenchSuitePills(baseList, state.benchSuite);
+      }
+      const view = window.BenchViews ? window.BenchViews.getSuiteView(state.benchSuite) : null;
       const list = filteredBenchmarks();
       const selAll = state.benchmarks.filter(b => state.benchSel.has(benchKey(b)));
       const selComp = selAll.filter(b => b.status?.phase === "Succeeded");
       $("benchSelCnt").textContent = selComp.length;
+
+      if (view && $("benchHead")) {
+        const visSelected = list.filter(b => state.benchSel.has(benchKey(b))).length;
+        const allChecked = list.length > 0 && visSelected === list.length;
+        $("benchHead").innerHTML = `<tr>
+          <th style="width:32px;"><input type="checkbox" id="benchSelectAll" ${allChecked ? "checked" : ""} onchange="toggleBenchSelectAll(this.checked)" title="Select all visible" /></th>
+          <th>${esc(view.firstCol)}</th>
+          <th>Hardware / Server</th>
+          ${view.columns.map(c => `<th>${esc(c)}</th>`).join("")}
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>`;
+      }
 
       const chkAll = $("benchSelectAll");
       if (chkAll) {
@@ -2086,32 +2213,32 @@
         $("benchCompareBar").classList.add("hidden");
       }
 
+      const colCount = view ? (view.columns.length + 5) : 10;
       $("benchBody").innerHTML = !list.length
-        ? `<tr><td colspan="10" style="text-align:center; padding:28px;" class="muted">No benchmarks saved yet. Click <strong>+ Run Benchmark</strong> to evaluate a model's quality and performance.</td></tr>`
+        ? `<tr><td colspan="${colCount}" style="text-align:center; padding:28px;" class="muted">No benchmarks match this filter. Click <strong>+ Run Benchmark</strong> to evaluate a model.</td></tr>`
         : list.map(b => {
-          const k = benchKey(b), st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {};
-          const done = st.phase === "Succeeded", isSel = state.benchSel.has(k);
+          const k = benchKey(b), st = b.status || {}, hw = st.hardware || {};
+          const isSel = state.benchSel.has(k);
           const hwBg = hw.serverType === "omlx" ? "var(--teal-soft)" : "var(--orange-soft)";
           const hwFg = hw.serverType === "omlx" ? "var(--teal)" : "var(--orange)";
-          const cats = ql.categories ? Object.values(ql.categories) : [];
-          const qHtml = ql.totalCount ? `<div style="display:flex;align-items:center;gap:8px;"><span class="mono" style="font-weight:700;color:${qColor(ql.overallScore)};">${ql.overallScore.toFixed(1)}%</span><div class="cat-mini">${cats.map(c => `<div class="cat-bar" style="height:${Math.max(4,Math.round(c.score*0.18))}px;background:${qColor(c.score)};"></div>`).join("")}</div></div>` : `<span class="muted">—</span>`;
           const statusHtml = st.phase === "Running"
             ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
             : st.phase === "Scheduled"
-            ? `<span class="badge" style="background:var(--teal-soft);color:var(--teal);"><span class="dot" style="background:var(--teal);"></span>Scheduled</span><div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(b.spec?.schedule || "")}${st.scheduledRuns ? ` · ${st.scheduledRuns} runs` : ""}</div>${st.nextScheduledAt ? `<div class="muted mono" style="font-size:10px;">next ${esc(new Date(st.nextScheduledAt).toLocaleString())}</div>` : ""}`
+            ? `<span class="badge" style="background:var(--teal-soft);color:var(--teal);"><span class="dot" style="background:var(--teal);"></span>Scheduled</span>${st.scheduledRuns ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${st.scheduledRuns} runs</div>` : ""}`
             : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
-          const lc = st.longContext || {};
-          const lcBadge = lc.keysTotal ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};">${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} keys</div>` : "";
-          const mtpBadge = p.mtp?.acceptancePct ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:var(--teal);">MTP ${p.mtp.acceptancePct.toFixed(1)}% · ${p.mtp.meanAcceptedLength.toFixed(2)}x</div>` : "";
+          const fam = window.BenchViews ? window.BenchViews.classifyBenchFamily(b) : "perf";
+          const subLabel = fam === "kv-cache"
+            ? `kv-cache${(st.kvCache?.tierLabel || b.spec?.kvCache?.tierLabel) ? " · tier: " + (st.kvCache?.tierLabel || b.spec?.kvCache?.tierLabel) : ""}`
+            : fam === "workload"
+            ? `workload${(st.workload?.profile || b.spec?.workload?.profile) ? " · profile: " + (st.workload?.profile || b.spec?.workload?.profile) : ""}`
+            : (b.spec?.tag || hw.configLabel || b.spec?.suite || "standard");
+          const subColor = fam === "kv-cache" ? "color:var(--teal);" : fam === "workload" ? "color:var(--orange);" : "";
+          const metricCells = view ? view.renderCells(b, { qColor }) : `<td>—</td>`;
           return `<tr onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')" style="${isSel?'background:var(--teal-soft);':''}">
             <td onclick="event.stopPropagation()"><input type="checkbox" ${isSel?'checked':''} onchange="toggleBenchSel('${esc(k)}', this.checked)" /></td>
-            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;">${esc(b.spec?.tag || hw.configLabel || b.spec?.suite || "standard")}</div></td>
+            <td><div style="font-weight:600;">${esc(b.spec?.modelRef || b.metadata.name)}</div><div class="muted mono" style="font-size:11px;${subColor}">${esc(subLabel)}</div></td>
             <td><span class="tag mono" style="background:${hwBg};color:${hwFg};">${esc(hw.server || b.spec?.serverRef || "—")} · ${esc(hw.engine || "")}</span><div class="muted" style="font-size:11px;margin-top:2px;">${esc(hw.hardwareLabel || "")}</div></td>
-            <td>${qHtml}${lcBadge}</td>
-            <td class="mono" style="font-weight:600;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) + " t/s" : "—"}${p.domainC1?.meanTokPerSec ? `<div class="muted" style="font-size:10.5px;">dom ${p.domainC1.meanTokPerSec.toFixed(1)}</div>` : ""}</td>
-            <td class="mono">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) + " t/s" : "—"}${mtpBadge}</td>
-            <td class="mono">${p.ttftP50Ms ? `${p.ttftP50Ms.toFixed(0)} / ${(p.ttftP95Ms||0).toFixed(0)} ms` : "—"}</td>
-            <td class="mono">${hw.memoryGiB ? hw.memoryGiB.toFixed(1) + " GiB" : "—"}${p.efficiencyTokPerSecPerGiB ? `<div class="muted" style="font-size:11px;">${p.efficiencyTokPerSecPerGiB.toFixed(2)} t/s/GiB</div>` : ""}</td>
+            ${metricCells}
             <td>${statusHtml}</td>
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
               <div class="row-actions">
@@ -2177,8 +2304,12 @@
       if (pdfBtn) pdfBtn.disabled = sel.length < 2;
       if (sel.length < 2) {
         $("benchVerdict").innerHTML = `Select at least <strong>2 completed benchmark runs</strong> in <strong>Saved Results</strong> to compare them side-by-side.`;
+        if (window.BenchViews) window.BenchViews.renderSuiteAwareCompare([]);
         if ($("benchFieldReportHost")) $("benchFieldReportHost").innerHTML = "";
         $("benchScatterHost").innerHTML = ""; $("benchMatrixHost").innerHTML = ""; $("benchPromptDiffGrid").innerHTML = "";
+        return;
+      }
+      if (window.BenchViews && window.BenchViews.renderSuiteAwareCompare(sel)) {
         return;
       }
       if (!sel.some(b => benchKey(b) === state.benchBase)) state.benchBase = benchKey(sel[0]);
@@ -2449,17 +2580,68 @@
     function renderBenchmarkDrawer(body, tabsBar) {
       const b = state.benchmarks.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
       if (!b) return;
-      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {}, lc = st.longContext || {};
+      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {}, lc = st.longContext || {}, kv = st.kvCache || null, wl = st.workload || null, art = st.artifacts || null;
       $("drawerTitle").textContent = `${b.spec.modelRef} — ${hw.server || ""}`;
       $("drawerSub").textContent = `ModelBenchmark/${b.metadata.name} · ${hw.configLabel || hw.hardwareLabel || ""}`;
       tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Results &amp; Breakdown</button></nav>`;
       const maxT = Math.max(...(p.levels || []).map(l => l.totalTokPerSec || 0), 1);
+      const topCards = kv && (kv.points || []).length
+        ? `<div class="grid-3">
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Avg Speedup (${esc(kv.tierLabel || "kv")})</div><div class="mono" style="font-size:18px;font-weight:700;color:var(--success);">${(kv.avgSpeedupFactor||0).toFixed(2)}x</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Prefill Saved</div><div class="mono" style="font-size:18px;font-weight:700;color:var(--teal);">${(kv.avgPrefillSavedPct||0).toFixed(1)}%</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak Retrieval</div><div class="mono" style="font-size:18px;font-weight:700;">${Math.round(kv.peakRetrievalTokPerSec||0).toLocaleString()} t/s</div></div>
+          </div>`
+        : wl && wl.totalRequests
+        ? `<div class="grid-3">
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">SLO Goodput (${esc(wl.profile||"wl")})</div><div class="mono" style="font-size:18px;font-weight:700;color:var(--teal);">${(wl.goodputRPS||0).toFixed(2)} r/s</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">SLO Met</div><div class="mono" style="font-size:18px;font-weight:700;color:${(wl.sloCompliancePct||0)>=80?'var(--success)':'var(--orange)'};">${(wl.sloCompliancePct||0).toFixed(1)}%</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Succeeded</div><div class="mono" style="font-size:18px;font-weight:700;">${wl.successfulRequests||0}/${wl.totalRequests||0}</div></div>
+          </div>`
+        : `<div class="grid-3">
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Quality</div><div class="mono" style="font-size:18px;font-weight:700;color:${qColor(ql.overallScore)};">${ql.totalCount ? ql.overallScore.toFixed(1) + "%" : "—"}</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Decode (c=1)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) : "—"}</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak (t/s)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) : "—"}</div></div>
+          </div>`;
+      const kvCard = kv && (kv.points || []).length
+        ? `<div class="card" style="padding:12px;border-color:var(--teal);">
+            <strong style="font-size:12px;color:var(--teal);">KV-Cache Tier Breakdown (${esc(kv.tierLabel || "default")})</strong>
+            <div class="table-wrap" style="margin-top:8px;">
+              <table style="font-size:11.5px;">
+                <thead><tr><th>Context</th><th>Cold TTFT</th><th>Warm TTFT</th><th>Speedup</th><th>Saved</th><th>Retrieval</th></tr></thead>
+                <tbody class="mono">
+                  ${kv.points.map(pt => `<tr>
+                    <td><strong>${Math.round((pt.contextTokens||0)/1024)}K</strong></td>
+                    <td style="color:var(--err);">${(pt.coldTTFTMs||0).toFixed(0)} ms</td>
+                    <td style="color:var(--success);font-weight:700;">${(pt.warmTTFTMs||0).toFixed(0)} ms</td>
+                    <td style="color:var(--teal);font-weight:700;">${(pt.speedupFactor||0).toFixed(1)}x</td>
+                    <td>${(pt.prefillSavedPct||0).toFixed(1)}%</td>
+                    <td>${Math.round(pt.retrievalTokPerSec||0).toLocaleString()} t/s</td>
+                  </tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>`
+        : "";
+      const wlCard = wl && wl.totalRequests
+        ? `<div class="card" style="padding:12px;border-color:var(--orange);">
+            <strong style="font-size:12px;color:var(--orange);">Realistic Workload &amp; SLO Breakdown (${esc(wl.profile || "workload")})</strong>
+            <div class="grid-2 mono" style="margin-top:8px;font-size:12px;">
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">TTFT p50 / p95</div><div style="font-weight:700;margin-top:2px;">${(wl.ttftP50Ms||0).toFixed(0)} / ${(wl.ttftP95Ms||0).toFixed(0)} ms</div></div>
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">TPOT p50 / p95</div><div style="font-weight:700;margin-top:2px;">${(wl.tpotP50Ms||0).toFixed(1)} / ${(wl.tpotP95Ms||0).toFixed(1)} ms</div></div>
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">SLO Met / Succeeded / Total</div><div style="font-weight:700;margin-top:2px;">${wl.sloMetRequests||0} / ${wl.successfulRequests||0} / ${wl.totalRequests||0}</div></div>
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">Output Tokens</div><div style="font-weight:700;margin-top:2px;">${(wl.outputTokensTotal||0).toLocaleString()}</div></div>
+            </div>
+            ${(wl.energyJPerToken || wl.costPer1MTokensUSD) ? `<div class="mono muted" style="font-size:11px;margin-top:8px;">Energy: <strong>${(wl.energyJPerToken||0).toFixed(3)} J/tok</strong> · Cost: <strong>$${(wl.costPer1MTokensUSD||0).toFixed(3)} / 1M output tokens</strong></div>` : ""}
+          </div>`
+        : "";
+      const artCard = art && art.rawResultsURI
+        ? `<div class="card" style="padding:10px 12px;font-size:11.5px;" class="mono"><strong>S3 Artifacts:</strong> <span class="mono">${esc(art.rawResultsURI)}</span></div>`
+        : "";
       body.innerHTML = `
-        <div class="grid-3">
-          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Quality</div><div class="mono" style="font-size:18px;font-weight:700;color:${qColor(ql.overallScore)};">${ql.totalCount ? ql.overallScore.toFixed(1) + "%" : "—"}</div></div>
-          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Decode (c=1)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) : "—"}</div></div>
-          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak (t/s)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) : "—"}</div></div>
-        </div>
+        ${topCards}
+        ${kvCard}
+        ${wlCard}
+        ${artCard}
         ${p.mtp ? `<div class="card" style="padding:12px;border-color:var(--teal);"><strong style="font-size:12px;color:var(--teal);">Speculative Decoding / MTP Telemetry</strong><div class="grid-3" style="margin-top:8px;"><div class="mono"><div class="muted" style="font-size:10.5px;">Acceptance</div><div style="font-size:15px;font-weight:700;color:var(--success);">${p.mtp.acceptancePct.toFixed(1)}%</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Mean Accepted Len</div><div style="font-size:15px;font-weight:700;">${p.mtp.meanAcceptedLength.toFixed(3)}</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Accepted / Draft</div><div style="font-size:13px;">${p.mtp.acceptedTokens || 0} / ${p.mtp.draftTokens || 0}</div></div></div></div>` : ""}
         ${p.domainC1 ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Domain-Split C1 Throughput (tok/s)</strong><div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px;text-align:center;" class="mono"><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">CODE</div><strong>${(p.domainC1.codeTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">MATH</div><strong>${(p.domainC1.mathTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">PROSE</div><strong>${(p.domainC1.proseTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--success-soft);color:var(--success);"><div style="font-size:10px;">MEAN</div><strong>${(p.domainC1.meanTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">LOW T=1</div><strong>${p.domainC1.reasoningLowTokPerSec ? p.domainC1.reasoningLowTokPerSec.toFixed(1) : "—"}</strong></div></div></div>` : ""}
         ${lc.keysTotal ? `<div class="card" style="padding:12px;border-color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};"><strong style="font-size:12px;">Long-Context Cold Prefill (${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} exact keys)</strong><div class="grid-3 mono" style="margin-top:8px;"><div><div class="muted" style="font-size:10.5px;">Cold Prefill</div><div style="font-size:14px;font-weight:700;">${(lc.coldPrefillTokPerSec||0).toFixed(1)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">Decode @ Ctx</div><div style="font-size:14px;font-weight:700;">${(lc.decodeTokPerSec||0).toFixed(2)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">TTFT</div><div style="font-size:14px;font-weight:700;">${(lc.ttftSeconds||0).toFixed(2)}s</div></div></div>${lc.error ? `<div style="color:var(--err);font-size:11px;margin-top:6px;">${esc(lc.error)}</div>` : ""}</div>` : ""}
@@ -2564,6 +2746,8 @@
       const isField = s === "field-report" || s === "full-qualification";
       $("bmLmEvalBox").classList.toggle("hidden", !isLm);
       if ($("bmFieldBox")) $("bmFieldBox").classList.toggle("hidden", !isField);
+      if ($("bmKVCacheBox")) $("bmKVCacheBox").classList.toggle("hidden", s !== "kv-cache");
+      if ($("bmWorkloadBox")) $("bmWorkloadBox").classList.toggle("hidden", s !== "workload");
     }
     function openBenchModal(prefillNs = "", prefillModel = "") {
       const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
@@ -2597,6 +2781,21 @@
       const lcTokens = isField && $("bmLongCtx") ? Number($("bmLongCtx").value) || 0 : 0;
       const schedule = ($("bmSchedule")?.value || "").trim();
       const historyLimit = schedule ? (Number($("bmHistoryLimit")?.value) || 5) : undefined;
+      const kvCache = suite === "kv-cache" ? {
+        enabled: true,
+        tierLabel: $("bmKvTier")?.value || "local-nvme",
+        contextLengths: ($("bmKvCtx")?.value || "8192,16384,32768").split(",").map(x => Number(x.trim())).filter(n => n > 0),
+        repeats: Number($("bmKvRep")?.value) || 3,
+      } : undefined;
+      const workload = suite === "workload" ? {
+        profile: $("bmWlProfile")?.value || "rag",
+        arrivalRateRPS: Number($("bmWlRps")?.value) || 1.5,
+        totalRequests: Number($("bmWlReqs")?.value) || 12,
+        ttftBudgetMs: Number($("bmWlTtft")?.value) || 2000,
+        tpotBudgetMs: Number($("bmWlTpot")?.value) || 45,
+        serverWatts: Number($("bmWlWatts")?.value) || 0,
+        costPerHourUSD: Number($("bmWlCost")?.value) || 0,
+      } : undefined;
       try {
         await api("/api/v1/benchmarks", {
           method: "POST",
@@ -2604,6 +2803,8 @@
             namespace: ns, modelRef, serverRef: $("bmServer").value, suite, tag: $("bmTag").value.trim(),
             schedule: schedule || undefined,
             historyLimit,
+            kvCache,
+            workload,
             concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
             requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
             domainSplitC1: isField ? ($("bmDomainC1")?.checked ?? true) : false,

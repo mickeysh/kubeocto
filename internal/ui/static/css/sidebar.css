@@ -435,5 +435,100 @@
   min-height: 0;
 }
 
+/* Suite-Aware Adaptive Benchmarks Table & Compare Views */
+.bm-suite-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.bm-suite-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.bm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.bm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.bm-chip-lbl {
+  font-family: inherit;
+  opacity: 0.72;
+  font-weight: 500;
+}
+
+.bm-chip-ok {
+  background: var(--success-soft);
+  border-color: transparent;
+  color: var(--success);
+}
+
+.bm-chip-teal {
+  background: var(--teal-soft);
+  border-color: transparent;
+  color: var(--teal);
+}
+
+.bm-chip-orange {
+  background: var(--orange-soft);
+  border-color: transparent;
+  color: var(--orange);
+}
+
+.bm-kv-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.bm-kv-bar-lbl {
+  width: 190px;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bm-kv-bar-track {
+  flex: 1;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.bm-kv-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.bm-kv-bar-val {
+  width: 145px;
+  flex-shrink: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+
 
 

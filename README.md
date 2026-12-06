@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-DF6220)](https://mickeysh.github.io/kubeocto/)
 
-**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for deploying, benchmarking, and operating heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, NVIDIA NIM, or any containerized inference server** — through four Custom Resource Definitions (`ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`) and an embedded, zero-CDN Web UI.
+**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for deploying, benchmarking, and operating heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, SGLang, NVIDIA NIM, or any containerized inference server** — through four Custom Resource Definitions (`ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`) and an embedded, zero-CDN Web UI.
 
 ## Why KubeOcto?
 
@@ -22,6 +22,7 @@
 - **Managed Cache Volumes (`ModelCache`) & Local NVMe KV Offload:** Allocate or adopt PersistentVolumeClaims (`RWX` for multi-node sharing or `RWO` for node-local NVMe via `local-path-provisioner`, `Retain` reclaim policy by default) with optional HuggingFace Token authentication, live HF Hub typeahead search, disk usage scanning & per-model pruning, pre-warming of weights/datasets/offline pip wheelhouses/kernel caches, and declarative per-server NVMe KV offloading (`spec.kvOffload` / LMCache). Note: node-local NVMe caches & `spec.kvOffload` require a `WaitForFirstConsumer` local StorageClass such as [Rancher `local-path-provisioner`](https://github.com/rancher/local-path-provisioner) (zero external CSI drivers; add GPU taint tolerations to its `helperPod.yaml` ConfigMap for tainted GPU nodes).
 - **Pre-Flight Checks, Revision History, Qualification Gates & Live Telemetry (`v0.3.2`–`v0.3.3`):** Validate nodes, taints, PVCs (`WaitForFirstConsumer`-aware), CSINode drivers, and Secrets before rollout with 30s fail-fast mount rollback; gate promotion with automated benchmark **Qualification Gates** (`spec.qualification`) and automatic rollback on regression; browse & revert `Model` spec revisions with inline YAML diffs; and export 9 `kubeocto_*` **Prometheus metrics** on `:8080/metrics` with an included Grafana dashboard & `ServiceMonitor`.
 - **Collapsible Sidebar UI, Full-Width A/B Playground & Unified Jobs Console (`v0.3.3`):** Grouped sidebar navigation (`Fleet`, `Test & Tune`, `System`), right slide-over form drawers with full-height YAML editors, silhouette icon row actions, a dedicated **Playground** supporting **Single** & **Side-by-Side (A/B)** SSE streaming (`TTFT` & `tok/s`), a unified **Jobs Console** (K8s `batch/v1` Jobs + in-process benchmarks with multi-container timestamped logs, Stop, and Retry), sanitized **Support Bundle** export (`.tar.gz`), and optional **UI Auth / RBAC** (`none | token | proxy`).
+- **KV-Cache Tier Benchmarks, Realistic Workloads, Adaptive Benchmarks UI, Native SGLang & `/scale` Subresource (`v0.3.4`):** Benchmark cold prefill vs. warm shared-prefix retrieval across GPU/CPU/NVMe/NFS cache tiers (`suite: kv-cache`), run RAG/Agent/Coding/Doc/Chat arrival-rate simulations with **SLO Goodput**, custom JSONL datasets, and energy/cost-per-1M-tokens (`suite: workload`), offload raw results to S3-compatible storage (SigV4), execute pluggable external runner Jobs (`suite: custom-runner`), explore heterogeneous runs in a **Suite-Aware Adaptive Benchmarks Table & Compare UI** (`All` / `Perf & Quality` / `KV-Cache Tiers` / `Workloads / SLO` / `Scheduled`), deploy & scrape **native SGLang** via capability-based engine drivers (`GET /api/v1/drivers`), and autoscale `Model` CRs with standard Kubernetes `kubectl scale` / HPA / KEDA via `/scale`.
 - **Model Benchmarking, Scheduled Runs & Side-by-Side Comparison (`ModelBenchmark`):** Run repeatable streaming performance sweeps, Field Reports (Domain-Split C1, MTP telemetry, salted long-context cold prefill & multi-key retrieval), 50-case air-gap-safe quality suites, official EleutherAI `lm-eval` Jobs, or **cron-scheduled recurring benchmarks** (`spec.schedule` + `historyLimit`). Compare runs on Pareto scatter plots, baseline delta matrices, and prompt output diffs, and export landscape **PDF reports**.
 
 ## Architecture
@@ -37,11 +38,11 @@
                      │         ▼                                                │
                      │   kubeocto (--mode=all | operator | api)                 │
                      │    ├── omlx driver ──────────────────────────────────────┼──► Apple Silicon Mac (oMLX)
-                     │    ├── kubernetes driver ────────────────────────────────┼──► GPU Nodes (vLLM / NIM / custom)
-                     │    │    ├── Pre-Flight, Revisions, Qualification & Rollback
+                     │    ├── kubernetes driver ────────────────────────────────┼──► GPU Nodes (vLLM / SGLang / NIM / custom)
+                     │    │    ├── Pre-Flight, Revisions, Qualification & /scale
                      │    │    └── Local NVMe KV Offload (LMCache / MP)
                      │    ├── cache controller (RWX NFS & RWO local-nvme PVCs)
-                     │    └── benchmark controller (Field Report, Cron, lm-eval)
+                     │    └── benchmark controller (Field Report, KV-Cache, Workload/SLO, Cron, lm-eval)
                      └──────────────────────────────────────────────────────────┘
 ```
 
@@ -53,7 +54,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.3 \
+  --version 0.3.4 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -70,7 +71,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.3.3
+  --set image.tag=v0.3.4
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):
@@ -192,6 +193,9 @@ kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"u
 
 # Start / load any model
 kubectl -n models patch model qwen3-8b-vllm --type=merge -p '{"spec":{"state":"loaded"}}'
+
+# Scale replicas directly via Kubernetes /scale subresource (HPA / KEDA compatible)
+kubectl -n models scale model qwen3-8b-vllm --replicas=2
 ```
 
 ## Documentation

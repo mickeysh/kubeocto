@@ -118,7 +118,12 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 		desiredState = v1alpha1.ModelStateLoaded
 	}
 	var desiredReplicas int32 = 1
-	if desiredState == v1alpha1.ModelStateUnloaded {
+	if model.Spec.Replicas != nil {
+		desiredReplicas = *model.Spec.Replicas
+		if desiredReplicas < 0 {
+			desiredReplicas = 0
+		}
+	} else if desiredState == v1alpha1.ModelStateUnloaded {
 		desiredReplicas = 0
 	}
 
@@ -585,6 +590,12 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	} else {
 		model.Status.KVCacheUsage = ""
 	}
+	var readyReplicasTotal int32
+	for i := range activeDeps {
+		readyReplicasTotal += activeDeps[i].Status.ReadyReplicas
+	}
+	model.Status.Replicas = readyReplicasTotal
+	model.Status.Selector = "kubeocto.io/model=" + model.Name
 	model.Status.ObservedSpecHash = specHash
 	model.Status.SmokeStatus = firstSmokeStatus
 	model.Status.Loaded = anyLoaded

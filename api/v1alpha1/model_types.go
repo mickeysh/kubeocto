@@ -278,6 +278,11 @@ type ModelSpec struct {
 	// +optional
 	State ModelState `json:"state,omitempty"`
 
+	// Replicas optionally sets desired Deployment replicas for Kubernetes models (enables HPA/KEDA via /scale subresource).
+	// When nil, defaults to 1 for state=loaded and 0 for state=unloaded.
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
 	// Port is the HTTP port the model serves on (used for smoke tests on Kubernetes workloads).
 	// +optional
 	Port int32 `json:"port,omitempty"`
@@ -351,9 +356,11 @@ type ModelRevision struct {
 
 // ModelStatus reports the observed state of a Model across its target servers.
 type ModelStatus struct {
-	Phase              string              `json:"phase,omitempty"`
-	Ready              bool                `json:"ready"`
-	Loaded             bool                `json:"loaded"`
+	Phase              string               `json:"phase,omitempty"`
+	Ready              bool                 `json:"ready"`
+	Loaded             bool                 `json:"loaded"`
+	Replicas           int32                `json:"replicas,omitempty"`
+	Selector           string               `json:"selector,omitempty"`
 	Pinned             bool                `json:"pinned,omitempty"`
 	ModelType          string              `json:"modelType,omitempty"`
 	Size               string              `json:"size,omitempty"`
