@@ -1,0 +1,535 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+)
+
+// ModelOptimizationReconciler executes sequential isolated trial sweeps and Pareto selection for a Model.
+type ModelOptimizationReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+
+	activeOpts sync.Map // key: ns/name -> context.CancelFunc
+}
+
+// BuildTrialMatrix generates the bounded Cartesian product of candidate engine flags from a search space.
+func BuildTrialMatrix(space v1alpha1.OptimizationSearchSpace) []v1alpha1.OptimizationTrialParams {
+	gpus := space.GPUMemoryUtilization
+	if len(gpus) == 0 {
+		gpus = []string{""}
+	}
+	seqs := space.MaxNumSeqs
+	if len(seqs) == 0 {
+		seqs = []int{0}
+	}
+	dtypes := space.KVCacheDtype
+	if len(dtypes) == 0 {
+		dtypes = []string{""}
+	}
+	var prefixes []*bool
+	if len(space.PrefixCaching) == 0 {
+		prefixes = []*bool{nil}
+	} else {
+		for _, v := range space.PrefixCaching {
+			b := v
+			prefixes = append(prefixes, &b)
+		}
+	}
+	maxTrials := space.MaxTrials
+	if maxTrials <= 0 {
+		maxTrials = 8
+	}
+
+	var out []v1alpha1.OptimizationTrialParams
+	for _, g := range gpus {
+		for _, s := range seqs {
+			for _, d := range dtypes {
+				for _, p := range prefixes {
+					out = append(out, v1alpha1.OptimizationTrialParams{
+						GPUMemoryUtilization: g,
+						MaxNumSeqs:           s,
+						KVCacheDtype:         d,
+						PrefixCaching:        p,
+					})
+					if len(out) >= maxTrials {
+						return out
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// ApplyTrialParamsToArgs idempotently patches vLLM/SGLang CLI flags on a container's args slice.
+func ApplyTrialParamsToArgs(args []string, params v1alpha1.OptimizationTrialParams) []string {
+	out := make([]string, 0, len(args)+8)
+	skipNext := false
+	for i := 0; i < len(args); i++ {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		a := args[i]
+		if params.GPUMemoryUtilization != "" && (a == "--gpu-memory-utilization" || strings.HasPrefix(a, "--gpu-memory-utilization=")) {
+			if a == "--gpu-memory-utilization" {
+				skipNext = true
+			}
+			continue
+		}
+		if params.MaxNumSeqs > 0 && (a == "--max-num-seqs" || strings.HasPrefix(a, "--max-num-seqs=")) {
+			if a == "--max-num-seqs" {
+				skipNext = true
+			}
+			continue
+		}
+		if params.KVCacheDtype != "" && (a == "--kv-cache-dtype" || strings.HasPrefix(a, "--kv-cache-dtype=")) {
+			if a == "--kv-cache-dtype" {
+				skipNext = true
+			}
+			continue
+		}
+		if params.PrefixCaching != nil && (a == "--enable-prefix-caching" || a == "--no-enable-prefix-caching") {
+			continue
+		}
+		out = append(out, a)
+	}
+	if params.GPUMemoryUtilization != "" {
+		out = append(out, "--gpu-memory-utilization", params.GPUMemoryUtilization)
+	}
+	if params.MaxNumSeqs > 0 {
+		out = append(out, "--max-num-seqs", strconv.Itoa(params.MaxNumSeqs))
+	}
+	if params.KVCacheDtype != "" {
+		out = append(out, "--kv-cache-dtype", params.KVCacheDtype)
+	}
+	if params.PrefixCaching != nil {
+		if *params.PrefixCaching {
+			out = append(out, "--enable-prefix-caching")
+		} else {
+			out = append(out, "--no-enable-prefix-caching")
+		}
+	}
+	return out
+}
+
+// EvaluateTrialsAndPareto scores completed trials, checks constraints, marks Pareto-optimal trials, and returns the winner index.
+func EvaluateTrialsAndPareto(trials []v1alpha1.OptimizationTrialResult, objective string, constraints *v1alpha1.OptimizationConstraints) *int {
+	obj := strings.ToLower(strings.TrimSpace(objective))
+	if obj == "" {
+		obj = "maximize-throughput"
+	}
+
+	bestIdx := -1
+	bestScore := -1e18
+
+	for i := range trials {
+		t := &trials[i]
+		if t.Phase != "Succeeded" {
+			t.ConstraintsMet = false
+			t.ParetoOptimal = false
+			continue
+		}
+		met := true
+		if constraints != nil {
+			if constraints.MaxTTFTP95Ms > 0 && t.TTFTP95Ms > constraints.MaxTTFTP95Ms {
+				met = false
+			}
+			if constraints.MinQualityScore > 0 && t.QualityScore > 0 && t.QualityScore < constraints.MinQualityScore {
+				met = false
+			}
+			if constraints.MaxMemoryUtilization > 0 && t.Params.GPUMemoryUtilization != "" {
+				if v, err := strconv.ParseFloat(t.Params.GPUMemoryUtilization, 64); err == nil && v > constraints.MaxMemoryUtilization {
+					met = false
+				}
+			}
+		}
+		t.ConstraintsMet = met
+
+		switch obj {
+		case "minimize-ttft":
+			if t.TTFTP95Ms > 0 {
+				t.Score = 100000.0 / t.TTFTP95Ms
+			}
+		case "maximize-goodput":
+			if t.GoodputRPS > 0 {
+				t.Score = t.GoodputRPS * 100.0
+			} else {
+				t.Score = t.PeakTokPerSec
+			}
+		default: // maximize-throughput
+			t.Score = t.PeakTokPerSec + t.DecodeTokPerSec
+		}
+
+		if met && t.Score > bestScore {
+			bestScore = t.Score
+			bestIdx = i
+		}
+	}
+
+	// Mark Pareto-optimal candidates (higher PeakTokPerSec & lower TTFTP95Ms).
+	for i := range trials {
+		a := &trials[i]
+		if a.Phase != "Succeeded" || !a.ConstraintsMet {
+			a.ParetoOptimal = false
+			continue
+		}
+		dominated := false
+		for j := range trials {
+			if i == j {
+				continue
+			}
+			b := &trials[j]
+			if b.Phase != "Succeeded" || !b.ConstraintsMet {
+				continue
+			}
+			betterOrEqTput := b.PeakTokPerSec >= a.PeakTokPerSec
+			betterOrEqLat := (b.TTFTP95Ms == 0 || a.TTFTP95Ms == 0) || b.TTFTP95Ms <= a.TTFTP95Ms
+			strictlyBetter := b.PeakTokPerSec > a.PeakTokPerSec || (b.TTFTP95Ms > 0 && a.TTFTP95Ms > 0 && b.TTFTP95Ms < a.TTFTP95Ms)
+			if betterOrEqTput && betterOrEqLat && strictlyBetter {
+				dominated = true
+				break
+			}
+		}
+		a.ParetoOptimal = !dominated
+	}
+
+	if bestIdx >= 0 {
+		return &bestIdx
+	}
+	return nil
+}
+
+func (r *ModelOptimizationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	key := req.NamespacedName.String()
+
+	var opt v1alpha1.ModelOptimization
+	if err := r.Get(ctx, req.NamespacedName, &opt); err != nil {
+		if apierrors.IsNotFound(err) {
+			if v, ok := r.activeOpts.LoadAndDelete(key); ok {
+				if cancel, ok := v.(context.CancelFunc); ok && cancel != nil {
+					cancel()
+				}
+			}
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
+	// Apply approved trial if requested on a Completed optimization
+	if opt.Status.Phase == "Completed" && opt.Status.AppliedTrial == nil {
+		targetIdx := opt.Spec.ApplyTrialIndex
+		if targetIdx == nil && opt.Spec.AutoApply {
+			targetIdx = opt.Status.RecommendedTrial
+		}
+		if targetIdx != nil && *targetIdx >= 0 && *targetIdx < len(opt.Status.Trials) {
+			trial := opt.Status.Trials[*targetIdx]
+			if err := r.applyTrialToModel(ctx, &opt, trial); err != nil {
+				logger.Error(err, "failed to apply winning trial to target Model")
+				opt.Status.Message = "apply failed: " + err.Error()
+				_ = r.Status().Update(ctx, &opt)
+				return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+			}
+			idx := *targetIdx
+			opt.Status.AppliedTrial = &idx
+			opt.Status.Phase = "Applied"
+			opt.Status.Message = fmt.Sprintf("applied trial #%d parameters to Model/%s", idx, opt.Spec.ModelRef)
+			_ = r.Status().Update(ctx, &opt)
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, nil
+	}
+
+	if opt.Status.Phase == "Applied" || opt.Status.Phase == "Failed" {
+		return ctrl.Result{}, nil
+	}
+
+	if _, running := r.activeOpts.Load(key); running {
+		return ctrl.Result{}, nil
+	}
+
+	// Initialize trial matrix and kick off sequential isolated runner
+	matrix := BuildTrialMatrix(opt.Spec.SearchSpace)
+	if len(matrix) == 0 {
+		opt.Status.Phase = "Failed"
+		opt.Status.Message = "empty searchSpace"
+		_ = r.Status().Update(ctx, &opt)
+		return ctrl.Result{}, nil
+	}
+
+	now := metav1.Now()
+	trials := make([]v1alpha1.OptimizationTrialResult, len(matrix))
+	for i, p := range matrix {
+		trials[i] = v1alpha1.OptimizationTrialResult{Index: i, Params: p, Phase: "Pending"}
+	}
+	opt.Status.Phase = "Running"
+	opt.Status.CurrentTrial = 0
+	opt.Status.TotalTrials = len(trials)
+	opt.Status.Trials = trials
+	opt.Status.StartedAt = &now
+	opt.Status.Message = fmt.Sprintf("starting %d isolated trial(s) for Model/%s", len(trials), opt.Spec.ModelRef)
+	if err := r.Status().Update(ctx, &opt); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	r.activeOpts.Store(key, cancel)
+	go func() {
+		defer cancel()
+		defer r.activeOpts.Delete(key)
+		r.runOptimizationSweep(runCtx, req.NamespacedName)
+	}()
+
+	return ctrl.Result{}, nil
+}
+
+func (r *ModelOptimizationReconciler) runOptimizationSweep(ctx context.Context, nn types.NamespacedName) {
+	var opt v1alpha1.ModelOptimization
+	if err := r.Get(ctx, nn, &opt); err != nil {
+		return
+	}
+	var targetModel v1alpha1.Model
+	if err := r.Get(ctx, types.NamespacedName{Namespace: opt.Namespace, Name: opt.Spec.ModelRef}, &targetModel); err != nil {
+		r.failOpt(nn, "target Model not found: "+err.Error())
+		return
+	}
+	if targetModel.Spec.Kubernetes == nil || len(targetModel.Spec.Kubernetes.Template.Spec.Containers) == 0 {
+		r.failOpt(nn, "ModelOptimization requires a Kubernetes-backed Model with container template")
+		return
+	}
+
+	suite := opt.Spec.BenchmarkSuite
+	if suite == "" {
+		suite = "quick"
+	}
+	srvRef := opt.Spec.ServerRef
+	if srvRef == "" {
+		if targetModel.Spec.ServerRef != "" {
+			srvRef = targetModel.Spec.ServerRef
+		} else if len(targetModel.Spec.ServerRefs) > 0 {
+			srvRef = targetModel.Spec.ServerRefs[0]
+		}
+	}
+
+	trials := opt.Status.Trials
+	for i := range trials {
+		if ctx.Err() != nil {
+			return
+		}
+		trials[i].Phase = "Running"
+		r.saveTrials(nn, i, trials, fmt.Sprintf("running isolated trial %d/%d", i+1, len(trials)))
+
+		trialName := fmt.Sprintf("%s-t%d", opt.Name, i)
+		if len(trialName) > 52 {
+			trialName = trialName[:52]
+		}
+		benchName := trialName + "-b"
+
+		// Create isolated trial Model (never mutates the live target Model!)
+		trialModel := &v1alpha1.Model{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      trialName,
+				Namespace: opt.Namespace,
+				Labels:    map[string]string{"kubeocto.io/optimization": opt.Name},
+			},
+			Spec: *targetModel.Spec.DeepCopy(),
+		}
+		trialModel.Spec.ServerRef = srvRef
+		trialModel.Spec.ServerRefs = nil
+		trialModel.Spec.State = "loaded"
+		trialModel.Spec.Qualification = nil
+		if trialModel.Spec.Service == nil {
+			trialModel.Spec.Service = &v1alpha1.ModelServiceSpec{Enabled: true}
+		} else {
+			trialModel.Spec.Service.Enabled = true
+			trialModel.Spec.Service.Name = ""
+		}
+		trialModel.Spec.Kubernetes.DeploymentNames = nil
+		c0 := &trialModel.Spec.Kubernetes.Template.Spec.Containers[0]
+		c0.Args = ApplyTrialParamsToArgs(c0.Args, trials[i].Params)
+		_ = controllerutil.SetControllerReference(&opt, trialModel, r.Scheme)
+
+		_ = r.Delete(ctx, trialModel)
+		if err := r.Create(ctx, trialModel); err != nil {
+			trials[i].Phase = "Failed"
+			trials[i].Message = "create trial model: " + err.Error()
+			continue
+		}
+
+		// Wait up to 12 minutes for trial Model to become Ready
+		readyErr := r.waitModelReady(ctx, types.NamespacedName{Namespace: opt.Namespace, Name: trialName}, 12*time.Minute)
+		if readyErr != nil {
+			trials[i].Phase = "Failed"
+			trials[i].Message = readyErr.Error()
+			_ = r.Delete(ctx, trialModel)
+			continue
+		}
+
+		// Launch owned ModelBenchmark against the isolated trial Model
+		bench := &v1alpha1.ModelBenchmark{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      benchName,
+				Namespace: opt.Namespace,
+				Labels:    map[string]string{"kubeocto.io/optimization": opt.Name},
+			},
+			Spec: v1alpha1.ModelBenchmarkSpec{
+				ModelRef:  trialName,
+				ServerRef: srvRef,
+				Suite:     suite,
+				Tag:       fmt.Sprintf("opt-%s-t%d", opt.Name, i),
+			},
+		}
+		_ = controllerutil.SetControllerReference(&opt, bench, r.Scheme)
+		_ = r.Delete(ctx, bench)
+		if err := r.Create(ctx, bench); err != nil {
+			trials[i].Phase = "Failed"
+			trials[i].Message = "create trial benchmark: " + err.Error()
+			_ = r.Delete(ctx, trialModel)
+			continue
+		}
+		trials[i].BenchmarkRef = benchName
+
+		doneBench, bErr := r.waitBenchmarkDone(ctx, types.NamespacedName{Namespace: opt.Namespace, Name: benchName}, 15*time.Minute)
+		// Always clean up trial Model immediately to free GPU memory for next trial
+		_ = r.Delete(ctx, trialModel)
+
+		if bErr != nil || doneBench == nil || doneBench.Status.Phase != "Succeeded" {
+			trials[i].Phase = "Failed"
+			if bErr != nil {
+				trials[i].Message = bErr.Error()
+			} else if doneBench != nil {
+				trials[i].Message = doneBench.Status.Message
+			}
+			continue
+		}
+
+		trials[i].Phase = "Succeeded"
+		if p := doneBench.Status.Performance; p != nil {
+			trials[i].DecodeTokPerSec = p.SingleStreamTokPerSec
+			trials[i].PeakTokPerSec = p.PeakTokPerSec
+			trials[i].TTFTP95Ms = p.TTFTP95Ms
+		}
+		if q := doneBench.Status.Quality; q != nil {
+			trials[i].QualityScore = q.OverallScore
+		}
+		if w := doneBench.Status.Workload; w != nil {
+			trials[i].GoodputRPS = w.GoodputRPS
+			if trials[i].TTFTP95Ms == 0 {
+				trials[i].TTFTP95Ms = w.TTFTP95Ms
+			}
+		}
+		trials[i].Message = "completed"
+	}
+
+	// Score & select Pareto-optimal winner
+	rec := EvaluateTrialsAndPareto(trials, opt.Spec.Objective, opt.Spec.Constraints)
+	var latest v1alpha1.ModelOptimization
+	if err := r.Get(ctx, nn, &latest); err != nil {
+		return
+	}
+	done := metav1.Now()
+	latest.Status.Trials = trials
+	latest.Status.RecommendedTrial = rec
+	latest.Status.CompletedAt = &done
+	latest.Status.Phase = "Completed"
+	if rec != nil {
+		latest.Status.Message = fmt.Sprintf("completed %d trial(s); recommended trial #%d", len(trials), *rec)
+	} else {
+		latest.Status.Message = fmt.Sprintf("completed %d trial(s); no trial satisfied all constraints", len(trials))
+	}
+	_ = r.Status().Update(ctx, &latest)
+}
+
+func (r *ModelOptimizationReconciler) applyTrialToModel(ctx context.Context, opt *v1alpha1.ModelOptimization, trial v1alpha1.OptimizationTrialResult) error {
+	var mdl v1alpha1.Model
+	if err := r.Get(ctx, types.NamespacedName{Namespace: opt.Namespace, Name: opt.Spec.ModelRef}, &mdl); err != nil {
+		return err
+	}
+	if mdl.Spec.Kubernetes == nil || len(mdl.Spec.Kubernetes.Template.Spec.Containers) == 0 {
+		return fmt.Errorf("target Model has no Kubernetes container template")
+	}
+	c0 := &mdl.Spec.Kubernetes.Template.Spec.Containers[0]
+	c0.Args = ApplyTrialParamsToArgs(c0.Args, trial.Params)
+	return r.Update(ctx, &mdl)
+}
+
+func (r *ModelOptimizationReconciler) waitModelReady(ctx context.Context, nn types.NamespacedName, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var m v1alpha1.Model
+		if err := r.Get(ctx, nn, &m); err == nil {
+			if m.Status.Phase == "Ready" {
+				return nil
+			}
+			if m.Status.Phase == "Failed" || m.Status.Phase == "RolledBack" {
+				return fmt.Errorf("trial model failed: %s", m.Status.Message)
+			}
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return fmt.Errorf("timed out waiting for trial model readiness")
+}
+
+func (r *ModelOptimizationReconciler) waitBenchmarkDone(ctx context.Context, nn types.NamespacedName, timeout time.Duration) (*v1alpha1.ModelBenchmark, error) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var b v1alpha1.ModelBenchmark
+		if err := r.Get(ctx, nn, &b); err == nil {
+			if b.Status.Phase == "Succeeded" || b.Status.Phase == "Failed" {
+				return &b, nil
+			}
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return nil, fmt.Errorf("timed out waiting for trial benchmark")
+}
+
+func (r *ModelOptimizationReconciler) saveTrials(nn types.NamespacedName, current int, trials []v1alpha1.OptimizationTrialResult, msg string) {
+	var latest v1alpha1.ModelOptimization
+	if err := r.Get(context.Background(), nn, &latest); err != nil {
+		return
+	}
+	latest.Status.CurrentTrial = current
+	latest.Status.Trials = trials
+	latest.Status.Message = msg
+	_ = r.Status().Update(context.Background(), &latest)
+}
+
+func (r *ModelOptimizationReconciler) failOpt(nn types.NamespacedName, msg string) {
+	var latest v1alpha1.ModelOptimization
+	if err := r.Get(context.Background(), nn, &latest); err != nil {
+		return
+	}
+	latest.Status.Phase = "Failed"
+	latest.Status.Message = msg
+	_ = r.Status().Update(context.Background(), &latest)
+}
+
+func (r *ModelOptimizationReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&v1alpha1.ModelOptimization{}).
+		Complete(r)
+}

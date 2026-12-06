@@ -164,6 +164,10 @@
             <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg><span class="sb-label">Cache Volumes</span></span>
             <span class="sb-pill mono" id="cntCaches">0</span>
           </button>
+          <button class="sb-item" data-tab="endpoints">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><line x1="8.7" y1="10.7" x2="15.3" y2="7.3"/><line x1="8.7" y1="13.3" x2="15.3" y2="16.7"/></svg><span class="sb-label">Endpoints</span></span>
+            <span class="sb-pill mono" id="cntEndpoints">0</span>
+          </button>
         </div>
         <div>
           <div class="sb-group-title">Test &amp; Tune</div>
@@ -174,6 +178,10 @@
           <button class="sb-item" data-tab="benchmarks">
             <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 16l4-5 4 3 5-7"/></svg><span class="sb-label">Benchmarks</span></span>
             <span class="sb-pill mono" id="cntBench">0</span>
+          </button>
+          <button class="sb-item" data-tab="optimize">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span class="sb-label">Optimize</span></span>
+            <span class="sb-pill mono" id="cntOpt">0</span>
           </button>
         </div>
         <div>
@@ -374,6 +382,50 @@
               </tr>
             </thead>
             <tbody id="cachesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-endpoints" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div>
+          <strong style="font-size:14px;">Logical Model Endpoints (<span class="mono">ModelEndpoint</span>)</strong>
+          <div class="muted" style="font-size:12px;">Map logical model aliases to weighted healthy backends and reconcile LiteLLM ConfigMaps or Gateway API HTTPRoutes.</div>
+        </div>
+        <button class="btn btn-teal" onclick="M3Views.openEndpointModal()">+ Create Endpoint</button>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Logical Alias / CR</th><th>Adapter</th><th>Backends &amp; Weights</th><th>Generated Target</th><th>Status</th><th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="endpointsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-optimize" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div>
+          <strong style="font-size:14px;">Automated Parameter Optimization (<span class="mono">ModelOptimization</span>)</strong>
+          <div class="muted" style="font-size:12px;">Sweep engine parameters on isolated trial Deployments, evaluate constraints &amp; Pareto frontier, and promote winners as revisions.</div>
+        </div>
+        <button class="btn btn-orange" onclick="M3Views.openOptModal()">+ New Optimization</button>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Target Model / CR</th><th>Objective &amp; Suite</th><th>Progress</th><th>Recommended</th><th>Status</th><th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="optBody"></tbody>
           </table>
         </div>
       </div>
@@ -887,6 +939,102 @@
   </div>
 
   <!-- Allocate Cache Volume Slide-Over Sidebar -->
+  <div id="epModalWrap" class="modal-wrap">
+    <div class="modal" style="max-width:580px;">
+      <div class="modal-head">
+        <div><div style="font-weight:700; font-size:15px;">Create Logical Endpoint (<span class="mono">ModelEndpoint</span>)</div><div class="muted" style="font-size:12px;">Reconcile LiteLLM router config or Gateway API HTTPRoute from healthy Model backends.</div></div>
+        <button class="btn btn-ghost btn-sm" onclick="M3Views.closeEndpointModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid-2">
+          <div class="field"><label>CR Name</label><input id="epName" class="input mono" placeholder="chat-large" /></div>
+          <div class="field"><label>Logical Model Alias</label><input id="epLogicalName" class="input mono" placeholder="octo/chat-large" /></div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>Routing Adapter</label>
+            <select id="epAdapter" class="input mono">
+              <option value="litellm">LiteLLM ConfigMap</option>
+              <option value="gateway-api">Gateway API HTTPRoute</option>
+              <option value="both">Both (LiteLLM + Gateway API)</option>
+            </select>
+          </div>
+          <div class="field"><label>LiteLLM Router Strategy</label>
+            <select id="epLiteLLMStrategy" class="input mono">
+              <option value="latency-based-routing">latency-based-routing</option>
+              <option value="least-busy">least-busy</option>
+              <option value="simple-shuffle">simple-shuffle</option>
+            </select>
+          </div>
+        </div>
+        <div class="field"><label>Parent Gateway Name (optional, for Gateway API)</label><input id="epGwParent" class="input mono" placeholder="kubeocto-gateway" /></div>
+        <div class="field">
+          <label>Select Backend Models (weight &amp; fallback)</label>
+          <div id="epBackendList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span id="epTargetNs" class="muted mono" style="font-size:11px;"></span>
+        <div style="display:flex; gap:8px;">
+          <button onclick="M3Views.closeEndpointModal()" class="btn btn-ghost">Cancel</button>
+          <button onclick="M3Views.submitEndpoint()" class="btn btn-teal">Create Endpoint</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="optModalWrap" class="modal-wrap">
+    <div class="modal" style="max-width:600px;">
+      <div class="modal-head">
+        <div><div style="font-weight:700; font-size:15px;">New Parameter Optimization (<span class="mono">ModelOptimization</span>)</div><div class="muted" style="font-size:12px;">Runs sequential isolated trial Deployments without mutating your live production Model.</div></div>
+        <button class="btn btn-ghost btn-sm" onclick="M3Views.closeOptModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="grid-2">
+          <div class="field"><label>Target Kubernetes Model</label><select id="optModel" class="input mono"></select></div>
+          <div class="field"><label>Objective</label>
+            <select id="optObjective" class="input mono">
+              <option value="maximize-throughput">maximize-throughput</option>
+              <option value="minimize-ttft">minimize-ttft</option>
+              <option value="maximize-goodput">maximize-goodput</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field"><label>Trial Benchmark Suite</label>
+            <select id="optSuite" class="input mono">
+              <option value="quick">quick</option>
+              <option value="perf">perf</option>
+              <option value="standard">standard</option>
+              <option value="workload">workload</option>
+            </select>
+          </div>
+          <div class="field"><label>Max TTFT p95 (ms, opt)</label><input id="optMaxTTFT" class="input mono" type="number" placeholder="e.g. 1500" /></div>
+          <div class="field"><label>Min Quality (%, opt)</label><input id="optMinQual" class="input mono" type="number" placeholder="e.g. 85" /></div>
+        </div>
+        <div class="card" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
+          <strong style="font-size:12px; color:var(--teal);">Bounded Search Space (comma-separated values)</strong>
+          <div class="grid-2">
+            <div class="field"><label>GPU Memory Utilization</label><input id="optGpuUtil" class="input mono" value="0.85,0.92" /></div>
+            <div class="field"><label>Max Num Seqs</label><input id="optMaxSeqs" class="input mono" value="32,64" /></div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>KV-Cache Dtype (optional)</label><input id="optKvDtype" class="input mono" placeholder="e.g. auto,fp8" /></div>
+            <div class="field"><label>Max Trials Cap</label><input id="optMaxTrials" class="input mono" type="number" min="1" max="16" value="4" /></div>
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="optAutoApply" type="checkbox" /> Automatically apply winning trial as a new Model revision (default: require manual approval)</label>
+      </div>
+      <div class="modal-foot">
+        <span id="optTargetNs" class="muted mono" style="font-size:11px;"></span>
+        <div style="display:flex; gap:8px;">
+          <button onclick="M3Views.closeOptModal()" class="btn btn-ghost">Cancel</button>
+          <button onclick="M3Views.submitOptimization()" class="btn btn-orange">Start Optimization</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Allocate Cache Volume Slide-Over Sidebar -->
   <div id="cacheDrawerBackdrop" class="backdrop" onclick="closeCacheModal()"></div>
   <aside id="cacheDrawerForm" class="drawer" style="max-width:600px; z-index:62;">
     <div class="drawer-head">
@@ -1140,6 +1288,7 @@
       $("serverFilter").value = cur;
 
       renderModels(); renderServers(); renderBenchmarks(); renderCaches(); renderActivity();
+      if (window.M3Views) { window.M3Views.loadEndpoints(); window.M3Views.loadOptimizations(); }
       if (refreshDrawer && state.drawerKind) renderDrawer();
     }
 
@@ -3589,11 +3738,11 @@
       } catch (e) { toast("Delete failed: " + e.message); }
     }
 
-    const VIEW_TITLES = { models: "Models", servers: "Servers", caches: "Cache Volumes", playground: "Playground", benchmarks: "Benchmarks", jobs: "Jobs", activity: "Activity & Diagnostics" };
+    const VIEW_TITLES = { models: "Models", servers: "Servers", caches: "Cache Volumes", endpoints: "Endpoints", playground: "Playground", benchmarks: "Benchmarks", optimize: "Optimize", jobs: "Jobs", activity: "Activity & Diagnostics" };
     function switchTab(tab) {
       state.tab = tab;
       document.querySelectorAll("#sidebar .sb-item").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "playground", "benchmarks", "caches", "jobs", "activity"].forEach(p => {
+      ["models", "servers", "playground", "benchmarks", "caches", "endpoints", "optimize", "jobs", "activity"].forEach(p => {
         const el = $("panel-" + p);
         if (el) el.classList.toggle("hidden", p !== tab);
       });
@@ -3602,6 +3751,8 @@
       if (tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
       if (tab === "jobs" && typeof window.renderJobs === "function") window.renderJobs();
       if (tab === "activity" && typeof window.renderDiagnosticsBar === "function") window.renderDiagnosticsBar();
+      if (tab === "endpoints" && window.M3Views) window.M3Views.loadEndpoints();
+      if (tab === "optimize" && window.M3Views) window.M3Views.loadOptimizations();
       $("sidebar")?.classList.remove("mobile-open");
       $("sbBackdrop")?.classList.remove("open");
     }
@@ -3666,6 +3817,7 @@
   <script src="/js/playground.js"></script>
   <script src="/js/diagnostics.js"></script>
   <script src="/js/jobs.js"></script>
+  <script src="/js/m3_views.js"></script>
   <script>
     if (typeof window.loadAuthIdentity === "function") window.loadAuthIdentity();
   </script>

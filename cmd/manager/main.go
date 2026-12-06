@@ -144,6 +144,22 @@ func main() {
 			setupLog.Error(err, "unable to create controller", "controller", "ModelCache")
 			os.Exit(1)
 		}
+
+		if err := (&controller.ModelOptimizationReconciler{
+			Client: mgr.GetClient(),
+			Scheme: mgr.GetScheme(),
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "ModelOptimization")
+			os.Exit(1)
+		}
+
+		if err := (&controller.ModelEndpointReconciler{
+			Client: mgr.GetClient(),
+			Scheme: mgr.GetScheme(),
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "ModelEndpoint")
+			os.Exit(1)
+		}
 	}
 
 	telemetryCollector := telemetry.NewCollector(mgr.GetClient())

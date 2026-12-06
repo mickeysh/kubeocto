@@ -127,6 +127,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/benchmarks/{ns}/{name}/report", s.handleBenchmarkReport)
 	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)
 
+	mux.HandleFunc("GET /api/v1/optimizations", s.handleListOptimizations)
+	mux.HandleFunc("POST /api/v1/optimizations", s.handleCreateOptimization)
+	mux.HandleFunc("POST /api/v1/optimizations/{ns}/{name}/apply", s.handleApplyOptimization)
+	mux.HandleFunc("DELETE /api/v1/optimizations/{ns}/{name}", s.handleDeleteOptimization)
+
+	mux.HandleFunc("GET /api/v1/endpoints", s.handleListEndpoints)
+	mux.HandleFunc("POST /api/v1/endpoints", s.handleCreateEndpoint)
+	mux.HandleFunc("DELETE /api/v1/endpoints/{ns}/{name}", s.handleDeleteEndpoint)
+
 	mux.HandleFunc("GET /api/v1/storageclasses", s.handleListStorageClasses)
 	mux.HandleFunc("GET /api/v1/caches", s.handleListCaches)
 	mux.HandleFunc("GET /api/v1/caches/model-repos", s.handleCacheModelRepos)
