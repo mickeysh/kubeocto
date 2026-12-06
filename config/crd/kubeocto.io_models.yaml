@@ -18,6 +18,10 @@ spec:
       storage: true
       subresources:
         status: {}
+        scale:
+          specReplicasPath: .spec.replicas
+          statusReplicasPath: .status.replicas
+          labelSelectorPath: .status.selector
       additionalPrinterColumns:
         - name: Engine
           type: string
@@ -109,6 +113,9 @@ spec:
                     - loaded
                     - on-demand
                     - unloaded
+                replicas:
+                  type: integer
+                  minimum: 0
                 port:
                   type: integer
                 smokeTest:

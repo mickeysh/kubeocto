@@ -120,6 +120,67 @@ func (in *ModelBenchmarkSpec) DeepCopyInto(out *ModelBenchmarkSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.KVCache != nil {
+		in, out := &in.KVCache, &out.KVCache
+		*out = new(BenchmarkKVCacheSpec)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.Workload != nil {
+		in, out := &in.Workload, &out.Workload
+		*out = new(BenchmarkWorkloadSpec)
+		**out = **in
+	}
+	if in.Runner != nil {
+		in, out := &in.Runner, &out.Runner
+		*out = new(BenchmarkRunnerSpec)
+		(*in).DeepCopyInto(*out)
+	}
+}
+
+func (in *BenchmarkKVCacheSpec) DeepCopyInto(out *BenchmarkKVCacheSpec) {
+	*out = *in
+	if in.ContextLengths != nil {
+		in, out := &in.ContextLengths, &out.ContextLengths
+		*out = make([]int, len(*in))
+		copy(*out, *in)
+	}
+}
+
+func (in *BenchmarkKVCacheResult) DeepCopyInto(out *BenchmarkKVCacheResult) {
+	*out = *in
+	if in.Points != nil {
+		in, out := &in.Points, &out.Points
+		*out = make([]BenchmarkKVCachePoint, len(*in))
+		copy(*out, *in)
+	}
+}
+
+func (in *S3ArtifactConfig) DeepCopyInto(out *S3ArtifactConfig) {
+	*out = *in
+	if in.CredentialsSecretRef != nil {
+		in, out := &in.CredentialsSecretRef, &out.CredentialsSecretRef
+		*out = new(SecretKeyRef)
+		**out = **in
+	}
+}
+
+func (in *BenchmarkRunnerSpec) DeepCopyInto(out *BenchmarkRunnerSpec) {
+	*out = *in
+	if in.Command != nil {
+		in, out := &in.Command, &out.Command
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.Args != nil {
+		in, out := &in.Args, &out.Args
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.ArtifactUpload != nil {
+		in, out := &in.ArtifactUpload, &out.ArtifactUpload
+		*out = new(S3ArtifactConfig)
+		(*in).DeepCopyInto(*out)
+	}
 }
 
 func (in *ModelBenchmarkSpec) DeepCopy() *ModelBenchmarkSpec {
@@ -227,6 +288,21 @@ func (in *ModelBenchmarkStatus) DeepCopyInto(out *ModelBenchmarkStatus) {
 		in, out := &in.LongContext, &out.LongContext
 		*out = new(BenchmarkLongContextResult)
 		(*in).DeepCopyInto(*out)
+	}
+	if in.KVCache != nil {
+		in, out := &in.KVCache, &out.KVCache
+		*out = new(BenchmarkKVCacheResult)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.Workload != nil {
+		in, out := &in.Workload, &out.Workload
+		*out = new(BenchmarkWorkloadResult)
+		**out = **in
+	}
+	if in.Artifacts != nil {
+		in, out := &in.Artifacts, &out.Artifacts
+		*out = new(BenchmarkArtifactsStatus)
+		**out = **in
 	}
 	if in.Quality != nil {
 		in, out := &in.Quality, &out.Quality
