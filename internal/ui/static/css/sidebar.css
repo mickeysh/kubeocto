@@ -327,3 +327,68 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Silhouette Icon Action Buttons (unified across Models, Benchmarks, Caches, Jobs tables) */
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.icon-btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.icon-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.icon-btn.ic-teal:hover {
+  background: var(--teal-soft);
+  color: var(--teal);
+  border-color: transparent;
+}
+
+.icon-btn.ic-orange:hover {
+  background: var(--orange-soft);
+  color: var(--orange);
+  border-color: transparent;
+}
+
+.icon-btn.ic-success:hover {
+  background: var(--success-soft);
+  color: var(--success);
+  border-color: transparent;
+}
+
+.icon-btn.ic-danger:hover {
+  background: var(--err-soft);
+  color: var(--err);
+  border-color: transparent;
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+

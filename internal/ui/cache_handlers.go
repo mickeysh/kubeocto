@@ -698,6 +698,9 @@ func (s *Server) launchCacheMaintenanceJob(ctx context.Context, mc *v1alpha1.Mod
 				"app.kubernetes.io/managed-by": "kubeocto",
 				"kubeocto.io/cache":            mc.Name,
 				"kubeocto.io/cache-action":     action,
+				"kubeocto.io/job-kind":         "cache-" + action,
+				"kubeocto.io/owner-kind":       "ModelCache",
+				"kubeocto.io/owner-name":       mc.Name,
 			},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: v1alpha1.GroupVersion.String(),

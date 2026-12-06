@@ -732,7 +732,13 @@ echo "%s"
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      jobName,
 			Namespace: bench.Namespace,
-			Labels:    map[string]string{"kubeocto.io/benchmark": bench.Name},
+			Labels: map[string]string{
+				"app.kubernetes.io/managed-by": "kubeocto",
+				"kubeocto.io/benchmark":        bench.Name,
+				"kubeocto.io/job-kind":         "lm-eval",
+				"kubeocto.io/owner-kind":       "ModelBenchmark",
+				"kubeocto.io/owner-name":       bench.Name,
+			},
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoff,

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -151,12 +152,54 @@ func TestSupportBundleRedaction(t *testing.T) {
 func TestStaticSubdirectoriesEmbedded(t *testing.T) {
 	srv := newTestUIServer(t, AuthConfig{Mode: "none"})
 	h := srv.Handler()
-	for _, p := range []string{"/css/sidebar.css", "/js/playground.js", "/js/diagnostics.js"} {
+	for _, p := range []string{"/css/sidebar.css", "/js/playground.js", "/js/diagnostics.js", "/js/jobs.js"} {
 		req := httptest.NewRequest(http.MethodGet, p, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
 			t.Fatalf("expected embedded static asset %s to return 200, got %d (len=%d)", p, rec.Code, rec.Body.Len())
 		}
+	}
+}
+
+func TestJobsListLogsRetryStop(t *testing.T) {
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "hf-cache-warm-1",
+			Namespace: "models",
+			Labels: map[string]string{
+				"app.kubernetes.io/managed-by": "kubeocto",
+				"kubeocto.io/job-kind":         "cache-warm",
+				"kubeocto.io/owner-kind":       "ModelCache",
+				"kubeocto.io/owner-name":       "hf-cache",
+			},
+		},
+		Status: batchv1.JobStatus{Succeeded: 1},
+	}
+	srv := newTestUIServer(t, AuthConfig{Mode: "none"}, job)
+	h := srv.Handler()
+
+	// List jobs
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?namespace=models", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"kind":"cache-warm"`) {
+		t.Fatalf("unexpected GET /api/v1/jobs response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Retry job creates a cloned job
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/jobs/models/hf-cache-warm-1/retry", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"status":"restarted"`) {
+		t.Fatalf("unexpected retry response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Stop/delete original job
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/jobs/models/hf-cache-warm-1/stop", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on stop, got %d %s", rec.Code, rec.Body.String())
 	}
 }

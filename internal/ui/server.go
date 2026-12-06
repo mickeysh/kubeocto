@@ -111,6 +111,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/activity", s.handleActivity)
 	mux.HandleFunc("GET /api/v1/activity/logs", s.handleActivityLogs)
 
+	mux.HandleFunc("GET /api/v1/jobs", s.handleListJobs)
+	mux.HandleFunc("GET /api/v1/jobs/{ns}/{name}/logs", s.handleJobLogs)
+	mux.HandleFunc("POST /api/v1/jobs/{ns}/{name}/stop", s.handleStopJob)
+	mux.HandleFunc("POST /api/v1/jobs/{ns}/{name}/retry", s.handleRetryJob)
+	mux.HandleFunc("DELETE /api/v1/jobs/{ns}/{name}", s.handleDeleteJob)
+
 	mux.HandleFunc("GET /api/v1/benchmarks", s.handleListBenchmarks)
 	mux.HandleFunc("POST /api/v1/benchmarks", s.handleCreateBenchmark)
 	mux.HandleFunc("DELETE /api/v1/benchmarks/{ns}/{name}", s.handleDeleteBenchmark)

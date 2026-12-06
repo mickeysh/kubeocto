@@ -424,6 +424,9 @@ func (r *ModelCacheReconciler) launchPrewarmJob(ctx context.Context, mc *v1alpha
 				"app.kubernetes.io/managed-by": "kubeocto",
 				"kubeocto.io/cache":            mc.Name,
 				"kubeocto.io/cache-job":        "prewarm",
+				"kubeocto.io/job-kind":         "cache-warm",
+				"kubeocto.io/owner-kind":       "ModelCache",
+				"kubeocto.io/owner-name":       mc.Name,
 			},
 		},
 		Spec: batchv1.JobSpec{

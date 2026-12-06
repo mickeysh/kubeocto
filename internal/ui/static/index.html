@@ -178,6 +178,10 @@
         </div>
         <div>
           <div class="sb-group-title">System</div>
+          <button class="sb-item" data-tab="jobs">
+            <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span class="sb-label">Jobs</span></span>
+            <span class="sb-pill mono" id="cntJobs">0</span>
+          </button>
           <button class="sb-item" data-tab="activity">
             <span class="sb-item-left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span class="sb-label">Activity &amp; Diagnostics</span></span>
             <span class="sb-pill mono" id="cntActivity">0</span>
@@ -399,6 +403,40 @@
       <div class="card pg-composer">
         <textarea id="pgPromptInput" class="input" rows="2" style="flex:1; resize:vertical;" placeholder="Ask your model(s) anything… (Cmd/Ctrl+Enter to send)" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();sendPlaygroundWorkspace();}"></textarea>
         <button class="btn btn-teal" onclick="sendPlaygroundWorkspace()">Send ↵</button>
+      </div>
+    </section>
+
+    <section id="panel-jobs" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div class="pills" id="jobsKindPills">
+          <button class="pill active" data-kind="all" onclick="setJobsFilter('kind','all')">All Types</button>
+          <button class="pill" data-kind="cache-warm" onclick="setJobsFilter('kind','cache-warm')">Cache Warm</button>
+          <button class="pill" data-kind="cache-scan" onclick="setJobsFilter('kind','cache-scan')">Cache Scan</button>
+          <button class="pill" data-kind="cache-prune" onclick="setJobsFilter('kind','cache-prune')">Cache Prune</button>
+          <button class="pill" data-kind="lm-eval" onclick="setJobsFilter('kind','lm-eval')">lm-eval</button>
+          <button class="pill" data-kind="benchmark" onclick="setJobsFilter('kind','benchmark')">Benchmarks</button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <div class="pills" id="jobsStatusPills">
+            <button class="pill active" data-status="all" onclick="setJobsFilter('status','all')">All</button>
+            <button class="pill" data-status="active" onclick="setJobsFilter('status','active')">Active</button>
+            <button class="pill" data-status="Succeeded" onclick="setJobsFilter('status','Succeeded')">Succeeded</button>
+            <button class="pill" data-status="Failed" onclick="setJobsFilter('status','Failed')">Failed</button>
+          </div>
+          <input id="jobsSearch" class="input" type="text" placeholder="Filter job, owner, node..." style="width:200px;" oninput="renderJobs()" />
+        </div>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Job &amp; Owner</th><th>Type</th><th>Node / Target</th><th>Status</th><th>Duration</th><th>Started</th><th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="jobsBody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -880,7 +918,7 @@
 
   <script>
     const state = {
-      ns: "all", namespaces: [], servers: [], models: [], activity: [], benchmarks: [], caches: [], storageClasses: [], modelRepos: [], nodes: [], secrets: [],
+      ns: "all", namespaces: [], servers: [], models: [], activity: [], jobs: [], benchmarks: [], caches: [], storageClasses: [], modelRepos: [], nodes: [], secrets: [],
       tab: "models", engine: "all", server: "all", search: "",
       drawerKind: null, selected: null, dtab: "placement",
       srvMode: "omlx", deployMode: "omlx", deployView: "form",
@@ -916,6 +954,16 @@
       const pulse = (phase === "Downloading" || phase === "Starting" || phase === "Loading") ? "pulse" : "";
       return `<span class="badge" style="background:${bg};color:${fg};"><span class="dot ${pulse}" style="background:${fg};"></span>${esc(phase || "Pending")}</span>`;
     }
+
+    const SIL = {
+      play: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.14v13.72a1 1 0 0 0 1.52.85l11.14-6.86a1 1 0 0 0 0-1.7L8.52 4.29A1 1 0 0 0 7 5.14z"/></svg>`,
+      stop: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
+      edit: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`,
+      clone: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>`,
+      inspect: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5C7 5 2.73 8.11 1 12.5 2.73 16.89 7 20 12 20s9.27-3.11 11-7.5C21.27 8.11 17 5 12 5zm0 12a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>`,
+      download: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a1 1 0 0 1 1 1v9.59l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42L11 13.59V4a1 1 0 0 1 1-1zM5 19a1 1 0 1 1 0-2h14a1 1 0 1 1 0 2H5z"/></svg>`,
+      trash: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 3a1 1 0 0 0-1 1v1H4a1 1 0 1 0 0 2h1v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7h1a1 1 0 1 0 0-2h-4V4a1 1 0 0 0-1-1H9zm1 5a1 1 0 0 1 1 1v8a1 1 0 1 1-2 0V9a1 1 0 0 1 1-1zm4 0a1 1 0 0 1 1 1v8a1 1 0 1 1-2 0V9a1 1 0 0 1 1-1z"/></svg>`,
+    };
 
     const ICO = {
       sun: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
@@ -965,7 +1013,7 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act, bms, ccs, tel, scs] = await Promise.all([
+        const [srvs, mdls, act, bms, ccs, tel, scs, jbs] = await Promise.all([
           api("/api/v1/servers" + q),
           api("/api/v1/models" + q),
           api("/api/v1/activity" + q),
@@ -973,9 +1021,11 @@
           api("/api/v1/caches" + q),
           api("/api/v1/telemetry" + q).catch(() => ({ servers: {}, models: {} })),
           api("/api/v1/storageclasses").catch(() => ({ items: [] })),
+          api("/api/v1/jobs" + q).catch(() => ({ items: [] })),
         ]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.jobs = jbs.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
         render(refreshDrawer);
+        if (typeof window.renderJobs === "function") window.renderJobs();
         if (state.tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
       } catch (e) { toast("Sync error: " + e.message); }
     }
@@ -1043,9 +1093,15 @@
             <td class="mono" style="font-size:12px;">${esc(st.size || "—")}</td>
             <td>${kvHtml}</td>
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-              ${isBusy ? `<span class="mono" style="font-size:12px; color:var(--orange);">Reconciling…</span>` : isLoaded ? `<button class="btn btn-ghost btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">Unload</button>` : `<button class="btn btn-teal btn-sm" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">Load</button>`}
-              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" onclick="openModelDrawer('${esc(ns)}','${esc(name)}','params')">Edit</button>
-              <button class="btn btn-ghost btn-sm" style="margin-left:4px;" title="Clone" onclick="cloneModel('${esc(ns)}','${esc(name)}')">${ICO.clone}</button>
+              <div class="row-actions">
+                ${isBusy
+                  ? `<span class="mono" style="font-size:11px; color:var(--orange); padding:0 6px;">Syncing…</span>`
+                  : isLoaded
+                  ? `<button class="icon-btn ic-orange" title="Unload / Stop Model" aria-label="Unload" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'unloaded'})">${SIL.stop}</button>`
+                  : `<button class="icon-btn ic-teal" title="Load / Start Model" aria-label="Load" onclick="patchModel('${esc(ns)}','${esc(name)}',{state:'loaded'})">${SIL.play}</button>`}
+                <button class="icon-btn ic-teal" title="Edit Parameters" aria-label="Edit" onclick="openModelDrawer('${esc(ns)}','${esc(name)}','params')">${SIL.edit}</button>
+                <button class="icon-btn" title="Clone Model" aria-label="Clone" onclick="cloneModel('${esc(ns)}','${esc(name)}')">${SIL.clone}</button>
+              </div>
             </td></tr>`;
         }).join("");
     }
@@ -2051,7 +2107,12 @@
             <td class="mono">${p.ttftP50Ms ? `${p.ttftP50Ms.toFixed(0)} / ${(p.ttftP95Ms||0).toFixed(0)} ms` : "—"}</td>
             <td class="mono">${hw.memoryGiB ? hw.memoryGiB.toFixed(1) + " GiB" : "—"}${p.efficiencyTokPerSecPerGiB ? `<div class="muted" style="font-size:11px;">${p.efficiencyTokPerSecPerGiB.toFixed(2)} t/s/GiB</div>` : ""}</td>
             <td>${statusHtml}</td>
-            <td style="text-align:right;" onclick="event.stopPropagation()"><button class="btn btn-danger btn-sm" onclick="deleteBenchmark('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">Del</button></td>
+            <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
+              <div class="row-actions">
+                <button class="icon-btn ic-teal" title="Inspect Benchmark" aria-label="Inspect" onclick="openBenchDrawer('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">${SIL.inspect}</button>
+                <button class="icon-btn ic-danger" title="Delete Benchmark" aria-label="Delete" onclick="deleteBenchmark('${esc(b.metadata.namespace)}','${esc(b.metadata.name)}')">${SIL.trash}</button>
+              </div>
+            </td>
           </tr>`;
         }).join("");
       if (state.benchSub === "compare") renderBenchCompare();
@@ -2632,9 +2693,9 @@
             <td>${attached.length ? attached.slice(0,3).map(a => `<span class="tag mono" style="margin-right:4px;background:var(--surface-alt);border:1px solid var(--border);color:var(--text);">${esc(a)}</span>`).join("") + (attached.length > 3 ? `<span class="muted">+${attached.length-3}</span>` : "") : `<span class="muted">—</span>`}</td>
             <td><span class="badge" style="background:${pBg};color:${pCol};">${esc(phase)}</span></td>
             <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation();">
-              <div style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end;">
-                <button class="btn btn-teal btn-sm" onclick="warmCache('${esc(ns)}','${esc(name)}')">Pre-Warm</button>
-                <button class="btn btn-danger btn-sm" onclick="deleteCache('${esc(ns)}','${esc(name)}',${!!st.adopted})">Delete</button>
+              <div class="row-actions">
+                <button class="icon-btn ic-teal" title="Pre-Warm Cache" aria-label="Pre-Warm" onclick="warmCache('${esc(ns)}','${esc(name)}')">${SIL.download}</button>
+                <button class="icon-btn ic-danger" title="Delete Cache Volume" aria-label="Delete" onclick="deleteCache('${esc(ns)}','${esc(name)}',${!!st.adopted})">${SIL.trash}</button>
               </div>
             </td>
           </tr>`;
@@ -3249,17 +3310,18 @@
       } catch (e) { toast("Delete failed: " + e.message); }
     }
 
-    const VIEW_TITLES = { models: "Models", servers: "Servers", caches: "Cache Volumes", playground: "Playground", benchmarks: "Benchmarks", activity: "Activity & Diagnostics" };
+    const VIEW_TITLES = { models: "Models", servers: "Servers", caches: "Cache Volumes", playground: "Playground", benchmarks: "Benchmarks", jobs: "Jobs", activity: "Activity & Diagnostics" };
     function switchTab(tab) {
       state.tab = tab;
       document.querySelectorAll("#sidebar .sb-item").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-      ["models", "servers", "playground", "benchmarks", "caches", "activity"].forEach(p => {
+      ["models", "servers", "playground", "benchmarks", "caches", "jobs", "activity"].forEach(p => {
         const el = $("panel-" + p);
         if (el) el.classList.toggle("hidden", p !== tab);
       });
       if ($("viewHeading")) $("viewHeading").textContent = VIEW_TITLES[tab] || "KubeOcto";
       if ($("kpiStrip")) $("kpiStrip").classList.toggle("hidden", tab === "playground");
       if (tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
+      if (tab === "jobs" && typeof window.renderJobs === "function") window.renderJobs();
       if (tab === "activity" && typeof window.renderDiagnosticsBar === "function") window.renderDiagnosticsBar();
       $("sidebar")?.classList.remove("mobile-open");
       $("sbBackdrop")?.classList.remove("open");
@@ -3313,6 +3375,7 @@
   </script>
   <script src="/js/playground.js"></script>
   <script src="/js/diagnostics.js"></script>
+  <script src="/js/jobs.js"></script>
   <script>
     if (typeof window.loadAuthIdentity === "function") window.loadAuthIdentity();
   </script>
