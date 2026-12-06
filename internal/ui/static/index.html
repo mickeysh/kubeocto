@@ -141,14 +141,27 @@
 <body class="dark">
   <div id="sbBackdrop" class="sb-backdrop"></div>
   <div class="app-shell">
-    <aside id="sidebar" class="sidebar">
-      <div class="sb-head">
-        <div class="sb-brand">
-          <img src="/logo-horizontal.png" alt="KubeOcto" />
-          <span class="sb-brand-mini">KO</span>
+    <header class="app-header">
+      <div class="app-topbar">
+        <div class="topbar-left">
+          <button id="sbMobileBtn" class="btn btn-ghost btn-sm sb-mobile-btn" aria-label="Menu">☰</button>
+          <button id="sbCollapseBtn" class="btn btn-ghost btn-sm" title="Collapse sidebar" style="padding:4px 7px;">‹</button>
+          <div class="sb-brand">
+            <img src="/logo-horizontal.png" alt="KubeOcto" />
+          </div>
+          <span class="topbar-div"></span>
+          <strong id="viewHeading" style="font-size:15px;">Models</strong>
         </div>
-        <button id="sbCollapseBtn" class="btn btn-ghost btn-sm" title="Collapse sidebar" style="padding:4px 7px;">‹</button>
+        <div class="actions">
+          <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
+          <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+          <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
+        </div>
       </div>
+    </header>
+
+    <div class="app-body">
+    <aside id="sidebar" class="sidebar">
       <nav class="sb-nav">
         <div>
           <div class="sb-group-title">Fleet</div>
@@ -208,20 +221,6 @@
     </aside>
 
     <div class="app-main">
-      <header>
-        <div class="app-topbar">
-          <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-            <button id="sbMobileBtn" class="btn btn-ghost btn-sm sb-mobile-btn" aria-label="Menu">☰</button>
-            <strong id="viewHeading" style="font-size:15px;">Models</strong>
-          </div>
-          <div class="actions">
-            <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
-            <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
-            <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
-          </div>
-        </div>
-      </header>
-
       <main class="app-content">
         <section class="kpis" id="kpiStrip"></section>
 
@@ -512,6 +511,7 @@
       <div class="card" style="padding:18px 20px;" id="activityFeed"></div>
     </section>
       </main>
+    </div>
     </div>
   </div>
 
