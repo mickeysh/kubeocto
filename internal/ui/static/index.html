@@ -2539,17 +2539,68 @@
     function renderBenchmarkDrawer(body, tabsBar) {
       const b = state.benchmarks.find(x => x.metadata.namespace === state.selected.ns && x.metadata.name === state.selected.name);
       if (!b) return;
-      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {}, lc = st.longContext || {};
+      const st = b.status || {}, hw = st.hardware || {}, p = st.performance || {}, ql = st.quality || {}, lc = st.longContext || {}, kv = st.kvCache || null, wl = st.workload || null, art = st.artifacts || null;
       $("drawerTitle").textContent = `${b.spec.modelRef} — ${hw.server || ""}`;
       $("drawerSub").textContent = `ModelBenchmark/${b.metadata.name} · ${hw.configLabel || hw.hardwareLabel || ""}`;
       tabsBar.innerHTML = `<nav class="tabs"><button class="tab active" style="font-size:13px;">Results &amp; Breakdown</button></nav>`;
       const maxT = Math.max(...(p.levels || []).map(l => l.totalTokPerSec || 0), 1);
+      const topCards = kv && (kv.points || []).length
+        ? `<div class="grid-3">
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Avg Speedup (${esc(kv.tierLabel || "kv")})</div><div class="mono" style="font-size:18px;font-weight:700;color:var(--success);">${(kv.avgSpeedupFactor||0).toFixed(2)}x</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Prefill Saved</div><div class="mono" style="font-size:18px;font-weight:700;color:var(--teal);">${(kv.avgPrefillSavedPct||0).toFixed(1)}%</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak Retrieval</div><div class="mono" style="font-size:18px;font-weight:700;">${Math.round(kv.peakRetrievalTokPerSec||0).toLocaleString()} t/s</div></div>
+          </div>`
+        : wl && wl.totalRequests
+        ? `<div class="grid-3">
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">SLO Goodput (${esc(wl.profile||"wl")})</div><div class="mono" style="font-size:18px;font-weight:700;color:var(--teal);">${(wl.goodputRPS||0).toFixed(2)} r/s</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">SLO Met</div><div class="mono" style="font-size:18px;font-weight:700;color:${(wl.sloCompliancePct||0)>=80?'var(--success)':'var(--orange)'};">${(wl.sloCompliancePct||0).toFixed(1)}%</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Succeeded</div><div class="mono" style="font-size:18px;font-weight:700;">${wl.successfulRequests||0}/${wl.totalRequests||0}</div></div>
+          </div>`
+        : `<div class="grid-3">
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Quality</div><div class="mono" style="font-size:18px;font-weight:700;color:${qColor(ql.overallScore)};">${ql.totalCount ? ql.overallScore.toFixed(1) + "%" : "—"}</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Decode (c=1)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) : "—"}</div></div>
+            <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak (t/s)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) : "—"}</div></div>
+          </div>`;
+      const kvCard = kv && (kv.points || []).length
+        ? `<div class="card" style="padding:12px;border-color:var(--teal);">
+            <strong style="font-size:12px;color:var(--teal);">KV-Cache Tier Breakdown (${esc(kv.tierLabel || "default")})</strong>
+            <div class="table-wrap" style="margin-top:8px;">
+              <table style="font-size:11.5px;">
+                <thead><tr><th>Context</th><th>Cold TTFT</th><th>Warm TTFT</th><th>Speedup</th><th>Saved</th><th>Retrieval</th></tr></thead>
+                <tbody class="mono">
+                  ${kv.points.map(pt => `<tr>
+                    <td><strong>${Math.round((pt.contextTokens||0)/1024)}K</strong></td>
+                    <td style="color:var(--err);">${(pt.coldTTFTMs||0).toFixed(0)} ms</td>
+                    <td style="color:var(--success);font-weight:700;">${(pt.warmTTFTMs||0).toFixed(0)} ms</td>
+                    <td style="color:var(--teal);font-weight:700;">${(pt.speedupFactor||0).toFixed(1)}x</td>
+                    <td>${(pt.prefillSavedPct||0).toFixed(1)}%</td>
+                    <td>${Math.round(pt.retrievalTokPerSec||0).toLocaleString()} t/s</td>
+                  </tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>`
+        : "";
+      const wlCard = wl && wl.totalRequests
+        ? `<div class="card" style="padding:12px;border-color:var(--orange);">
+            <strong style="font-size:12px;color:var(--orange);">Realistic Workload &amp; SLO Breakdown (${esc(wl.profile || "workload")})</strong>
+            <div class="grid-2 mono" style="margin-top:8px;font-size:12px;">
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">TTFT p50 / p95</div><div style="font-weight:700;margin-top:2px;">${(wl.ttftP50Ms||0).toFixed(0)} / ${(wl.ttftP95Ms||0).toFixed(0)} ms</div></div>
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">TPOT p50 / p95</div><div style="font-weight:700;margin-top:2px;">${(wl.tpotP50Ms||0).toFixed(1)} / ${(wl.tpotP95Ms||0).toFixed(1)} ms</div></div>
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">SLO Met / Succeeded / Total</div><div style="font-weight:700;margin-top:2px;">${wl.sloMetRequests||0} / ${wl.successfulRequests||0} / ${wl.totalRequests||0}</div></div>
+              <div style="padding:8px;border-radius:8px;background:var(--surface-alt);"><div class="muted" style="font-size:10.5px;">Output Tokens</div><div style="font-weight:700;margin-top:2px;">${(wl.outputTokensTotal||0).toLocaleString()}</div></div>
+            </div>
+            ${(wl.energyJPerToken || wl.costPer1MTokensUSD) ? `<div class="mono muted" style="font-size:11px;margin-top:8px;">Energy: <strong>${(wl.energyJPerToken||0).toFixed(3)} J/tok</strong> · Cost: <strong>$${(wl.costPer1MTokensUSD||0).toFixed(3)} / 1M output tokens</strong></div>` : ""}
+          </div>`
+        : "";
+      const artCard = art && art.rawResultsURI
+        ? `<div class="card" style="padding:10px 12px;font-size:11.5px;" class="mono"><strong>S3 Artifacts:</strong> <span class="mono">${esc(art.rawResultsURI)}</span></div>`
+        : "";
       body.innerHTML = `
-        <div class="grid-3">
-          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Quality</div><div class="mono" style="font-size:18px;font-weight:700;color:${qColor(ql.overallScore)};">${ql.totalCount ? ql.overallScore.toFixed(1) + "%" : "—"}</div></div>
-          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Decode (c=1)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.singleStreamTokPerSec ? p.singleStreamTokPerSec.toFixed(1) : "—"}</div></div>
-          <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Peak (t/s)</div><div class="mono" style="font-size:18px;font-weight:700;">${p.peakTokPerSec ? p.peakTokPerSec.toFixed(0) : "—"}</div></div>
-        </div>
+        ${topCards}
+        ${kvCard}
+        ${wlCard}
+        ${artCard}
         ${p.mtp ? `<div class="card" style="padding:12px;border-color:var(--teal);"><strong style="font-size:12px;color:var(--teal);">Speculative Decoding / MTP Telemetry</strong><div class="grid-3" style="margin-top:8px;"><div class="mono"><div class="muted" style="font-size:10.5px;">Acceptance</div><div style="font-size:15px;font-weight:700;color:var(--success);">${p.mtp.acceptancePct.toFixed(1)}%</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Mean Accepted Len</div><div style="font-size:15px;font-weight:700;">${p.mtp.meanAcceptedLength.toFixed(3)}</div></div><div class="mono"><div class="muted" style="font-size:10.5px;">Accepted / Draft</div><div style="font-size:13px;">${p.mtp.acceptedTokens || 0} / ${p.mtp.draftTokens || 0}</div></div></div></div>` : ""}
         ${p.domainC1 ? `<div class="card" style="padding:12px;"><strong style="font-size:12px;">Domain-Split C1 Throughput (tok/s)</strong><div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px;text-align:center;" class="mono"><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">CODE</div><strong>${(p.domainC1.codeTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">MATH</div><strong>${(p.domainC1.mathTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">PROSE</div><strong>${(p.domainC1.proseTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--success-soft);color:var(--success);"><div style="font-size:10px;">MEAN</div><strong>${(p.domainC1.meanTokPerSec||0).toFixed(1)}</strong></div><div style="padding:6px;border-radius:6px;background:var(--surface-alt);"><div class="muted" style="font-size:10px;">LOW T=1</div><strong>${p.domainC1.reasoningLowTokPerSec ? p.domainC1.reasoningLowTokPerSec.toFixed(1) : "—"}</strong></div></div></div>` : ""}
         ${lc.keysTotal ? `<div class="card" style="padding:12px;border-color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};"><strong style="font-size:12px;">Long-Context Cold Prefill (${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} exact keys)</strong><div class="grid-3 mono" style="margin-top:8px;"><div><div class="muted" style="font-size:10.5px;">Cold Prefill</div><div style="font-size:14px;font-weight:700;">${(lc.coldPrefillTokPerSec||0).toFixed(1)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">Decode @ Ctx</div><div style="font-size:14px;font-weight:700;">${(lc.decodeTokPerSec||0).toFixed(2)} t/s</div></div><div><div class="muted" style="font-size:10.5px;">TTFT</div><div style="font-size:14px;font-weight:700;">${(lc.ttftSeconds||0).toFixed(2)}s</div></div></div>${lc.error ? `<div style="color:var(--err);font-size:11px;margin-top:6px;">${esc(lc.error)}</div>` : ""}</div>` : ""}
