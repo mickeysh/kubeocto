@@ -1,6 +1,6 @@
 # KubeOcto CRD Reference (`kubeocto.io/v1alpha1`)
 
-KubeOcto defines two namespaced Custom Resource Definitions: **`ModelServer`** (`msrv`) and **`Model`** (`mdl`).
+KubeOcto defines four namespaced Custom Resource Definitions: **`ModelServer`** (`msrv`), **`Model`** (`mdl`), **`ModelCache`** (`mcache`), and **`ModelBenchmark`** (`mbench`).
 
 ---
 
@@ -37,11 +37,12 @@ Declares a model managed on one or more `ModelServer`s.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `spec.engine` | string | No | Descriptive engine label (`omlx`, `vllm`, `nim`, `container`) |
+| `spec.engine` | string | No | Engine driver (`omlx`, `vllm`, `sglang`, `nim`, `container`) |
 | `spec.modelId` | string | Yes | Served model ID (oMLX model ID or OpenAI `/v1` model ID) |
 | `spec.serverRef` | string | One of `serverRef`/`serverRefs` | Single target `ModelServer` name |
 | `spec.serverRefs` | `[]string` | One of `serverRef`/`serverRefs` | One or more target `ModelServer` names (same `spec.type`) |
 | `spec.state` | `loaded` \| `on-demand` \| `unloaded` | No | Desired state. Default: `loaded` (kubernetes) or `on-demand` (omlx) |
+| `spec.replicas` | `*int32` | No | Desired replica count per managed Deployment (`v0.3.4`). Exposed via the Kubernetes `/scale` subresource (`status.replicas`, `status.selector`) for `kubectl scale model` and HPA/KEDA autoscaling |
 | `spec.port` | int32 | No | HTTP port for smoke tests and managed Services (auto-detected from container ports if omitted) |
 
 ### Managed Kubernetes Service (`spec.service`)
@@ -128,7 +129,7 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 |---|---|---|---|
 | `spec.modelRef` | string | Yes | Target `Model` CR name in the same namespace |
 | `spec.serverRef` | string | No | Pin to a specific `ModelServer` when the model spans multiple servers |
-| `spec.suite` | `standard` \| `deep` \| `lm-eval` \| `perf` \| `quality` \| `quick` | No | Preset suite (default: `standard`; `deep` runs ~50 cases across 7 categories; `lm-eval` launches an EleutherAI `lm-evaluation-harness` K8s Job) |
+| `spec.suite` | `standard` \| `deep` \| `field-report` \| `full-qualification` \| `kv-cache` \| `workload` \| `lm-eval` \| `custom-runner` \| `perf` \| `quality` \| `quick` | No | Preset suite (default: `standard`; `kv-cache` benchmarks cold vs. warm shared-prefix retrieval across cache tiers; `workload` runs arrival-rate SLO Goodput profiles; `custom-runner` launches a pluggable external runner Job) |
 | `spec.tag` | string | No | Optional user tag/note (e.g. `mlx-4bit`, `vllm-fp8`) for comparing configs |
 | `spec.performance.concurrency` | `[]int` | No | Concurrency levels to sweep (default: `[1, 4, 8]`) |
 | `spec.performance.promptTokens` | int | No | Approximate prompt length in tokens (default: `512`) |
@@ -219,3 +220,63 @@ spec:
   schedule: "0 3 * * *"   # 5-field UTC cron or @hourly / @daily / @weekly
   historyLimit: 5
 ```
+
+---
+
+## 7. KV-Cache Tier Benchmarks (`suite: kv-cache`, `v0.3.4`)
+
+Measures cold prefill TTFT vs. warm shared-prefix retrieval TTFT, speedup factor, prefill saved %, and effective retrieval bandwidth (`tok/s`) across configurable context lengths and cache tiers (`gpu-hbm`, `cpu-ram`, `local-nvme`, `shared-nfs`):
+
+```yaml
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelBenchmark
+metadata:
+  name: gemma4-kv-nvme
+  namespace: models
+spec:
+  modelRef: gemma4-26b
+  serverRef: gpu-1
+  suite: kv-cache
+  kvCache:
+    tierLabel: local-nvme
+    contextLengths: [8192, 16384, 32768]
+    warmIterations: 2
+    outputTokens: 64
+```
+
+Results are stored in `status.kvCache` (`tierLabel`, `avgSpeedupFactor`, `avgPrefillSavedPct`, `peakRetrievalTokPerSec`, and per-context `points[]`).
+
+---
+
+## 8. Realistic Workload Profiles & SLO Goodput (`suite: workload`, `v0.3.4`)
+
+Replays realistic prompt/output distributions (`rag`, `agent`, `coding`, `doc-processing`, `chat`) at a target arrival rate (`req/s`) and computes **SLO Goodput** (requests/s meeting both TTFT and TPOT SLOs), SLO compliance %, TTFT/TPOT p50/p95, and optional energy (`J/tok`) & cost (`$/1M output tokens`):
+
+```yaml
+apiVersion: kubeocto.io/v1alpha1
+kind: ModelBenchmark
+metadata:
+  name: qwen-rag-slo
+  namespace: models
+spec:
+  modelRef: qwen4-35b-a3b
+  suite: workload
+  workload:
+    profile: rag                # rag | agent | coding | doc-processing | chat
+    arrivalRateRPS: 1.5
+    totalRequests: 24
+    ttftSLOMs: 2000
+    tpotSLOMs: 50
+    datasetConfigMapRef: ""     # optional ConfigMap containing prompts.jsonl
+    gpuWattsEstimate: 350       # optional power estimate for J/tok
+    hourlyCostUSD: 2.50         # optional instance rate for $/1M output tokens
+```
+
+Results are persisted in `status.workload`.
+
+---
+
+## 9. Pluggable Runner Contract & S3 Artifact Offload (`v0.3.4`)
+
+- **Pluggable Runner (`suite: custom-runner`):** Configure `spec.runner` (`image`, `command`, `args`, `env`, `serviceAccountName`) to run any external benchmark harness (e.g., `vllm bench`, `genai-perf`, `guidellm`) as a managed Kubernetes Job labeled `kubeocto.io/job-kind: benchmark-runner`. KubeOcto injects `KUBEOCTO_MODEL_ENDPOINT`, `KUBEOCTO_MODEL_ID`, `KUBEOCTO_BENCHMARK_NAME`, and optional bearer auth, and parses `KUBEOCTO_RESULT_START ... KUBEOCTO_RESULT_END` JSON summaries from container logs.
+- **S3 Artifact Offload (`spec.artifacts`):** Configure `bucket`, `prefix`, `endpoint` (optional S3-compatible URL), `region`, and `credentialsSecretRef` (`accessKeyId`, `secretAccessKey`) to upload raw benchmark JSON reports via zero-dependency AWS SigV4; the uploaded URI is recorded in `status.artifacts.rawResultsURI`.

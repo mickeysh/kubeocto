@@ -6,7 +6,7 @@
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.3 \
+  --version 0.3.4 \
   --namespace kubeocto-system \
   --create-namespace
 ```
@@ -80,8 +80,8 @@ KubeOcto communicates with oMLX over standard HTTP — no agent or `kubeconfig` 
 
 ```bash
 # Build for amd64 (default) or arm64
-make docker-build IMG=registry.example.com/kubeocto:v0.3.3 PLATFORM=linux/amd64
-docker push registry.example.com/kubeocto:v0.3.3
+make docker-build IMG=registry.example.com/kubeocto:v0.3.4 PLATFORM=linux/amd64
+docker push registry.example.com/kubeocto:v0.3.4
 ```
 
 ---
@@ -89,7 +89,7 @@ docker push registry.example.com/kubeocto:v0.3.3
 ## 4. Security & RBAC
 
 The controller runs as non-root (`65532:65532`) on `gcr.io/distroless/static:nonroot` with `readOnlyRootFilesystem: true` and all Linux capabilities dropped. Its ClusterRole grants:
-- `kubeocto.io`: `modelservers`, `models`, `modelbenchmarks` (+ `/status`, `/finalizers`)
+- `kubeocto.io`: `modelservers`, `models`, `models/scale`, `modelcaches`, `modelbenchmarks` (+ `/status`, `/finalizers`)
 - `apps`: `deployments`, `replicasets`
 - `""` (core):
   - `nodes`, `secrets` (read-only; UI exposes only Secret names and keys, never values)
