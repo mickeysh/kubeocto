@@ -210,8 +210,6 @@
             <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
             <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
             <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
-            <button id="addServerBtn" class="btn btn-teal"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Server</button>
-            <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
           </div>
         </div>
       </header>
@@ -228,9 +226,10 @@
           <button class="pill" data-engine="nim">NIM</button>
           <button class="pill" data-engine="container">Container</button>
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <select id="serverFilter" class="input"><option value="all">All Servers</option></select>
           <input id="searchInput" class="input" type="text" placeholder="Search model or ID..." style="width:210px;" />
+          <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
         </div>
       </div>
 
@@ -248,7 +247,14 @@
       </div>
     </section>
 
-    <section id="panel-servers" class="hidden">
+    <section id="panel-servers" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="toolbar">
+        <div>
+          <strong style="font-size:14px;">Inference Fleet Servers (<span class="mono">ModelServer</span>)</strong>
+          <div class="muted" style="font-size:12px;">Apple Silicon oMLX hosts and Kubernetes GPU nodes registered in this fleet.</div>
+        </div>
+        <button id="addServerBtn" class="btn btn-teal"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Add Server</button>
+      </div>
       <div class="servers-grid" id="serversGrid"></div>
     </section>
 

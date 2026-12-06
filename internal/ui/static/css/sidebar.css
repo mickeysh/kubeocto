@@ -392,3 +392,31 @@
   cursor: not-allowed;
 }
 
+/* Convert all Create/Action Modals (Add Server, Deploy Model, Run Benchmark, Allocate Cache) into right slide-over drawers */
+.modal-wrap {
+  justify-content: flex-end !important;
+  align-items: stretch !important;
+  padding: 0 !important;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.modal-wrap .modal {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  width: 100% !important;
+  max-width: 600px !important;
+  border-radius: 0 !important;
+  border-top: 0 !important;
+  border-right: 0 !important;
+  border-bottom: 0 !important;
+  border-left: 1px solid var(--border) !important;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.22) !important;
+  animation: slideInDrawer 0.18s ease-out;
+}
+
+@keyframes slideInDrawer {
+  from { transform: translateX(36px); opacity: 0.6; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+
