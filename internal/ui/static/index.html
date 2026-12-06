@@ -680,6 +680,21 @@
           </div>
           <div class="field"><label>Run Tag / Notes (optional)</label><input id="bmTag" class="input mono" placeholder="e.g. mlx-4bit, vllm-fp8" /></div>
         </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>Execution Cadence</label>
+            <select id="bmSchedPreset" class="input" onchange="const v=this.value; if(v!=='custom'){$('bmSchedule').value=v;} $('bmSchedule').disabled=(v==='');">
+              <option value="">Run Once (Now)</option>
+              <option value="@hourly">Hourly (@hourly)</option>
+              <option value="0 */6 * * *">Every 6 Hours</option>
+              <option value="0 3 * * *">Daily (03:00 UTC)</option>
+              <option value="0 3 * * 0">Weekly (Sun 03:00 UTC)</option>
+              <option value="custom">Custom Cron…</option>
+            </select>
+          </div>
+          <div class="field"><label>Cron Expression (UTC)</label><input id="bmSchedule" class="input mono" placeholder="e.g. 0 3 * * *" disabled /></div>
+          <div class="field"><label>Keep History Runs</label><input id="bmHistoryLimit" class="input mono" type="number" min="1" max="50" value="5" /></div>
+        </div>
         <div id="bmAuthNote" style="padding:9px 12px; border-radius:8px; background:var(--success-soft); color:var(--success); font-size:12px;"></div>
         <div id="bmLmEvalBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
           <strong style="font-size:12px; color:var(--teal);">Official EleutherAI lm-evaluation-harness (Kubernetes Job)</strong>
@@ -2020,6 +2035,8 @@
           const qHtml = ql.totalCount ? `<div style="display:flex;align-items:center;gap:8px;"><span class="mono" style="font-weight:700;color:${qColor(ql.overallScore)};">${ql.overallScore.toFixed(1)}%</span><div class="cat-mini">${cats.map(c => `<div class="cat-bar" style="height:${Math.max(4,Math.round(c.score*0.18))}px;background:${qColor(c.score)};"></div>`).join("")}</div></div>` : `<span class="muted">—</span>`;
           const statusHtml = st.phase === "Running"
             ? `<div style="min-width:110px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span style="color:var(--teal);font-weight:600;">Running</span><span class="mono">${st.progress||0}%</span></div><div class="bar-track" style="width:100%;"><div class="bar-fill" style="width:${st.progress||0}%;background:var(--teal);"></div></div><div class="muted truncate" style="font-size:10px;margin-top:2px;max-width:130px;">${esc(st.currentStep||"")}</div></div>`
+            : st.phase === "Scheduled"
+            ? `<span class="badge" style="background:var(--teal-soft);color:var(--teal);"><span class="dot" style="background:var(--teal);"></span>Scheduled</span><div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(b.spec?.schedule || "")}${st.scheduledRuns ? ` · ${st.scheduledRuns} runs` : ""}</div>${st.nextScheduledAt ? `<div class="muted mono" style="font-size:10px;">next ${esc(new Date(st.nextScheduledAt).toLocaleString())}</div>` : ""}`
             : `${phaseBadge(st.phase === "Succeeded" ? "Ready" : st.phase)}${st.duration ? `<div class="muted mono" style="font-size:10px;margin-top:2px;">${esc(st.duration)}</div>` : ""}`;
           const lc = st.longContext || {};
           const lcBadge = lc.keysTotal ? `<div class="muted mono" style="font-size:10.5px;margin-top:2px;color:${lc.keysFound===lc.keysTotal?'var(--success)':'var(--orange)'};">${Math.round((lc.targetTokens||0)/1024)}K · ${lc.keysFound}/${lc.keysTotal} keys</div>` : "";
@@ -2511,11 +2528,15 @@
       const lmTasks = Array.from(document.querySelectorAll(".bm-lmtask:checked")).map(c => c.value);
       const isField = suite === "field-report" || suite === "full-qualification";
       const lcTokens = isField && $("bmLongCtx") ? Number($("bmLongCtx").value) || 0 : 0;
+      const schedule = ($("bmSchedule")?.value || "").trim();
+      const historyLimit = schedule ? (Number($("bmHistoryLimit")?.value) || 5) : undefined;
       try {
         await api("/api/v1/benchmarks", {
           method: "POST",
           body: JSON.stringify({
             namespace: ns, modelRef, serverRef: $("bmServer").value, suite, tag: $("bmTag").value.trim(),
+            schedule: schedule || undefined,
+            historyLimit,
             concurrency: conc, promptTokens: Number($("bmPTok").value) || 512, outputTokens: Number($("bmOTok").value) || 256,
             requestsPerLevel: Number($("bmReqs").value) || 4, warmupRequests: Number($("bmWarm").value) || 1,
             domainSplitC1: isField ? ($("bmDomainC1")?.checked ?? true) : false,
@@ -2534,7 +2555,7 @@
           }),
         });
         closeBenchModal(); switchTab("benchmarks"); setBenchSub("results"); await loadAll();
-        toast(`Started ${suite} benchmark for ${modelRef}`);
+        toast(schedule ? `Scheduled ${suite} benchmark (${schedule}) for ${modelRef}` : `Started ${suite} benchmark for ${modelRef}`);
       } catch (e) { toast("Benchmark failed: " + e.message); }
     }
     async function deleteBenchmark(ns, name) {
