@@ -120,8 +120,8 @@
     .modal-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .modal-body { padding: 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
     .modal-foot { padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-alt); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; align-items: end; }
     .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
     .field .input { width: 100%; }
     details.acc { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface); }
@@ -782,16 +782,24 @@
         <div class="grid-2">
           <div class="field"><label>Suite Preset</label>
             <select id="bmSuite" class="input" onchange="syncBenchSuiteUI()">
-              <option value="standard">Standard (~28 quality cases + Perf)</option>
-              <option value="deep">Deep (~50 quality cases · 7 categories + Perf)</option>
-              <option value="field-report">Field Report (Domain C1 + C8 + MTP + Long-Context)</option>
-              <option value="full-qualification">Full Qualification (Field Report + Deep Quality)</option>
-              <option value="kv-cache">KV-Cache Tiers (Cold vs Warm Prefix Reuse)</option>
-              <option value="workload">Realistic Workload &amp; SLO Goodput (RAG / Agent / Coding)</option>
-              <option value="lm-eval">Official lm-eval (K8s Job · HuggingFace datasets)</option>
-              <option value="quick">Quick Sanity (~11 cases + Perf · ~30s)</option>
-              <option value="perf">Performance Sweep Only</option>
-              <option value="quality">Quality Eval Only</option>
+              <optgroup label="Performance &amp; Quality">
+                <option value="standard">Standard (~28 quality cases + Perf)</option>
+                <option value="deep">Deep (~50 quality cases · 7 categories + Perf)</option>
+                <option value="field-report">Field Report (Domain C1 + C8 + MTP + Long-Context)</option>
+                <option value="full-qualification">Full Qualification (Field Report + Deep Quality)</option>
+                <option value="quick">Quick Sanity (~11 cases + Perf · ~30s)</option>
+                <option value="perf">Performance Sweep Only</option>
+                <option value="quality">Quality Eval Only</option>
+              </optgroup>
+              <optgroup label="KV-Cache &amp; Storage Tiers">
+                <option value="kv-cache">KV-Cache Tiers (Cold vs Warm Prefix Reuse)</option>
+              </optgroup>
+              <optgroup label="Workloads &amp; SLO Goodput">
+                <option value="workload">Realistic Workload &amp; SLO Goodput (RAG / Agent / Coding)</option>
+              </optgroup>
+              <optgroup label="External Harness (K8s Job)">
+                <option value="lm-eval">Official lm-eval (K8s Job · HuggingFace datasets)</option>
+              </optgroup>
             </select>
           </div>
           <div class="field"><label>Run Tag / Notes (optional)</label><input id="bmTag" class="input mono" placeholder="e.g. mlx-4bit, vllm-fp8" /></div>
@@ -823,8 +831,8 @@
             <label style="display:flex;align-items:center;gap:5px;" title="Gated HF dataset (requires HF token)"><input type="checkbox" class="bm-lmtask" value="gpqa_diamond_cot_zeroshot" /> gpqa_diamond_cot (HF token)</label>
           </div>
           <div class="grid-2">
-            <div class="field"><label>Cache Volume (<span class="mono">ModelCache</span>, recommended)</label><select id="bmCacheRef" class="input mono"><option value="">None (download fresh)</option></select></div>
-            <div class="field"><label>Or Raw HF Cache PVC Name</label><input id="bmLmPvc" class="input mono" placeholder="optional raw PVC override" /></div>
+            <div class="field"><label>Cache Volume (<span class="mono">ModelCache</span>)</label><select id="bmCacheRef" class="input mono"><option value="">None (download fresh)</option></select></div>
+            <div class="field"><label>Raw HF Cache PVC (optional)</label><input id="bmLmPvc" class="input mono" placeholder="optional raw PVC override" /></div>
           </div>
           <div class="grid-3">
             <div class="field"><label>Samples / Task (0=full)</label><input id="bmLmLimit" class="input mono" type="number" value="50" /></div>
@@ -2930,6 +2938,7 @@
       if ($("bmFieldBox")) $("bmFieldBox").classList.toggle("hidden", !isField);
       if ($("bmKVCacheBox")) $("bmKVCacheBox").classList.toggle("hidden", s !== "kv-cache");
       if ($("bmWorkloadBox")) $("bmWorkloadBox").classList.toggle("hidden", s !== "workload");
+      if ($("bmBuiltinBox")) $("bmBuiltinBox").classList.toggle("hidden", s === "kv-cache" || s === "workload");
     }
     async function openBenchModal(prefillNs = "", prefillModel = "") {
       const targetNs = prefillNs || (state.ns !== "all" ? state.ns : (state.namespaces[0] || "default"));
