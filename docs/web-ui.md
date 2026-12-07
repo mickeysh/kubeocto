@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.6`)
+# KubeOcto Web UI & REST API (`v0.3.7`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -58,7 +58,7 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 
 ### 10. Diagnostics, Support Bundle & Optional UI Auth (`Activity & Diagnostics` — `v0.3.3`)
 - **Sanitized Support Bundle:** One-click `.tar.gz` export (`GET /api/v1/support-bundle`) containing CRDs, K8s events, and telemetry with sensitive env vars redacted to `[REDACTED]`.
-- **Optional UI Auth / RBAC:** Supports `--ui-auth-mode=none|token|proxy` enforcing `viewer` (read-only) vs. `admin` (mutating) roles, with live identity status in **Activity & Diagnostics**.
+- **Optional UI Auth & 3-Tier RBAC (`v0.3.7`):** Supports `--ui-auth-mode=none|token|proxy|ldap` enforcing `viewer` (read-only + DuckDB SQL + Capacity Planner + Playground chat + smoke tests), `operator` (day-2 Models, Benchmarks, Optimizations, Jobs & cache warm/scan), and `admin` (Servers, Caches CRUD/prune, Endpoints) roles. Includes a full-screen Sign-In overlay for LDAP & Bearer tokens, top-bar user/role badge with Sign Out, and role-aware action visibility.
 
 ### 11. Automated Parameter Optimization & Logical Endpoints (`v0.3.5`)
 - **Test & Tune → Optimize (`ModelOptimization`):** Auto-adapts search space fields for Kubernetes GPU models (auto-prefilling `gpuMemoryUtilization` & `maxNumSeqs` from existing args) vs. Apple Silicon **oMLX** models (`maxContextWindow`, `enableThinking`, `qwen4PleSSDOffload`, `temperature`), shows trial progress, constraint pass/fail badges, Pareto badges, and one-click **Apply** to promote the winning trial as a new `Model` revision.
@@ -111,14 +111,15 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `DELETE /api/v1/endpoints/{ns}/{name}` | Delete a `ModelEndpoint` CR (`v0.3.5`) |
 | `GET /api/v1/jobs` | List KubeOcto `batch/v1` Jobs and in-process `ModelBenchmark` runs |
 | `GET /api/v1/jobs/{ns}/{name}/logs` | Fetch multi-container timestamped logs (or in-process execution trace) and structured K8s events |
-| `POST /api/v1/jobs/{ns}/{name}/stop` | Stop a running K8s Job or cancel an active in-process benchmark (`admin`) |
-| `POST /api/v1/jobs/{ns}/{name}/retry` | Restart/clone a Job or re-run a benchmark (`admin`) |
-| `DELETE /api/v1/jobs/{ns}/{name}` | Delete a Job (`admin`) |
-| `POST /api/v1/models/{ns}/{name}/chat` | Streaming SSE Playground proxy with server-measured `ttftMs` & `tokPerSec` |
+| `POST /api/v1/jobs/{ns}/{name}/stop` | Stop a running K8s Job or cancel an active in-process benchmark (`operator`) |
+| `POST /api/v1/jobs/{ns}/{name}/retry` | Restart/clone a Job or re-run a benchmark (`operator`) |
+| `DELETE /api/v1/jobs/{ns}/{name}` | Delete a Job (`operator`) |
+| `POST /api/v1/models/{ns}/{name}/chat` | Streaming SSE Playground proxy with server-measured `ttftMs` & `tokPerSec` (`viewer`) |
 | `GET /api/v1/models/{ns}/{name}/revisions` | List historical `Model` spec revisions |
-| `POST /api/v1/models/{ns}/{name}/revisions/{rev}/revert` | Revert a `Model` to a historical revision (`admin`) |
+| `POST /api/v1/models/{ns}/{name}/revisions/{rev}/revert` | Revert a `Model` to a historical revision (`operator`) |
 | `GET /api/v1/telemetry` | Live node free memory & model sparkline series |
-| `GET /api/v1/auth/me` | Current UI Auth mode, username, and role (`admin` \| `viewer`) |
+| `GET /api/v1/auth/me` | Current UI Auth mode, username, groups, and role (`admin` \| `operator` \| `viewer`) |
+| `POST /api/v1/auth/login` · `POST /api/v1/auth/logout` | Authenticate via LDAP/AD (`mode: ldap`) to issue/clear an `HttpOnly` HS256 JWT session cookie & Bearer token (`v0.3.7`) |
 | `GET /api/v1/support-bundle` | Download sanitized `.tar.gz` diagnostics bundle |
 | `POST /api/v1/placement/recommend` | Capacity Planner: HF `config.json` weights + KV-cache footprint, ranked servers & model-family vLLM/SGLang arg recommendations (`v0.3.6`) |
 | `GET /api/v1/catalog/templates` | Curated one-click engine deployment templates (`v0.3.6`) |

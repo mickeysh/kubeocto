@@ -152,6 +152,7 @@
           <select id="nsSelect" class="input mono" aria-label="Namespace"><option value="all">ns: all</option></select>
           <button id="refreshBtn" class="btn btn-ghost" title="Refresh"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
           <button id="themeBtn" class="btn btn-ghost" title="Toggle Light / Dark"></button>
+          <span id="authTopbarSlot"></span>
         </div>
       </div>
     </header>
@@ -1335,6 +1336,9 @@
       if (tok && !headers["Authorization"]) headers["Authorization"] = "Bearer " + tok;
       const res = await fetch(path, { ...opts, headers });
       if (!res.ok) {
+        if (res.status === 401 && typeof window.loadAuthIdentity === "function") {
+          window.loadAuthIdentity();
+        }
         let msg = `HTTP ${res.status}`;
         try { const j = await res.json(); if (j.error) msg = j.error; } catch {}
         throw new Error(msg);
