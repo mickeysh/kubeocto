@@ -43,9 +43,10 @@ type Server struct {
 	Version    string
 	Client     client.Client
 	KubeClient kubernetes.Interface
-	Telemetry  *telemetry.Collector
-	DefaultS3  artifacts.DefaultS3Options
-	Auth       AuthConfig
+	Telemetry    *telemetry.Collector
+	DefaultS3    artifacts.DefaultS3Options
+	AnalyticsURL string
+	Auth         AuthConfig
 }
 
 // NeedLeaderElection returns false so the UI stays reachable on every replica.
@@ -86,6 +87,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/drivers", s.handleListDrivers)
 	mux.HandleFunc("GET /api/v1/artifacts/config", s.handleArtifactsConfig)
+	mux.HandleFunc("GET /api/v1/analytics/status", s.handleAnalyticsStatus)
+	mux.HandleFunc("POST /api/v1/analytics/query", s.handleAnalyticsQuery)
+	mux.HandleFunc("POST /api/v1/placement/recommend", s.handlePlacementRecommend)
+	mux.HandleFunc("GET /api/v1/catalog/templates", s.handleCatalogTemplates)
+	mux.HandleFunc("GET /api/v1/catalog/nim-search", s.handleNIMSearch)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	mux.HandleFunc("GET /api/v1/support-bundle", s.handleSupportBundle)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
@@ -651,8 +657,9 @@ type patchModelRequest struct {
 	SourceRepo *string                `json:"sourceRepo,omitempty"`
 	CacheRef       *v1alpha1.CacheRefSpec  `json:"cacheRef,omitempty"`
 	ClearCache     bool                    `json:"clearCache,omitempty"`
-	KVOffload      *v1alpha1.KVOffloadSpec `json:"kvOffload,omitempty"`
-	ClearKVOffload bool                    `json:"clearKVOffload,omitempty"`
+	KVOffload      *v1alpha1.KVOffloadSpec   `json:"kvOffload,omitempty"`
+	ClearKVOffload bool                      `json:"clearKVOffload,omitempty"`
+	Provenance     *v1alpha1.ModelProvenance `json:"provenance,omitempty"`
 }
 
 func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
@@ -784,6 +791,15 @@ func (s *Server) handlePatchModel(w http.ResponseWriter, r *http.Request) {
 	if req.SourceRepo != nil {
 		m.Spec.SourceRepo = strings.TrimSpace(*req.SourceRepo)
 	}
+	if req.Provenance != nil {
+		rev := strings.TrimSpace(req.Provenance.HFRevision)
+		dig := strings.TrimSpace(req.Provenance.ImageDigest)
+		if rev == "" && dig == "" {
+			m.Spec.Provenance = nil
+		} else {
+			m.Spec.Provenance = &v1alpha1.ModelProvenance{HFRevision: rev, ImageDigest: dig}
+		}
+	}
 	if req.ClearCache {
 		m.Spec.CacheRef = nil
 	} else if req.CacheRef != nil && strings.TrimSpace(req.CacheRef.Name) != "" {
@@ -824,8 +840,9 @@ type createModelRequest struct {
 	Service                *serviceParams         `json:"service,omitempty"`
 	VLLM                   *vllmParams            `json:"vllm,omitempty"`
 	SourceRepo             string                  `json:"sourceRepo,omitempty"`
-	CacheRef               *v1alpha1.CacheRefSpec  `json:"cacheRef,omitempty"`
-	KVOffload              *v1alpha1.KVOffloadSpec `json:"kvOffload,omitempty"`
+	CacheRef               *v1alpha1.CacheRefSpec    `json:"cacheRef,omitempty"`
+	KVOffload              *v1alpha1.KVOffloadSpec   `json:"kvOffload,omitempty"`
+	Provenance             *v1alpha1.ModelProvenance `json:"provenance,omitempty"`
 }
 
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
@@ -937,6 +954,13 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 	if req.KVOffload != nil && req.KVOffload.Enabled {
 		m.Spec.KVOffload = req.KVOffload
 	}
+	if req.Provenance != nil {
+		rev := strings.TrimSpace(req.Provenance.HFRevision)
+		dig := strings.TrimSpace(req.Provenance.ImageDigest)
+		if rev != "" || dig != "" {
+			m.Spec.Provenance = &v1alpha1.ModelProvenance{HFRevision: rev, ImageDigest: dig}
+		}
+	}
 
 	if req.Engine == "omlx" {
 		p := req.Pinned
@@ -983,6 +1007,8 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 		var cmd []string
 		var args []string
 		ctrName := "vllm"
+		isNIM := strings.EqualFold(req.Engine, "nim")
+		isContainer := strings.EqualFold(req.Engine, "container")
 		if isSGLang {
 			ctrName = "sglang"
 			cmd = []string{"python3", "-m", "sglang.launch_server"}
@@ -999,6 +1025,21 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 				addArg("--kv-cache-dtype", req.VLLM.KvCacheDtype)
 				addArg("--reasoning-parser", req.VLLM.Reasoning)
 				addArg("--tool-call-parser", req.VLLM.ToolParser)
+				for _, line := range strings.Split(req.VLLM.ExtraArgs, "\n") {
+					line = strings.TrimSpace(line)
+					if line != "" {
+						args = append(args, strings.Fields(line)...)
+					}
+				}
+			}
+		} else if isNIM || isContainer {
+			if isNIM {
+				ctrName = "nim"
+			} else {
+				ctrName = "model"
+			}
+			// Preserve container's native ENTRYPOINT; pass optional ExtraArgs only.
+			if req.VLLM != nil {
 				for _, line := range strings.Split(req.VLLM.ExtraArgs, "\n") {
 					line = strings.TrimSpace(line)
 					if line != "" {
@@ -1032,9 +1073,20 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 			}
 		}
 
+		var envVars []corev1.EnvVar
+		if isNIM && req.VLLM != nil {
+			if req.VLLM.MaxModelLen != "" {
+				envVars = append(envVars, corev1.EnvVar{Name: "NIM_MAX_MODEL_LEN", Value: req.VLLM.MaxModelLen})
+			}
+			if req.VLLM.MaxNumSeqs != "" {
+				envVars = append(envVars, corev1.EnvVar{Name: "NIM_MAX_NUM_SEQS", Value: req.VLLM.MaxNumSeqs})
+			}
+		}
+
 		container := corev1.Container{
 			Name:    ctrName,
 			Image:   img,
+			Env:     envVars,
 			Command: cmd,
 			Args:    args,
 			Ports:   []corev1.ContainerPort{{Name: "http", ContainerPort: port}},
@@ -1892,6 +1944,8 @@ func (s *Server) handleArtifactsConfig(w http.ResponseWriter, r *http.Request) {
 		"prefix":          cfg.Prefix,
 		"region":          cfg.Region,
 		"autoUpload":      cfg.AutoUpload,
+		"saveTelemetry":   cfg.SaveTelemetry,
+		"telemetryFormat": cfg.ResolvedTelemetryFormat(),
 	}
 	if cfg.Enabled() {
 		mode := "s3"

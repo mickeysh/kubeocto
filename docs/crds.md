@@ -81,7 +81,8 @@ Optional managed `core/v1` `Service` for Kubernetes-backed models, load-balancin
 | `deploymentMetadata` | `{labels, annotations}` | nil | Stamped onto managed Deployments without restarting pods |
 | `strategy` | `DeploymentStrategy` | `Recreate` | Deployment rollout strategy |
 | `template` | `PodTemplateSpec` | Required | Standard Kubernetes Pod template; KubeOcto injects `kubernetes.io/hostname`, `app=<deployment>`, and `kubeocto.io/model=<model>` |
-| `rolloutTimeout` | duration string | `25m` | Max wait for a rollout before triggering rollback |
+| `rolloutTimeout` | duration string | `25m` | Max wait for a rollout before triggering rollback (already-known-good revisions are protected from transient `NodeNotReady` dips) |
+| `provenance` | `{hfRevision, imageDigest}` | nil | Optional GitOps pinning (`v0.3.6`): pins container image to `@sha256:...` and injects `HF_REVISION` / `--revision` for vLLM & SGLang |
 
 #### Zero-Downtime Adoption & Orphan Cleanup
 If a `Deployment` with the target name already exists and lacks the `kubeocto.io/spec-hash` annotation, KubeOcto:
@@ -147,6 +148,7 @@ Runs and persists repeatable performance and quality benchmarks against any `Mod
 | `spec.lmEval.includePerf` | `*bool` | No | Also run KubeOcto's streaming perf sweep alongside `lm-eval` (default: `true`) |
 | `spec.authSecretRef` | `{name, key}` | No | Optional Bearer token override; auto-reuses `Model.spec.smokeTest.authSecretRef` or `ModelServer.spec.omlx.authSecretRef` when omitted |
 | `spec.timeout` | duration string | No | Total benchmark timeout (default: `15m` for built-in suites, `2h` for `lm-eval`). Deleting a running `ModelBenchmark` immediately cancels in-flight requests and garbage-collects any owned `lm-eval` Job. |
+| `spec.runner.artifactUpload` | `{endpoint, bucket, prefix, region, saveTelemetry, telemetryFormat, credentialsSecretRef}` | No | Optional per-benchmark S3/COSI report & per-request telemetry offload (`v0.3.6`: `telemetryFormat` defaults to `parquet`, also supports `jsonl`; populates `status.artifacts.telemetryURI`) |
 
 ### Status & Printer Columns
 

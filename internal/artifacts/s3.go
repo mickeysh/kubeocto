@@ -37,11 +37,18 @@ type DefaultS3Options struct {
 	Region             string
 	InsecureSkipVerify bool
 	AutoUpload         bool
+	SaveTelemetry      bool
+	TelemetryFormat    string
 }
 
 // Enabled reports whether a cluster-wide default S3 or COSI secret is configured.
 func (o DefaultS3Options) Enabled() bool {
 	return strings.TrimSpace(o.SecretName) != "" || (strings.TrimSpace(o.Endpoint) != "" && strings.TrimSpace(o.Bucket) != "")
+}
+
+// ResolvedTelemetryFormat returns the normalized telemetry format ("parquet" by default).
+func (o DefaultS3Options) ResolvedTelemetryFormat() string {
+	return NormalizeTelemetryFormat(o.TelemetryFormat)
 }
 
 // cosiBucketInfo models the standard Kubernetes COSI BucketInfo JSON (objectstorage.k8s.io/v1alpha1).

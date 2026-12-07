@@ -244,6 +244,17 @@ type QualificationStatus struct {
 	EvaluatedAt   *metav1.Time `json:"evaluatedAt,omitempty"`
 }
 
+// ModelProvenance pins immutable artifact digests and Hugging Face revisions for reproducible GitOps deploys.
+type ModelProvenance struct {
+	// HFRevision pins the Hugging Face repo commit SHA or tag (passed as --revision / HF_REVISION).
+	// +optional
+	HFRevision string `json:"hfRevision,omitempty"`
+
+	// ImageDigest pins the container image digest (e.g., "sha256:...") when deploying Kubernetes models.
+	// +optional
+	ImageDigest string `json:"imageDigest,omitempty"`
+}
+
 // ModelSpec defines the desired state of a model across one or more ModelServers.
 type ModelSpec struct {
 	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "nim", "container").
@@ -257,6 +268,10 @@ type ModelSpec struct {
 	// when the container args use a local path or alias.
 	// +optional
 	SourceRepo string `json:"sourceRepo,omitempty"`
+
+	// Provenance optionally pins Hugging Face commit revision and container image digest for reproducibility.
+	// +optional
+	Provenance *ModelProvenance `json:"provenance,omitempty"`
 
 	// CacheRef optionally attaches a managed ModelCache PVC (HF weights, kernel caches, HF_TOKEN) to this Model.
 	// +optional

@@ -406,7 +406,9 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 				}
 			}
 
-			if (shouldFailFast || rolloutTimedOut) && r.shouldRollback(model, &dep) {
+			// Never treat a transient dip (e.g. NodeNotReady) on an already-known-good specHash as a failed rollout.
+			alreadyKnownGood := specHash != "" && (dep.Annotations[annLastGoodSpecHash] == specHash || model.Status.LastGoodSpecHash == specHash)
+			if !alreadyKnownGood && (shouldFailFast || rolloutTimedOut) && r.shouldRollback(model, &dep) {
 				if rbErr := r.rollbackDeployment(ctx, &dep, specHash); rbErr == nil {
 					anyRolledBack = true
 					allReady = false
@@ -455,7 +457,13 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 			continue
 		}
 
-		// Rollout is Ready! Run smoke test if configured and not yet passed for this specHash.
+		// Rollout is Ready! Clear stale rollout-started-at timer so future transient node dips never false-timeout.
+		if _, hasStarted := dep.Annotations[annRolloutStartedAt]; hasStarted {
+			delete(dep.Annotations, annRolloutStartedAt)
+			_ = r.Update(ctx, &dep)
+		}
+
+		// Run smoke test if configured and not yet passed for this specHash.
 		smokeStatus := "Skipped"
 		if model.Spec.SmokeTest != nil {
 			if dep.Annotations[annSmokePassedHash] == specHash {
@@ -799,6 +807,9 @@ func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName 
 	if kvPVCName != "" && model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
 		InjectKVOffloadIntoPodSpec(&tpl.Spec, model.Spec.KVOffload, kvPVCName)
 	}
+	if model.Spec.Provenance != nil {
+		applyProvenanceToPodSpec(&tpl.Spec, model.Spec.Engine, model.Spec.Provenance)
+	}
 	if tpl.Labels == nil {
 		tpl.Labels = map[string]string{}
 	}
@@ -823,6 +834,51 @@ func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName 
 		}
 	}
 	return tpl
+}
+
+// applyProvenanceToPodSpec pins container image digest and Hugging Face revision when spec.provenance is set.
+func applyProvenanceToPodSpec(spec *corev1.PodSpec, engine string, prov *v1alpha1.ModelProvenance) {
+	if spec == nil || prov == nil || len(spec.Containers) == 0 {
+		return
+	}
+	c := &spec.Containers[0]
+	if dig := strings.TrimSpace(prov.ImageDigest); dig != "" && c.Image != "" && !strings.Contains(c.Image, "@") {
+		if !strings.HasPrefix(dig, "sha256:") {
+			dig = "sha256:" + dig
+		}
+		// Strip tag if present (preserving registry port colons before the last '/')
+		base := c.Image
+		lastSlash := strings.LastIndex(base, "/")
+		if colon := strings.LastIndex(base, ":"); colon > lastSlash {
+			base = base[:colon]
+		}
+		c.Image = base + "@" + dig
+	}
+	if rev := strings.TrimSpace(prov.HFRevision); rev != "" {
+		hasEnv := false
+		for _, e := range c.Env {
+			if e.Name == "HF_REVISION" {
+				hasEnv = true
+				break
+			}
+		}
+		if !hasEnv {
+			c.Env = append(c.Env, corev1.EnvVar{Name: "HF_REVISION", Value: rev})
+		}
+		eng := strings.ToLower(strings.TrimSpace(engine))
+		if eng == "vllm" || eng == "sglang" {
+			hasRevArg := false
+			for _, a := range c.Args {
+				if a == "--revision" || strings.HasPrefix(a, "--revision=") {
+					hasRevArg = true
+					break
+				}
+			}
+			if !hasRevArg {
+				c.Args = append(c.Args, "--revision", rev)
+			}
+		}
+	}
 }
 
 func deploymentNameFor(model *v1alpha1.Model, serverName string) string {

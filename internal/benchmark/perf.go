@@ -16,6 +16,7 @@ import (
 	"time"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/artifacts"
 )
 
 // TargetConfig describes the OpenAI-compatible inference endpoint under test.
@@ -171,10 +172,46 @@ func runConcurrencyLevel(ctx context.Context, cli *http.Client, target TargetCon
 		go func() {
 			defer wg.Done()
 			for range jobs {
+				startedMs := artifacts.NowUnixMilli()
 				m := runStreamingChat(ctx, cli, target, prompt, maxTokens)
 				mu.Lock()
 				results = append(results, m)
 				mu.Unlock()
+				var tpot, tokPerS float64
+				if m.err == nil && m.outputTokens > 0 {
+					decodeMs := m.totalMs - m.ttftMs
+					if decodeMs < 1 {
+						decodeMs = m.totalMs
+					}
+					if m.outputTokens > 1 {
+						tpot = decodeMs / float64(m.outputTokens-1)
+					} else {
+						tpot = decodeMs
+					}
+					if m.totalMs > 0 {
+						tokPerS = float64(m.outputTokens) / (m.totalMs / 1000.0)
+					}
+				}
+				errMsg := ""
+				statusCode := int32(200)
+				if m.err != nil {
+					errMsg = m.err.Error()
+					statusCode = 500
+				}
+				RecordSample(ctx, artifacts.RequestSample{
+					Stage:        fmt.Sprintf("perf-c%d", conc),
+					Concurrency:  int32(conc),
+					StartedAtMs:  startedMs,
+					PromptTokens: int32(len(prompt) / 4),
+					OutputTokens: int32(m.outputTokens),
+					TTFTMs:       round1(m.ttftMs),
+					TPOTMs:       round2(tpot),
+					TotalMs:      round1(m.totalMs),
+					TokPerS:      round1(tokPerS),
+					SLOMet:       m.err == nil && m.outputTokens > 0,
+					StatusCode:   statusCode,
+					Error:        errMsg,
+				})
 			}
 		}()
 	}

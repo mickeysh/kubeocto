@@ -82,8 +82,11 @@ KubeOcto communicates with oMLX over standard HTTP — no agent or `kubeconfig` 
 
 ```bash
 # Build for amd64 (default) or arm64
-make docker-build IMG=registry.example.com/kubeocto:v0.3.5 PLATFORM=linux/amd64
-docker push registry.example.com/kubeocto:v0.3.5
+make docker-build IMG=registry.example.com/kubeocto:v0.3.6 PLATFORM=linux/amd64
+docker push registry.example.com/kubeocto:v0.3.6
+
+# Optional DuckDB Analytics Sidecar (when analytics.enabled=true)
+docker buildx build --platform linux/amd64 --push -t registry.example.com/kubeocto-analytics:v0.3.6 ./analytics
 ```
 
 ---

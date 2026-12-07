@@ -172,12 +172,15 @@ spec:
                       items: {type: string}
                     artifactUpload:
                       type: object
-                      required: [endpoint, bucket]
                       properties:
                         endpoint: {type: string}
                         bucket: {type: string}
                         prefix: {type: string}
                         region: {type: string}
+                        saveTelemetry: {type: boolean}
+                        telemetryFormat:
+                          type: string
+                          enum: [parquet, jsonl]
                         credentialsSecretRef:
                           type: object
                           required: [name, key]

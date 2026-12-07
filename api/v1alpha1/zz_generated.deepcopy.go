@@ -393,6 +393,11 @@ func (in *QualificationStatus) DeepCopy() *QualificationStatus {
 
 func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 	*out = *in
+	if in.Provenance != nil {
+		in, out := &in.Provenance, &out.Provenance
+		*out = new(ModelProvenance)
+		**out = **in
+	}
 	if in.ServerRefs != nil {
 		in, out := &in.ServerRefs, &out.ServerRefs
 		*out = make([]string, len(*in))

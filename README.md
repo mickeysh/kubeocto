@@ -14,17 +14,21 @@
 
 ## Why KubeOcto?
 
-- **One control plane for Macs and GPU nodes:** Inspect, start, stop, configure, and verify both Apple Silicon oMLX models and Kubernetes GPU models via `kubectl get modelservers,models -o wide` or the built-in **Web UI**.
-- **Embedded zero-CDN Web UI (`:8090`):** Dark-mode-first dashboard compiled straight into the Go binary (air-gap ready) with full Server & Model CRUD, bidirectional **Form ↔ Raw YAML** syncing, one-click unmanaged oMLX model adoption, live smoke testing, and a clickable **Activity & Rollbacks** sidebar streaming pod container logs and Kubernetes events.
-- **Zero agents, zero SSH on Macs:** Because oMLX already exposes an HTTP `/admin/api`, KubeOcto reconciles oMLX hosts directly from inside the cluster — no daemon, no `kubeconfig`, and no inbound cluster access on your Macs.
-- **Template-first Kubernetes workloads & managed Services:** Embed standard Kubernetes `PodTemplateSpec` and Deployment metadata directly in a `Model` CR. Fan out one manifest across multiple GPU nodes with `serverRefs`, expose any model with a managed `ClusterIP` `Service` (`spec.service.enabled: true`), adopt existing Deployments with **zero downtime**, and automatically clean up orphaned Deployments when scaling down servers.
-- **Built-in smoke tests & automatic rollback:** Run declarative Go HTTP inference checks (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`) on both **Kubernetes** and **oMLX** models, with automatic rollback to the last-known-good revision on Kubernetes rollout failure or timeout.
-- **Managed Cache Volumes (`ModelCache`) & Local NVMe KV Offload:** Allocate or adopt PersistentVolumeClaims (`RWX` for multi-node sharing or `RWO` for node-local NVMe via `local-path-provisioner`, `Retain` reclaim policy by default) with optional HuggingFace Token authentication, live HF Hub typeahead search, disk usage scanning & per-model pruning, pre-warming of weights/datasets/offline pip wheelhouses/kernel caches, and declarative per-server NVMe KV offloading (`spec.kvOffload` / LMCache). Note: node-local NVMe caches & `spec.kvOffload` require a `WaitForFirstConsumer` local StorageClass such as [Rancher `local-path-provisioner`](https://github.com/rancher/local-path-provisioner) (zero external CSI drivers; add GPU taint tolerations to its `helperPod.yaml` ConfigMap for tainted GPU nodes).
-- **Pre-Flight Checks, Revision History, Qualification Gates & Live Telemetry (`v0.3.2`–`v0.3.3`):** Validate nodes, taints, PVCs (`WaitForFirstConsumer`-aware), CSINode drivers, and Secrets before rollout with 30s fail-fast mount rollback; gate promotion with automated benchmark **Qualification Gates** (`spec.qualification`) and automatic rollback on regression; browse & revert `Model` spec revisions with inline YAML diffs; and export 9 `kubeocto_*` **Prometheus metrics** on `:8080/metrics` with an included Grafana dashboard & `ServiceMonitor`.
-- **Collapsible Sidebar UI, Full-Width A/B Playground & Unified Jobs Console (`v0.3.3`):** Grouped sidebar navigation (`Fleet`, `Test & Tune`, `System`), right slide-over form drawers with full-height YAML editors, silhouette icon row actions, a dedicated **Playground** supporting **Single** & **Side-by-Side (A/B)** SSE streaming (`TTFT` & `tok/s`), a unified **Jobs Console** (K8s `batch/v1` Jobs + in-process benchmarks with multi-container timestamped logs, Stop, and Retry), sanitized **Support Bundle** export (`.tar.gz`), and optional **UI Auth / RBAC** (`none | token | proxy`).
-- **KV-Cache Tier Benchmarks, Realistic Workloads, Adaptive Benchmarks UI, Native SGLang & `/scale` Subresource (`v0.3.4`):** Benchmark cold prefill vs. warm shared-prefix retrieval across GPU/CPU/NVMe/NFS cache tiers (`suite: kv-cache`), run RAG/Agent/Coding/Doc/Chat arrival-rate simulations with **SLO Goodput**, custom JSONL datasets, and energy/cost-per-1M-tokens (`suite: workload`), offload raw results to S3-compatible storage (SigV4), execute pluggable external runner Jobs (`suite: custom-runner`), explore heterogeneous runs in a **Suite-Aware Adaptive Benchmarks Table & Compare UI** (`All` / `Perf & Quality` / `KV-Cache Tiers` / `Workloads / SLO` / `Scheduled`), deploy & scrape **native SGLang** via capability-based engine drivers (`GET /api/v1/drivers`), and autoscale `Model` CRs with standard Kubernetes `kubectl scale` / HPA / KEDA via `/scale`.
-- **Automated `ModelOptimization`, `ModelEndpoint` Routing, Kubernetes COSI Reports & Overview Homepage (`v0.3.5`):** Sweep Kubernetes GPU flags (isolated trial Deployments with auto-tolerated node taints & isolated ports) or Apple Silicon **oMLX** settings (with automatic snapshot & restore) to find Pareto-optimal configs and promote winners as tracked `Model` revisions (`ModelOptimization` / `mopt`); map logical model aliases to weighted healthy backends & fallbacks for LiteLLM ConfigMaps or Gateway API `HTTPRoute`s (`ModelEndpoint` / `mep`); auto-upload self-contained **HTML + JSON** benchmark reports via **Kubernetes COSI (`BucketClaim`/`BucketAccess`)** or S3 Secrets; and start on a dedicated **Overview** homepage with KPIs, active/latest jobs, fleet server tiles, and recent activity while keeping sub-pages clean and KPI-free.
-- **Model Benchmarking, Scheduled Runs & Side-by-Side Comparison (`ModelBenchmark`):** Run repeatable streaming performance sweeps, Field Reports (Domain-Split C1, MTP telemetry, salted long-context cold prefill & multi-key retrieval), 50-case air-gap-safe quality suites, official EleutherAI `lm-eval` Jobs, or **cron-scheduled recurring benchmarks** (`spec.schedule` + `historyLimit`). Compare runs on Pareto scatter plots, baseline delta matrices, and prompt output diffs, and export landscape **PDF reports**.
+- **One control plane for Macs & GPU nodes:** Manage Apple Silicon **oMLX** hosts and Kubernetes GPU nodes (**vLLM**, **SGLang**, **NVIDIA NIM**, or custom containers) from `kubectl` or the embedded Web UI — with **zero agents or SSH** on Macs.
+
+- **Embedded zero-CDN Web UI (`:8090`):** Air-gap-ready dashboard compiled into the Go binary with an **Overview** homepage, bidirectional **Form ↔ Raw YAML** editing, Single & Side-by-Side (A/B) **Playground**, **Jobs Console**, live pod/Job logs, and optional **Auth / RBAC** (`none | token | proxy`).
+
+- **Safe, GitOps-ready rollouts:** Pre-flight node/taint/PVC checks, 7-protocol smoke tests, revision history with one-click revert, benchmark **Qualification Gates** with automatic rollback, immutable `spec.provenance` pinning (`hfRevision` + `imageDigest`), and Kubernetes `/scale` (HPA/KEDA).
+
+- **Capacity Planner & Placement Advisor:** Inspects Hugging Face `config.json` to estimate exact weight + KV-cache GiB, checks running models and local `ModelCache` hits, and ranks best-fit servers before deployment.
+
+- **Managed Cache Volumes & NVMe KV Offload:** Provision or adopt `RWX` / node-local `RWO` PVCs (`ModelCache`) for weights, datasets, and kernels, plus declarative per-server NVMe KV-cache offload (`spec.kvOffload` / LMCache).
+
+- **Comprehensive Benchmarking & S3/Parquet Telemetry:** Run streaming perf sweeps, KV-cache tier benchmarks, realistic RAG/Agent/Coding **SLO Goodput** workloads, 50-case quality suites, cron schedules, and `lm-eval` Jobs — with Pareto Compare, self-contained **HTML/JSON** reports via **Kubernetes COSI / S3**, and optional **Apache Parquet** per-request telemetry ready for **DuckDB**.
+
+- **Automated Tuning & Declarative Routing:** Sweep GPU flags or oMLX settings on isolated trials to find Pareto-optimal configs (`ModelOptimization`), and map logical aliases to weighted backends & fallbacks for LiteLLM or Gateway API (`ModelEndpoint`).
+
+- **Observability & AI Agent Ready:** Exports 9 `kubeocto_*` Prometheus metrics with a Grafana dashboard & `ServiceMonitor`, sanitized `.tar.gz` support bundles, and a lightweight **MCP server** (`kubeocto-mcp`) for AI coding agents.
 
 ## Architecture
 
@@ -55,7 +59,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.5 \
+  --version 0.3.6 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -72,7 +76,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.3.5
+  --set image.tag=v0.3.6
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):

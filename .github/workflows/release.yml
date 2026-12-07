@@ -31,6 +31,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.24"
+          cache: true
       - name: Install Helm 3
         run: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
       - uses: docker/setup-qemu-action@v3
@@ -41,7 +45,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Extract Docker metadata
+      - name: Extract Docker metadata (controller)
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -50,7 +54,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern=v{{version}}
             type=raw,value=latest
-      - name: Build and push multi-arch image
+      - name: Build and push multi-arch controller image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -58,16 +62,42 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Extract Docker metadata (DuckDB analytics sidecar)
+        id: meta_analytics
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/kubeocto-analytics
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern=v{{version}}
+            type=raw,value=latest
+      - name: Build and push multi-arch DuckDB analytics image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./analytics
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta_analytics.outputs.tags }}
+          labels: ${{ steps.meta_analytics.outputs.labels }}
+      - name: Build cross-platform kubeocto-mcp binaries
+        run: |
+          mkdir -p dist
+          for pair in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${pair%/*}"
+            arch="${pair#*/}"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/kubeocto-mcp-${os}-${arch}" ./cmd/mcp
+          done
       - name: Package & push OCI Helm chart to GHCR
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p dist
           helm package charts/kubeocto -d dist
+          (cd dist && sha256sum * > SHA256SUMS.txt)
           echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm push dist/*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: dist/*.tgz
+          files: dist/*

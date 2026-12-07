@@ -49,6 +49,7 @@ func main() {
 	var uiViewerToken string
 	var uiProxyUserHeader string
 	var uiProxyRoleHeader string
+	var analyticsURL string
 	var defaultS3 artifacts.DefaultS3Options
 
 	flag.StringVar(&mode, "mode", defaultMode, "Process execution mode: all (operator+api/ui), operator (reconcilers only), or api (REST API + Web UI only).")
@@ -69,6 +70,9 @@ func main() {
 	flag.StringVar(&defaultS3.Region, "default-s3-region", os.Getenv("KUBEOCTO_DEFAULT_S3_REGION"), "Optional default S3 region.")
 	flag.BoolVar(&defaultS3.InsecureSkipVerify, "default-s3-insecure", os.Getenv("KUBEOCTO_DEFAULT_S3_INSECURE") == "true", "Skip TLS verification when uploading to default S3 endpoint.")
 	flag.BoolVar(&defaultS3.AutoUpload, "default-s3-auto-upload", os.Getenv("KUBEOCTO_DEFAULT_S3_AUTO_UPLOAD") == "true", "Automatically upload JSON & HTML reports for all completed benchmarks when default S3/COSI is configured.")
+	flag.BoolVar(&defaultS3.SaveTelemetry, "default-s3-save-telemetry", os.Getenv("KUBEOCTO_DEFAULT_S3_SAVE_TELEMETRY") == "true", "Automatically offload per-request benchmark telemetry (Parquet/JSONL) to default S3/COSI.")
+	flag.StringVar(&defaultS3.TelemetryFormat, "default-s3-telemetry-format", envOrDefault("KUBEOCTO_DEFAULT_S3_TELEMETRY_FORMAT", "parquet"), "Per-request telemetry file format when saving to S3/COSI: parquet (default) | jsonl.")
+	flag.StringVar(&analyticsURL, "analytics-url", os.Getenv("KUBEOCTO_ANALYTICS_URL"), "Optional DuckDB analytics sidecar base URL (e.g. http://127.0.0.1:8096).")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -171,11 +175,12 @@ func main() {
 	if runAPI {
 		if err := mgr.Add(&ui.Server{
 			Addr:       uiAddr,
-			Version:    "v0.3.5",
+			Version:    "v0.3.6",
 			Client:     mgr.GetClient(),
 			KubeClient: kubeClient,
-			Telemetry:  telemetryCollector,
-			DefaultS3:  defaultS3,
+			Telemetry:    telemetryCollector,
+			DefaultS3:    defaultS3,
+			AnalyticsURL: analyticsURL,
 			Auth: ui.AuthConfig{
 				Mode:            uiAuthMode,
 				AdminToken:      uiAdminToken,

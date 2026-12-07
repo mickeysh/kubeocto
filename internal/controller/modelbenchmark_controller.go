@@ -268,6 +268,29 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 		MemoryGiB: memGiB,
 	}
 
+	// Attach per-request telemetry collector when S3/COSI telemetry offload is enabled (default or per-benchmark).
+	wantTelemetry := r.DefaultS3.Enabled() && r.DefaultS3.SaveTelemetry
+	if bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil && bench.Spec.Runner.ArtifactUpload.SaveTelemetry != nil {
+		wantTelemetry = *bench.Spec.Runner.ArtifactUpload.SaveTelemetry
+	}
+	var sampleCollector *benchmark.SampleCollector
+	if wantTelemetry {
+		serverName, engineName := "", ""
+		if hw != nil {
+			serverName = hw.Server
+			engineName = hw.Engine
+		}
+		sampleCollector = benchmark.NewSampleCollector(artifacts.RequestSample{
+			Benchmark: bench.Name,
+			Namespace: bench.Namespace,
+			Model:     bench.Spec.ModelRef,
+			Server:    serverName,
+			Engine:    engineName,
+			Suite:     suite,
+		})
+		runCtx = benchmark.WithSampleCollector(runCtx, sampleCollector)
+	}
+
 	var perfRes *v1alpha1.BenchmarkPerfResult
 	var longCtxRes *v1alpha1.BenchmarkLongContextResult
 	var qualRes *v1alpha1.BenchmarkQualityResult
@@ -463,11 +486,15 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 		}
 	}
 
-	// 6f. Optional S3 / COSI Artifact Offload (v0.3.4 / v0.3.5)
-	wantUpload := (bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil) || (r.DefaultS3.Enabled() && r.DefaultS3.AutoUpload)
+	// 6f. Optional S3 / COSI Artifact Offload (v0.3.4 / v0.3.5 / v0.3.6 per-request telemetry)
+	wantUpload := (bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil) || (r.DefaultS3.Enabled() && (r.DefaultS3.AutoUpload || r.DefaultS3.SaveTelemetry))
 	if wantUpload {
-		rawURI, reportURI := r.uploadBenchmarkArtifacts(runCtx, &bench, hw, perfRes, longCtxRes, kvCacheRes, workloadRes, qualRes)
-		if rawURI != "" || reportURI != "" {
+		var samples []artifacts.RequestSample
+		if sampleCollector != nil {
+			samples = sampleCollector.Samples()
+		}
+		rawURI, reportURI, telemetryURI := r.uploadBenchmarkArtifacts(runCtx, &bench, hw, perfRes, longCtxRes, kvCacheRes, workloadRes, qualRes, samples, wantTelemetry)
+		if rawURI != "" || reportURI != "" || telemetryURI != "" {
 			if artifactsStatus == nil {
 				artifactsStatus = &v1alpha1.BenchmarkArtifactsStatus{}
 			}
@@ -476,6 +503,9 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 			}
 			if reportURI != "" {
 				artifactsStatus.ReportURI = reportURI
+			}
+			if telemetryURI != "" {
+				artifactsStatus.TelemetryURI = telemetryURI
 			}
 		}
 	}
@@ -572,7 +602,9 @@ func (r *ModelBenchmarkReconciler) uploadBenchmarkArtifacts(
 	kv *v1alpha1.BenchmarkKVCacheResult,
 	wl *v1alpha1.BenchmarkWorkloadResult,
 	qual *v1alpha1.BenchmarkQualityResult,
-) (string, string) {
+	samples []artifacts.RequestSample,
+	wantTelemetry bool,
+) (string, string, string) {
 	logger := log.FromContext(ctx).WithValues("benchmark", bench.Namespace+"/"+bench.Name)
 	cfg := artifacts.S3Config{
 		Endpoint:           r.DefaultS3.Endpoint,
@@ -586,6 +618,7 @@ func (r *ModelBenchmarkReconciler) uploadBenchmarkArtifacts(
 	if secretNS == "" {
 		secretNS = "kubeocto-system"
 	}
+	telemetryFormat := r.DefaultS3.ResolvedTelemetryFormat()
 
 	if bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil {
 		up := bench.Spec.Runner.ArtifactUpload
@@ -600,6 +633,9 @@ func (r *ModelBenchmarkReconciler) uploadBenchmarkArtifacts(
 		}
 		if up.Region != "" {
 			cfg.Region = up.Region
+		}
+		if up.TelemetryFormat != "" {
+			telemetryFormat = artifacts.NormalizeTelemetryFormat(up.TelemetryFormat)
 		}
 		if up.CredentialsSecretRef != nil && up.CredentialsSecretRef.Name != "" {
 			secretName = up.CredentialsSecretRef.Name
@@ -617,49 +653,66 @@ func (r *ModelBenchmarkReconciler) uploadBenchmarkArtifacts(
 	}
 
 	if cfg.Endpoint == "" || cfg.Bucket == "" {
-		return "", ""
+		return "", "", ""
 	}
 
-	payload, err := json.MarshalIndent(map[string]any{
-		"benchmark":   bench.Name,
-		"namespace":   bench.Namespace,
-		"model":       bench.Spec.ModelRef,
-		"suite":       bench.Spec.Suite,
-		"hardware":    hw,
-		"performance": perf,
-		"longContext": lc,
-		"kvCache":     kv,
-		"workload":    wl,
-		"quality":     qual,
-	}, "", "  ")
-	if err != nil {
-		return "", ""
-	}
-	rawURI, err := artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/results.json", bench.Namespace, bench.Name), "application/json", payload)
-	if err != nil {
-		logger.Error(err, "failed to upload benchmark results.json to S3", "bucket", cfg.Bucket)
-		rawURI = ""
+	var rawURI, reportURI, telemetryURI string
+	wantReports := (bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil) || r.DefaultS3.AutoUpload
+	if wantReports {
+		payload, err := json.MarshalIndent(map[string]any{
+			"benchmark":   bench.Name,
+			"namespace":   bench.Namespace,
+			"model":       bench.Spec.ModelRef,
+			"suite":       bench.Spec.Suite,
+			"hardware":    hw,
+			"performance": perf,
+			"longContext": lc,
+			"kvCache":     kv,
+			"workload":    wl,
+			"quality":     qual,
+		}, "", "  ")
+		if err == nil {
+			rawURI, err = artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/results.json", bench.Namespace, bench.Name), "application/json", payload)
+			if err != nil {
+				logger.Error(err, "failed to upload benchmark results.json to S3", "bucket", cfg.Bucket)
+				rawURI = ""
+			}
+		}
+
+		// Render and upload self-contained HTML report alongside results.json.
+		reportBench := bench.DeepCopy()
+		reportBench.Status.Phase = "Succeeded"
+		reportBench.Status.Hardware = hw
+		reportBench.Status.Performance = perf
+		reportBench.Status.LongContext = lc
+		reportBench.Status.KVCache = kv
+		reportBench.Status.Workload = wl
+		reportBench.Status.Quality = qual
+		if reportBench.Status.StartedAt != nil {
+			reportBench.Status.Duration = time.Since(reportBench.Status.StartedAt.Time).Round(time.Second).String()
+		}
+		htmlBytes := artifacts.RenderHTMLReport(reportBench)
+		reportURI, err = artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/report.html", bench.Namespace, bench.Name), "text/html; charset=utf-8", htmlBytes)
+		if err != nil {
+			logger.Error(err, "failed to upload benchmark report.html to S3", "bucket", cfg.Bucket)
+			reportURI = ""
+		}
 	}
 
-	// Render and upload self-contained HTML report alongside results.json.
-	reportBench := bench.DeepCopy()
-	reportBench.Status.Phase = "Succeeded"
-	reportBench.Status.Hardware = hw
-	reportBench.Status.Performance = perf
-	reportBench.Status.LongContext = lc
-	reportBench.Status.KVCache = kv
-	reportBench.Status.Workload = wl
-	reportBench.Status.Quality = qual
-	if reportBench.Status.StartedAt != nil {
-		reportBench.Status.Duration = time.Since(reportBench.Status.StartedAt.Time).Round(time.Second).String()
+	// Upload per-request telemetry (Parquet by default, or JSONL) when enabled and samples were captured.
+	if wantTelemetry && len(samples) > 0 {
+		data, filename, mime, err := artifacts.EncodeTelemetry(samples, telemetryFormat)
+		if err != nil {
+			logger.Error(err, "failed to encode per-request telemetry", "format", telemetryFormat)
+		} else {
+			telemetryURI, err = artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/%s", bench.Namespace, bench.Name, filename), mime, data)
+			if err != nil {
+				logger.Error(err, "failed to upload per-request telemetry to S3", "bucket", cfg.Bucket, "file", filename)
+				telemetryURI = ""
+			}
+		}
 	}
-	htmlBytes := artifacts.RenderHTMLReport(reportBench)
-	reportURI, err := artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/report.html", bench.Namespace, bench.Name), "text/html; charset=utf-8", htmlBytes)
-	if err != nil {
-		logger.Error(err, "failed to upload benchmark report.html to S3", "bucket", cfg.Bucket)
-		reportURI = ""
-	}
-	return rawURI, reportURI
+	return rawURI, reportURI, telemetryURI
 }
 
 func detectModelConfigLabel(mdl *v1alpha1.Model) string {

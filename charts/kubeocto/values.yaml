@@ -84,6 +84,8 @@ artifacts:
     secretName: "kubeocto-benchmarks-cosi"
     prefix: "benchmarks"
     autoUpload: false
+    saveTelemetry: false
+    telemetryFormat: "parquet"
   s3:
     enabled: false
     endpoint: ""
@@ -93,5 +95,24 @@ artifacts:
     existingSecret: ""
     insecureSkipVerify: false
     autoUpload: false
+    saveTelemetry: false
+    telemetryFormat: "parquet"
+
+# Optional DuckDB Analytics sidecar for in-app SQL & Parquet search over S3/COSI artifacts.
+# Keeps the core Go operator 100% static/CGO-free while enabling fast cross-run SQL analytics.
+analytics:
+  enabled: false
+  port: 8096
+  image:
+    repository: ghcr.io/mickeysh/kubeocto-analytics
+    tag: "" # defaults to v<appVersion>
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
 
 extraArgs: []

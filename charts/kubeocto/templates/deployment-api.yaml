@@ -50,6 +50,8 @@ spec:
             - --default-s3-secret-namespace={{ .Release.Namespace }}
             - --default-s3-prefix={{ .Values.artifacts.cosi.prefix | default "benchmarks" }}
             - --default-s3-auto-upload={{ .Values.artifacts.cosi.autoUpload | default false }}
+            - --default-s3-save-telemetry={{ .Values.artifacts.cosi.saveTelemetry | default false }}
+            - --default-s3-telemetry-format={{ .Values.artifacts.cosi.telemetryFormat | default "parquet" }}
             {{- else if .Values.artifacts.s3.enabled }}
             {{- if .Values.artifacts.s3.existingSecret }}
             - --default-s3-secret={{ .Values.artifacts.s3.existingSecret }}
@@ -67,6 +69,11 @@ spec:
             {{- end }}
             - --default-s3-insecure={{ .Values.artifacts.s3.insecureSkipVerify | default false }}
             - --default-s3-auto-upload={{ .Values.artifacts.s3.autoUpload | default false }}
+            - --default-s3-save-telemetry={{ .Values.artifacts.s3.saveTelemetry | default false }}
+            - --default-s3-telemetry-format={{ .Values.artifacts.s3.telemetryFormat | default "parquet" }}
+            {{- end }}
+            {{- if .Values.analytics.enabled }}
+            - --analytics-url=http://127.0.0.1:{{ .Values.analytics.port | default 8096 }}
             {{- end }}
           {{- if and (eq (.Values.ui.auth.mode | default "none") "token") .Values.ui.auth.existingSecret }}
           env:
@@ -106,6 +113,59 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+        {{- if .Values.analytics.enabled }}
+        - name: duckdb-analytics
+          image: "{{ .Values.analytics.image.repository }}:{{ .Values.analytics.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
+          imagePullPolicy: {{ .Values.analytics.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            - name: analytics
+              containerPort: {{ .Values.analytics.port | default 8096 }}
+              protocol: TCP
+          env:
+            - name: ANALYTICS_PORT
+              value: {{ .Values.analytics.port | default 8096 | quote }}
+            {{- if .Values.artifacts.cosi.enabled }}
+            - name: KUBEOCTO_S3_PREFIX
+              value: {{ .Values.artifacts.cosi.prefix | default "benchmarks" | quote }}
+            {{- else if .Values.artifacts.s3.enabled }}
+            - name: KUBEOCTO_S3_PREFIX
+              value: {{ .Values.artifacts.s3.prefix | default "benchmarks" | quote }}
+            {{- end }}
+          volumeMounts:
+            {{- if or .Values.artifacts.cosi.enabled (and .Values.artifacts.s3.enabled .Values.artifacts.s3.existingSecret) }}
+            - name: s3-credentials
+              mountPath: /etc/kubeocto-s3
+              readOnly: true
+            {{- end }}
+            - name: analytics-tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: analytics
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.analytics.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+        {{- end }}
+      {{- if .Values.analytics.enabled }}
+      volumes:
+        {{- if .Values.artifacts.cosi.enabled }}
+        - name: s3-credentials
+          secret:
+            secretName: {{ .Values.artifacts.cosi.secretName | default "kubeocto-benchmarks-cosi" }}
+            optional: true
+        {{- else if and .Values.artifacts.s3.enabled .Values.artifacts.s3.existingSecret }}
+        - name: s3-credentials
+          secret:
+            secretName: {{ .Values.artifacts.s3.existingSecret }}
+            optional: true
+        {{- end }}
+        - name: analytics-tmp
+          emptyDir: {}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

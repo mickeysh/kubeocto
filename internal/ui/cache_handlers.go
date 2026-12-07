@@ -149,12 +149,17 @@ func (s *Server) handleCacheModelRepos(w http.ResponseWriter, r *http.Request) {
 }
 
 type hfSearchItem struct {
-	ID          string `json:"id"`
-	Downloads   int64  `json:"downloads,omitempty"`
-	Likes       int64  `json:"likes,omitempty"`
-	PipelineTag string `json:"pipelineTag,omitempty"`
-	Gated       bool   `json:"gated,omitempty"`
-	Private     bool   `json:"private,omitempty"`
+	ID                  string  `json:"id"`
+	Downloads           int64   `json:"downloads,omitempty"`
+	Likes               int64   `json:"likes,omitempty"`
+	PipelineTag         string  `json:"pipelineTag,omitempty"`
+	Gated               bool    `json:"gated,omitempty"`
+	Private             bool    `json:"private,omitempty"`
+	IsMoE               bool    `json:"isMoE,omitempty"`
+	IsVision            bool    `json:"isVision,omitempty"`
+	EstimatedParamsB    float64 `json:"estimatedParamsB,omitempty"`
+	EstimatedWeightsGiB float64 `json:"estimatedWeightsGiB,omitempty"`
+	CachedInCluster     bool    `json:"cachedInCluster,omitempty"`
 }
 
 func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
@@ -187,6 +192,11 @@ func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
 
 	u := fmt.Sprintf("%s/api/models?search=%s&sort=downloads&direction=-1&limit=%d",
 		strings.TrimRight(hfAPIBaseURL, "/"), url.QueryEscape(q), limit)
+	if lib := strings.TrimSpace(r.URL.Query().Get("library")); lib != "" {
+		u += "&filter=" + url.QueryEscape(lib)
+	} else if filt := strings.TrimSpace(r.URL.Query().Get("filter")); filt != "" {
+		u += "&filter=" + url.QueryEscape(filt)
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -221,6 +231,25 @@ func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "failed to decode HuggingFace response: "+err.Error())
 		return
 	}
+	// Build lookup of models already cached in any ModelCache PVC in the cluster.
+	cachedSet := map[string]bool{}
+	var caches v1alpha1.ModelCacheList
+	if err := s.Client.List(r.Context(), &caches); err == nil {
+		for i := range caches.Items {
+			mc := &caches.Items[i]
+			if mc.Spec.Contents != nil {
+				for _, mID := range mc.Spec.Contents.Models {
+					cachedSet[strings.ToLower(strings.TrimSpace(mID))] = true
+				}
+			}
+			for _, it := range mc.Status.CachedItems {
+				if it.Kind == "model" {
+					cachedSet[strings.ToLower(strings.TrimSpace(it.ID))] = true
+				}
+			}
+		}
+	}
+
 	items := make([]hfSearchItem, 0, len(raw))
 	for _, it := range raw {
 		if !v1alpha1.IsValidHFRepoID(it.ID) {
@@ -233,13 +262,21 @@ func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
 		case string:
 			gated = v != "" && v != "false"
 		}
+		hCfg := domain.InferModelConfigHeuristic(it.ID)
+		hFP := domain.EstimateFootprint(domain.PlacementRequest{Source: it.ID}, hCfg)
+		isVision := hCfg.IsVision || strings.Contains(strings.ToLower(it.PipelineTag), "image") || strings.Contains(strings.ToLower(it.PipelineTag), "vision")
 		items = append(items, hfSearchItem{
-			ID:          it.ID,
-			Downloads:   it.Downloads,
-			Likes:       it.Likes,
-			PipelineTag: it.PipelineTag,
-			Gated:       gated,
-			Private:     it.Private,
+			ID:                  it.ID,
+			Downloads:           it.Downloads,
+			Likes:               it.Likes,
+			PipelineTag:         it.PipelineTag,
+			Gated:               gated,
+			Private:             it.Private,
+			IsMoE:               hCfg.IsMoE,
+			IsVision:            isVision,
+			EstimatedParamsB:    hCfg.EstimatedParamsB,
+			EstimatedWeightsGiB: hFP.WeightsGiB,
+			CachedInCluster:     cachedSet[strings.ToLower(it.ID)],
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

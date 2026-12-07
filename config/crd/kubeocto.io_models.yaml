@@ -80,6 +80,11 @@ spec:
                   type: string
                 sourceRepo:
                   type: string
+                provenance:
+                  type: object
+                  properties:
+                    hfRevision: {type: string}
+                    imageDigest: {type: string}
                 cacheRef:
                   type: object
                   required: [name]

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/artifacts"
 )
 
 type workloadProfileDefaults struct {
@@ -140,13 +141,27 @@ func RunWorkload(ctx context.Context, target TargetConfig, spec *v1alpha1.Benchm
 		wg.Add(1)
 		go func(idx int, p string) {
 			defer wg.Done()
+			startedMs := artifacts.NowUnixMilli()
 			m := runStreamingChat(ctx, cli, target, p, def.outputTokens)
 			if m.err != nil {
+				RecordSample(ctx, artifacts.RequestSample{
+					Stage:        "workload-" + profile,
+					Concurrency:  int32(math.Max(1, math.Ceil(rps))),
+					StartedAtMs:  startedMs,
+					PromptTokens: int32(len(p) / 4),
+					TotalMs:      round1(m.totalMs),
+					SLOMet:       false,
+					StatusCode:   500,
+					Error:        m.err.Error(),
+				})
 				return
 			}
-			var tpot float64
+			var tpot, tokPerS float64
 			if m.outputTokens > 1 {
 				tpot = math.Max(0, m.totalMs-m.ttftMs) / float64(m.outputTokens-1)
+			}
+			if m.totalMs > 0 {
+				tokPerS = float64(m.outputTokens) / (m.totalMs / 1000.0)
 			}
 			sloMet := m.ttftMs <= ttftBudget && tpot <= tpotBudget
 			outcomes[idx] = reqOutcome{
@@ -156,6 +171,19 @@ func RunWorkload(ctx context.Context, target TargetConfig, spec *v1alpha1.Benchm
 				tpotMs:  tpot,
 				outToks: m.outputTokens,
 			}
+			RecordSample(ctx, artifacts.RequestSample{
+				Stage:        "workload-" + profile,
+				Concurrency:  int32(math.Max(1, math.Ceil(rps))),
+				StartedAtMs:  startedMs,
+				PromptTokens: int32(len(p) / 4),
+				OutputTokens: int32(m.outputTokens),
+				TTFTMs:       round1(m.ttftMs),
+				TPOTMs:       round2(tpot),
+				TotalMs:      round1(m.totalMs),
+				TokPerS:      round1(tokPerS),
+				SLOMet:       sloMet,
+				StatusCode:   200,
+			})
 		}(i, prompt)
 	}
 	wg.Wait()

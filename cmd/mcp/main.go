@@ -1,0 +1,358 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+const (
+	mcpProtocolVersion = "2024-11-05"
+	mcpServerName      = "kubeocto-mcp"
+	mcpServerVersion   = "0.3.6"
+)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string    `json:"jsonrpc"`
+	ID      any       `json:"id,omitempty"`
+	Result  any       `json:"result,omitempty"`
+	Error   *rpcError `json:"error,omitempty"`
+}
+
+type mcpTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type mcpClient struct {
+	baseURL string
+	token   string
+	http    *http.Client
+}
+
+func newMCPClient(baseURL, token string) *mcpClient {
+	return &mcpClient{
+		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		token:   strings.TrimSpace(token),
+		http:    &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+func (c *mcpClient) doJSON(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, rdr)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("HTTP %d from %s %s: %s", resp.StatusCode, method, path, strings.TrimSpace(string(raw)))
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return json.RawMessage(`{}`), nil
+	}
+	return json.RawMessage(raw), nil
+}
+
+func toolCatalog() []mcpTool {
+	emptyObj := map[string]any{"type": "object", "properties": map[string]any{}}
+	return []mcpTool{
+		{
+			Name:        "get_fleet_status",
+			Description: "Get KubeOcto cluster health, registered ModelServers, deployed Models, and S3/COSI artifact configuration.",
+			InputSchema: emptyObj,
+		},
+		{
+			Name:        "list_servers",
+			Description: "List all registered ModelServer hosts (Apple Silicon oMLX and Kubernetes GPU nodes).",
+			InputSchema: emptyObj,
+		},
+		{
+			Name:        "list_models",
+			Description: "List all deployed Model CRs across the fleet.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"namespace": map[string]any{"type": "string", "description": "Optional Kubernetes namespace filter."},
+				},
+			},
+		},
+		{
+			Name:        "recommend_placement",
+			Description: "Run KubeOcto Capacity Planner to estimate weights + KV cache GiB from Hugging Face config.json and rank best-fit ModelServers.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"source"},
+				"properties": map[string]any{
+					"source":            map[string]any{"type": "string", "description": "Hugging Face repo ID (e.g. Qwen/Qwen4-35B-A3B-FP8)."},
+					"engine":            map[string]any{"type": "string", "description": "Target engine: auto | vllm | sglang | nim | omlx."},
+					"quantization":      map[string]any{"type": "string", "description": "Optional quantization override: auto | bf16 | fp8 | int4."},
+					"maxModelLen":       map[string]any{"type": "integer", "description": "Target context length (default 8192)."},
+					"targetConcurrency": map[string]any{"type": "integer", "description": "Target concurrent sequences (default 4)."},
+					"kvCacheDtype":      map[string]any{"type": "string", "description": "KV cache dtype: auto | bf16 | fp8."},
+				},
+			},
+		},
+		{
+			Name:        "list_benchmarks",
+			Description: "List ModelBenchmark runs including performance, KV-cache, workload SLO goodput, quality scores, and S3/COSI report/telemetry URIs.",
+			InputSchema: emptyObj,
+		},
+		{
+			Name:        "run_benchmark",
+			Description: "Trigger a new ModelBenchmark run against a deployed Model.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"modelRef"},
+				"properties": map[string]any{
+					"namespace": map[string]any{"type": "string", "description": "Namespace (default: default)."},
+					"modelRef":  map[string]any{"type": "string", "description": "Target Model CR name."},
+					"suite":     map[string]any{"type": "string", "description": "Suite preset: quick | perf | standard | deep | kv-cache | workload | field-report."},
+					"serverRef": map[string]any{"type": "string", "description": "Optional ModelServer pin."},
+					"tag":       map[string]any{"type": "string", "description": "Optional run tag."},
+				},
+			},
+		},
+		{
+			Name:        "list_optimizations",
+			Description: "List ModelOptimization parameter sweeps and their Pareto-optimal trial results.",
+			InputSchema: emptyObj,
+		},
+		{
+			Name:        "list_endpoints",
+			Description: "List declarative ModelEndpoint routing configurations (LiteLLM ConfigMaps & Gateway API HTTPRoutes).",
+			InputSchema: emptyObj,
+		},
+		{
+			Name:        "get_catalog_templates",
+			Description: "List curated one-click KubeOcto deployment templates (vLLM, SGLang, NIM, oMLX).",
+			InputSchema: emptyObj,
+		},
+	}
+}
+
+func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]any) (any, error) {
+	strArg := func(k, def string) string {
+		if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		return def
+	}
+
+	switch name {
+	case "get_fleet_status":
+		health, err := c.doJSON(ctx, http.MethodGet, "/api/v1/health", nil)
+		if err != nil {
+			return nil, err
+		}
+		srvs, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/servers", nil)
+		mdls, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/models", nil)
+		arts, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/artifacts/config", nil)
+		return map[string]any{
+			"health":    health,
+			"servers":   srvs,
+			"models":    mdls,
+			"artifacts": arts,
+		}, nil
+	case "list_servers":
+		return c.doJSON(ctx, http.MethodGet, "/api/v1/servers", nil)
+	case "list_models":
+		path := "/api/v1/models"
+		if ns := strArg("namespace", ""); ns != "" {
+			path += "?namespace=" + ns
+		}
+		return c.doJSON(ctx, http.MethodGet, path, nil)
+	case "recommend_placement":
+		return c.doJSON(ctx, http.MethodPost, "/api/v1/placement/recommend", args)
+	case "list_benchmarks":
+		return c.doJSON(ctx, http.MethodGet, "/api/v1/benchmarks", nil)
+	case "run_benchmark":
+		payload := map[string]any{
+			"namespace": strArg("namespace", "default"),
+			"modelRef":  strArg("modelRef", ""),
+			"suite":     strArg("suite", "quick"),
+			"serverRef": strArg("serverRef", ""),
+			"tag":       strArg("tag", ""),
+		}
+		return c.doJSON(ctx, http.MethodPost, "/api/v1/benchmarks", payload)
+	case "list_optimizations":
+		return c.doJSON(ctx, http.MethodGet, "/api/v1/optimizations", nil)
+	case "list_endpoints":
+		return c.doJSON(ctx, http.MethodGet, "/api/v1/endpoints", nil)
+	case "get_catalog_templates":
+		return c.doJSON(ctx, http.MethodGet, "/api/v1/catalog/templates", nil)
+	default:
+		return nil, fmt.Errorf("unknown tool: %s", name)
+	}
+}
+
+func (c *mcpClient) handleRPC(ctx context.Context, req rpcRequest) *rpcResponse {
+	// Notifications have no ID and expect no response.
+	if req.Method == "notifications/initialized" || (req.ID == nil && strings.HasPrefix(req.Method, "notifications/")) {
+		return nil
+	}
+
+	switch req.Method {
+	case "initialize":
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"protocolVersion": mcpProtocolVersion,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": mcpServerName, "version": mcpServerVersion},
+			},
+		}
+	case "ping":
+		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
+	case "tools/list":
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{"tools": toolCatalog()},
+		}
+	case "tools/call":
+		var params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32602, Message: "invalid params: " + err.Error()}}
+		}
+		if params.Arguments == nil {
+			params.Arguments = map[string]any{}
+		}
+		res, err := c.callTool(ctx, params.Name, params.Arguments)
+		if err != nil {
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"isError": true,
+					"content": []map[string]any{{"type": "text", "text": err.Error()}},
+				},
+			}
+		}
+		pretty, _ := json.MarshalIndent(res, "", "  ")
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"content": []map[string]any{{"type": "text", "text": string(pretty)}},
+			},
+		}
+	default:
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &rpcError{Code: -32601, Message: "method not found: " + req.Method},
+		}
+	}
+}
+
+func main() {
+	var baseURL string
+	var token string
+	var httpAddr string
+
+	defaultURL := os.Getenv("KUBEOCTO_URL")
+	if defaultURL == "" {
+		defaultURL = "http://127.0.0.1:8090"
+	}
+	flag.StringVar(&baseURL, "kubeocto-url", defaultURL, "KubeOcto REST API base URL (env: KUBEOCTO_URL).")
+	flag.StringVar(&token, "token", os.Getenv("KUBEOCTO_TOKEN"), "Optional Bearer token for KubeOcto API (env: KUBEOCTO_TOKEN).")
+	flag.StringVar(&httpAddr, "http", "", "Optional HTTP bind address (e.g. :8095) instead of stdio transport.")
+	flag.Parse()
+
+	cli := newMCPClient(baseURL, token)
+
+	if strings.TrimSpace(httpAddr) != "" {
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+			var req rpcRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "invalid JSON-RPC", http.StatusBadRequest)
+				return
+			}
+			resp := cli.handleRPC(r.Context(), req)
+			if resp == nil {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		})
+		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("ok"))
+		})
+		fmt.Fprintf(os.Stderr, "kubeocto-mcp listening on %s (backend=%s)\n", httpAddr, cli.baseURL)
+		srv := &http.Server{Addr: httpAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		if err := srv.ListenAndServe(); err != nil {
+			fmt.Fprintf(os.Stderr, "mcp http error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// Default stdio JSON-RPC loop
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	enc := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var req rpcRequest
+		if err := json.Unmarshal(line, &req); err != nil {
+			_ = enc.Encode(&rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "parse error"}})
+			continue
+		}
+		if resp := cli.handleRPC(context.Background(), req); resp != nil {
+			_ = enc.Encode(resp)
+		}
+	}
+}
