@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -47,6 +48,10 @@ type Server struct {
 	DefaultS3    artifacts.DefaultS3Options
 	AnalyticsURL string
 	Auth         AuthConfig
+	LDAPAuth     LDAPAuthenticator
+
+	jwtKeyOnce sync.Once
+	jwtKey     []byte
 }
 
 // NeedLeaderElection returns false so the UI stays reachable on every replica.
@@ -93,6 +98,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/catalog/templates", s.handleCatalogTemplates)
 	mux.HandleFunc("GET /api/v1/catalog/nim-search", s.handleNIMSearch)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	mux.HandleFunc("GET /api/v1/support-bundle", s.handleSupportBundle)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
 	mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)

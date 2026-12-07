@@ -38,12 +38,33 @@ ui:
   enabled: true
   port: 8090
   auth:
-    mode: none # none | token | proxy
-    existingSecret: "" # Secret with admin-token / viewer-token keys when mode=token
+    mode: none # none | token | proxy | ldap
+    existingSecret: "" # Secret with admin-token / operator-token / viewer-token / jwt-secret / ldap-bind-password keys
     adminTokenKey: admin-token
+    operatorTokenKey: operator-token
     viewerTokenKey: viewer-token
+    jwtSecretKey: jwt-secret
+    sessionTTL: 24h
     proxyUserHeader: X-Forwarded-User
     proxyRoleHeader: X-Forwarded-Role
+    ldap:
+      url: "" # e.g. ldaps://ldap.example.com:636
+      startTLS: false
+      insecureSkipVerify: false
+      upnDomain: "" # Active Directory UPN domain for direct user@domain bind (no service bind account needed)
+      bindDN: "" # Optional service bind DN (for OpenLDAP or non-UPN setups)
+      bindPasswordKey: ldap-bind-password # Key in ui.auth.existingSecret
+      baseDN: "" # e.g. DC=example,DC=com
+      userFilter: ""
+      groupBaseDN: ""
+      groupFilter: ""
+      groupAttr: cn
+      adminUsers: [] # e.g. ["alice@example.com"]
+      operatorUsers: []
+      viewerUsers: []
+      adminGroups: [] # e.g. ["platform-admins"]
+      operatorGroups: [] # e.g. ["ml-ops"]
+      viewerGroups: [] # e.g. ["*"] to allow any authenticated LDAP user as viewer
 
 healthProbe:
   port: 8081

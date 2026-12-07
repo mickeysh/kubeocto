@@ -45,6 +45,51 @@ spec:
             - --ui-auth-mode={{ .Values.ui.auth.mode | default "none" }}
             - --ui-proxy-user-header={{ .Values.ui.auth.proxyUserHeader | default "X-Forwarded-User" }}
             - --ui-proxy-role-header={{ .Values.ui.auth.proxyRoleHeader | default "X-Forwarded-Role" }}
+            {{- if eq (.Values.ui.auth.mode | default "none") "ldap" }}
+            - --ui-session-ttl={{ .Values.ui.auth.sessionTTL | default "24h" }}
+            {{- if .Values.ui.auth.ldap.url }}
+            - --ui-ldap-url={{ .Values.ui.auth.ldap.url }}
+            {{- end }}
+            - --ui-ldap-starttls={{ .Values.ui.auth.ldap.startTLS | default false }}
+            - --ui-ldap-insecure={{ .Values.ui.auth.ldap.insecureSkipVerify | default false }}
+            {{- if .Values.ui.auth.ldap.upnDomain }}
+            - --ui-ldap-upn-domain={{ .Values.ui.auth.ldap.upnDomain }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.bindDN }}
+            - --ui-ldap-bind-dn={{ .Values.ui.auth.ldap.bindDN }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.baseDN }}
+            - --ui-ldap-base-dn={{ .Values.ui.auth.ldap.baseDN }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.userFilter }}
+            - --ui-ldap-user-filter={{ .Values.ui.auth.ldap.userFilter }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.groupBaseDN }}
+            - --ui-ldap-group-base-dn={{ .Values.ui.auth.ldap.groupBaseDN }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.groupFilter }}
+            - --ui-ldap-group-filter={{ .Values.ui.auth.ldap.groupFilter }}
+            {{- end }}
+            - --ui-ldap-group-attr={{ .Values.ui.auth.ldap.groupAttr | default "cn" }}
+            {{- if .Values.ui.auth.ldap.adminUsers }}
+            - --ui-ldap-admin-users={{ join "," .Values.ui.auth.ldap.adminUsers }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.operatorUsers }}
+            - --ui-ldap-operator-users={{ join "," .Values.ui.auth.ldap.operatorUsers }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.viewerUsers }}
+            - --ui-ldap-viewer-users={{ join "," .Values.ui.auth.ldap.viewerUsers }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.adminGroups }}
+            - --ui-ldap-admin-groups={{ join "," .Values.ui.auth.ldap.adminGroups }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.operatorGroups }}
+            - --ui-ldap-operator-groups={{ join "," .Values.ui.auth.ldap.operatorGroups }}
+            {{- end }}
+            {{- if .Values.ui.auth.ldap.viewerGroups }}
+            - --ui-ldap-viewer-groups={{ join "," .Values.ui.auth.ldap.viewerGroups }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.artifacts.cosi.enabled }}
             - --default-s3-secret={{ .Values.artifacts.cosi.secretName | default "kubeocto-benchmarks-cosi" }}
             - --default-s3-secret-namespace={{ .Release.Namespace }}
@@ -75,7 +120,7 @@ spec:
             {{- if .Values.analytics.enabled }}
             - --analytics-url=http://127.0.0.1:{{ .Values.analytics.port | default 8096 }}
             {{- end }}
-          {{- if and (eq (.Values.ui.auth.mode | default "none") "token") .Values.ui.auth.existingSecret }}
+          {{- if and (or (eq (.Values.ui.auth.mode | default "none") "token") (eq (.Values.ui.auth.mode | default "none") "ldap")) .Values.ui.auth.existingSecret }}
           env:
             - name: KUBEOCTO_UI_ADMIN_TOKEN
               valueFrom:
@@ -83,11 +128,29 @@ spec:
                   name: {{ .Values.ui.auth.existingSecret }}
                   key: {{ .Values.ui.auth.adminTokenKey | default "admin-token" }}
                   optional: true
+            - name: KUBEOCTO_UI_OPERATOR_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.operatorTokenKey | default "operator-token" }}
+                  optional: true
             - name: KUBEOCTO_UI_VIEWER_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.ui.auth.existingSecret }}
                   key: {{ .Values.ui.auth.viewerTokenKey | default "viewer-token" }}
+                  optional: true
+            - name: KUBEOCTO_UI_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.jwtSecretKey | default "jwt-secret" }}
+                  optional: true
+            - name: KUBEOCTO_UI_LDAP_BIND_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.ldap.bindPasswordKey | default "ldap-bind-password" }}
                   optional: true
           {{- end }}
           ports:

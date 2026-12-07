@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -46,9 +47,29 @@ func main() {
 	var enableLeaderElection bool
 	var uiAuthMode string
 	var uiAdminToken string
+	var uiOperatorToken string
 	var uiViewerToken string
 	var uiProxyUserHeader string
 	var uiProxyRoleHeader string
+	var uiJWTSecret string
+	var uiSessionTTL string
+	var uiLDAPURL string
+	var uiLDAPStartTLS bool
+	var uiLDAPInsecure bool
+	var uiLDAPUPNDomain string
+	var uiLDAPBindDN string
+	var uiLDAPBindPassword string
+	var uiLDAPBaseDN string
+	var uiLDAPUserFilter string
+	var uiLDAPGroupBaseDN string
+	var uiLDAPGroupFilter string
+	var uiLDAPGroupAttr string
+	var uiLDAPAdminUsers string
+	var uiLDAPOperatorUsers string
+	var uiLDAPViewerUsers string
+	var uiLDAPAdminGroups string
+	var uiLDAPOperatorGroups string
+	var uiLDAPViewerGroups string
 	var analyticsURL string
 	var defaultS3 artifacts.DefaultS3Options
 
@@ -57,11 +78,31 @@ func main() {
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&uiAddr, "ui-bind-address", ":8090", "The address the embedded Web UI binds to (set '0' to disable).")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false, "Enable leader election for controller manager.")
-	flag.StringVar(&uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy.")
-	flag.StringVar(&uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (read/write) role when --ui-auth-mode=token.")
-	flag.StringVar(&uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only) role when --ui-auth-mode=token.")
+	flag.StringVar(&uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy | ldap.")
+	flag.StringVar(&uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (full read/write) role when --ui-auth-mode=token or ldap.")
+	flag.StringVar(&uiOperatorToken, "ui-operator-token", os.Getenv("KUBEOCTO_UI_OPERATOR_TOKEN"), "Bearer token granting operator (day-2 ML ops) role when --ui-auth-mode=token or ldap.")
+	flag.StringVar(&uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only + playground/smoke) role when --ui-auth-mode=token or ldap.")
 	flag.StringVar(&uiProxyUserHeader, "ui-proxy-user-header", envOrDefault("KUBEOCTO_UI_PROXY_USER_HEADER", "X-Forwarded-User"), "HTTP header containing authenticated username when --ui-auth-mode=proxy.")
-	flag.StringVar(&uiProxyRoleHeader, "ui-proxy-role-header", envOrDefault("KUBEOCTO_UI_PROXY_ROLE_HEADER", "X-Forwarded-Role"), "HTTP header containing role (admin|viewer) when --ui-auth-mode=proxy.")
+	flag.StringVar(&uiProxyRoleHeader, "ui-proxy-role-header", envOrDefault("KUBEOCTO_UI_PROXY_ROLE_HEADER", "X-Forwarded-Role"), "HTTP header containing role (admin|operator|viewer) when --ui-auth-mode=proxy.")
+	flag.StringVar(&uiJWTSecret, "ui-jwt-secret", os.Getenv("KUBEOCTO_UI_JWT_SECRET"), "HS256 signing secret for Web UI/API session JWTs when --ui-auth-mode=ldap (auto-generated if empty).")
+	flag.StringVar(&uiSessionTTL, "ui-session-ttl", envOrDefault("KUBEOCTO_UI_SESSION_TTL", "24h"), "Session JWT duration when --ui-auth-mode=ldap (e.g. 8h, 24h).")
+	flag.StringVar(&uiLDAPURL, "ui-ldap-url", os.Getenv("KUBEOCTO_UI_LDAP_URL"), "LDAP/LDAPS server URL (e.g. ldaps://ldap.example.com:636) when --ui-auth-mode=ldap.")
+	flag.BoolVar(&uiLDAPStartTLS, "ui-ldap-starttls", os.Getenv("KUBEOCTO_UI_LDAP_STARTTLS") == "true", "Upgrade plain ldap:// connection using StartTLS.")
+	flag.BoolVar(&uiLDAPInsecure, "ui-ldap-insecure", os.Getenv("KUBEOCTO_UI_LDAP_INSECURE") == "true", "Skip TLS certificate verification for LDAPS/StartTLS.")
+	flag.StringVar(&uiLDAPUPNDomain, "ui-ldap-upn-domain", os.Getenv("KUBEOCTO_UI_LDAP_UPN_DOMAIN"), "Active Directory UPN domain for direct user@domain bind without a service account.")
+	flag.StringVar(&uiLDAPBindDN, "ui-ldap-bind-dn", os.Getenv("KUBEOCTO_UI_LDAP_BIND_DN"), "Optional LDAP service bind DN (for OpenLDAP or non-UPN setups).")
+	flag.StringVar(&uiLDAPBindPassword, "ui-ldap-bind-password", os.Getenv("KUBEOCTO_UI_LDAP_BIND_PASSWORD"), "Optional LDAP service bind password.")
+	flag.StringVar(&uiLDAPBaseDN, "ui-ldap-base-dn", os.Getenv("KUBEOCTO_UI_LDAP_BASE_DN"), "Base DN for LDAP user searches (e.g. DC=example,DC=com).")
+	flag.StringVar(&uiLDAPUserFilter, "ui-ldap-user-filter", os.Getenv("KUBEOCTO_UI_LDAP_USER_FILTER"), "Optional LDAP user search filter (must contain %s).")
+	flag.StringVar(&uiLDAPGroupBaseDN, "ui-ldap-group-base-dn", os.Getenv("KUBEOCTO_UI_LDAP_GROUP_BASE_DN"), "Optional base DN for LDAP group searches (defaults to --ui-ldap-base-dn).")
+	flag.StringVar(&uiLDAPGroupFilter, "ui-ldap-group-filter", os.Getenv("KUBEOCTO_UI_LDAP_GROUP_FILTER"), "Optional LDAP group search filter (must contain %s for user DN).")
+	flag.StringVar(&uiLDAPGroupAttr, "ui-ldap-group-attr", envOrDefault("KUBEOCTO_UI_LDAP_GROUP_ATTR", "cn"), "LDAP attribute holding group name (default: cn).")
+	flag.StringVar(&uiLDAPAdminUsers, "ui-ldap-admin-users", os.Getenv("KUBEOCTO_UI_LDAP_ADMIN_USERS"), "Comma-separated LDAP usernames or email addresses granted the admin role.")
+	flag.StringVar(&uiLDAPOperatorUsers, "ui-ldap-operator-users", os.Getenv("KUBEOCTO_UI_LDAP_OPERATOR_USERS"), "Comma-separated LDAP usernames or email addresses granted the operator role.")
+	flag.StringVar(&uiLDAPViewerUsers, "ui-ldap-viewer-users", os.Getenv("KUBEOCTO_UI_LDAP_VIEWER_USERS"), "Comma-separated LDAP usernames or email addresses granted the viewer role.")
+	flag.StringVar(&uiLDAPAdminGroups, "ui-ldap-admin-groups", os.Getenv("KUBEOCTO_UI_LDAP_ADMIN_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the admin role.")
+	flag.StringVar(&uiLDAPOperatorGroups, "ui-ldap-operator-groups", os.Getenv("KUBEOCTO_UI_LDAP_OPERATOR_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the operator role.")
+	flag.StringVar(&uiLDAPViewerGroups, "ui-ldap-viewer-groups", os.Getenv("KUBEOCTO_UI_LDAP_VIEWER_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the viewer role (use '*' for any authenticated LDAP user).")
 	flag.StringVar(&defaultS3.SecretName, "default-s3-secret", os.Getenv("KUBEOCTO_DEFAULT_S3_SECRET"), "Optional default COSI BucketInfo or S3 credentials Secret name for benchmark report uploads.")
 	flag.StringVar(&defaultS3.SecretNamespace, "default-s3-secret-namespace", envOrDefault("KUBEOCTO_DEFAULT_S3_SECRET_NAMESPACE", envOrDefault("POD_NAMESPACE", "kubeocto-system")), "Namespace containing --default-s3-secret.")
 	flag.StringVar(&defaultS3.Endpoint, "default-s3-endpoint", os.Getenv("KUBEOCTO_DEFAULT_S3_ENDPOINT"), "Optional default S3 endpoint URL (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
@@ -173,20 +214,49 @@ func main() {
 	}
 
 	if runAPI {
+		parsedTTL, err := time.ParseDuration(strings.TrimSpace(uiSessionTTL))
+		if err != nil || parsedTTL <= 0 {
+			parsedTTL = 24 * time.Hour
+		}
+		if strings.EqualFold(strings.TrimSpace(uiAuthMode), "ldap") && strings.TrimSpace(uiJWTSecret) == "" {
+			setupLog.Info("WARNING: --ui-jwt-secret is empty in ldap mode; generating ephemeral signing key (sessions will reset on pod restart)")
+		}
 		if err := mgr.Add(&ui.Server{
-			Addr:       uiAddr,
-			Version:    "v0.3.6",
-			Client:     mgr.GetClient(),
-			KubeClient: kubeClient,
+			Addr:         uiAddr,
+			Version:      "v0.3.7",
+			Client:       mgr.GetClient(),
+			KubeClient:   kubeClient,
 			Telemetry:    telemetryCollector,
 			DefaultS3:    defaultS3,
 			AnalyticsURL: analyticsURL,
 			Auth: ui.AuthConfig{
 				Mode:            uiAuthMode,
 				AdminToken:      uiAdminToken,
+				OperatorToken:   uiOperatorToken,
 				ViewerToken:     uiViewerToken,
 				ProxyUserHeader: uiProxyUserHeader,
 				ProxyRoleHeader: uiProxyRoleHeader,
+				JWTSecret:       uiJWTSecret,
+				SessionTTL:      parsedTTL,
+				LDAP: ui.LDAPConfig{
+					URL:                uiLDAPURL,
+					StartTLS:           uiLDAPStartTLS,
+					InsecureSkipVerify: uiLDAPInsecure,
+					UPNDomain:          uiLDAPUPNDomain,
+					BindDN:             uiLDAPBindDN,
+					BindPassword:       uiLDAPBindPassword,
+					BaseDN:             uiLDAPBaseDN,
+					UserFilter:         uiLDAPUserFilter,
+					GroupBaseDN:        uiLDAPGroupBaseDN,
+					GroupFilter:        uiLDAPGroupFilter,
+					GroupAttr:          uiLDAPGroupAttr,
+					AdminUsers:         ui.SplitCSV(uiLDAPAdminUsers),
+					OperatorUsers:      ui.SplitCSV(uiLDAPOperatorUsers),
+					ViewerUsers:        ui.SplitCSV(uiLDAPViewerUsers),
+					AdminGroups:        ui.SplitCSV(uiLDAPAdminGroups),
+					OperatorGroups:     ui.SplitCSV(uiLDAPOperatorGroups),
+					ViewerGroups:       ui.SplitCSV(uiLDAPViewerGroups),
+				},
 			},
 		}); err != nil {
 			setupLog.Error(err, "unable to add Web UI server")

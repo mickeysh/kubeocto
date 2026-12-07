@@ -37,7 +37,7 @@ helm upgrade --install kubeocto ./charts/kubeocto \
 | `metrics.serviceMonitor.enabled` | `false` | Create a Prometheus Operator `ServiceMonitor` (Grafana dashboard included in `charts/kubeocto/dashboards/kubeocto-overview.json`) |
 | `ui.enabled` | `true` | Enable the embedded Web UI & REST API server (`--ui-bind-address=:8090`) |
 | `ui.port` | `8090` | Port for the embedded Web UI `Service` (`kubeocto-ui`) |
-| `ui.auth.mode` | `none` | Optional UI/API auth: `none`, `token` (Bearer tokens from `ui.auth.existingSecret`), or `proxy` (`X-Forwarded-User` / `X-Forwarded-Role`) |
+| `ui.auth.mode` | `none` | Optional UI/API auth & 3-tier RBAC (`viewer` / `operator` / `admin`): `none`, `token` (Bearer tokens from `ui.auth.existingSecret`), `proxy` (`X-Forwarded-User` / `X-Forwarded-Role`), or `ldap` (LDAPS/AD direct UPN or service bind with HS256 JWT sessions, `v0.3.7`) |
 | `artifacts.cosi.enabled` | `false` | Provision a Kubernetes COSI `BucketClaim` + `BucketAccess` (`objectstorage.k8s.io/v1alpha1`) for automatic JSON + HTML benchmark report offload (`v0.3.5`) |
 | `artifacts.s3.enabled` | `false` | Configure a static S3-compatible default bucket (`endpoint`, `bucket`, `prefix`, `existingSecret`, `autoUpload`) for benchmark report offload (`v0.3.5`) |
 | `resources` | `20m/32Mi` req, `200m/128Mi` lim | Container resources |
@@ -51,6 +51,31 @@ By default, Helm creates `Service/kubeocto-ui` (`ClusterIP`, port `8090`) in `ku
   kubectl -n kubeocto-system port-forward svc/kubeocto-ui 8090:8090
   ```
 - **Gateway API (`HTTPRoute`):** Point a `backendRef` at `kubeocto-ui` port `8090` in `kubeocto-system` (or create a standard Ingress).
+
+### Optional LDAP / Active Directory Authentication & 3-Tier RBAC (`v0.3.7`)
+
+KubeOcto supports native LDAPS/LDAP authentication (`ui.auth.mode: ldap`) with HS256-signed JWT sessions (`HttpOnly` cookie for the Web UI + `Authorization: Bearer <jwt>` for CLI / `kubeocto-mcp`) and 3-tier RBAC:
+
+- **`viewer`**: Read-only dashboards, logs, reports, DuckDB SQL Explorer, Capacity Planner, Playground chat, and Smoke tests.
+- **`operator`**: Everything `viewer` can do plus day-2 ML operations — deploy/scale/edit/delete `Model`s, run/delete `ModelBenchmark`s & `ModelOptimization`s, manage Jobs, and warm/scan `ModelCache`s.
+- **`admin`**: Full control, including `ModelServer`s, `ModelCache` lifecycle/pruning, and `ModelEndpoint`s.
+
+```yaml
+ui:
+  auth:
+    mode: ldap
+    existingSecret: kubeocto-ui-auth   # optional key: jwt-secret (and ldap-bind-password if using bindDN)
+    sessionTTL: 24h
+    ldap:
+      url: ldaps://ldap.example.com:636
+      insecureSkipVerify: false
+      upnDomain: example.com           # AD direct user@domain bind (no shared bind account needed)
+      baseDN: DC=example,DC=com
+      adminUsers: ["alice@example.com"]
+      adminGroups: ["platform-admins"]
+      operatorGroups: ["ml-ops"]
+      viewerGroups: []                 # use ["*"] to allow any authenticated LDAP user as viewer
+```
 
 ### Upgrading CRDs with Helm
 
@@ -82,11 +107,11 @@ KubeOcto communicates with oMLX over standard HTTP — no agent or `kubeconfig` 
 
 ```bash
 # Build for amd64 (default) or arm64
-make docker-build IMG=registry.example.com/kubeocto:v0.3.6 PLATFORM=linux/amd64
-docker push registry.example.com/kubeocto:v0.3.6
+make docker-build IMG=registry.example.com/kubeocto:v0.3.7 PLATFORM=linux/amd64
+docker push registry.example.com/kubeocto:v0.3.7
 
 # Optional DuckDB Analytics Sidecar (when analytics.enabled=true)
-docker buildx build --platform linux/amd64 --push -t registry.example.com/kubeocto-analytics:v0.3.6 ./analytics
+docker buildx build --platform linux/amd64 --push -t registry.example.com/kubeocto-analytics:v0.3.7 ./analytics
 ```
 
 ---

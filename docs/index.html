@@ -121,7 +121,8 @@
     <div class="brand">
       <img src="assets/logo-horizontal.png" alt="KubeOcto" />
       <select id="docVersionSel" class="search-box mono" style="width:auto;padding:5px 10px;font-size:12px;font-weight:600;color:var(--teal);border-color:rgba(20,184,166,.35);" aria-label="Documentation Version" onchange="selectDocVersion(this.value)">
-        <option value="v0.3.6" selected>v0.3.6 (Latest)</option>
+        <option value="v0.3.7" selected>v0.3.7 (Latest)</option>
+        <option value="v0.3.6">v0.3.6</option>
         <option value="v0.3.5">v0.3.5</option>
         <option value="v0.3.4">v0.3.4</option>
         <option value="v0.3.3">v0.3.3</option>
@@ -170,6 +171,7 @@
         <a class="nav-link" href="#caches" data-since="v0.3.1">Cache Volumes (ModelCache)</a>
         <a class="nav-link" href="#endpoints" data-since="v0.3.5">Routing (ModelEndpoint)</a>
         <a class="nav-link" href="#observability-auth" data-since="v0.3.3">Prometheus, Split Mode &amp; Auth</a>
+        <a class="nav-link" href="#ldap-rbac" data-since="v0.3.7">LDAP Login &amp; 3-Tier RBAC</a>
         <a class="nav-link" href="#mcp-server" data-since="v0.3.6">MCP Server (kubeocto-mcp)</a>
       </div>
       <div class="nav-group">
@@ -834,6 +836,34 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
         </div>
       </section>
 
+      <!-- v0.3.7: LDAP AUTHENTICATION & 3-TIER RBAC -->
+      <section id="ldap-rbac" data-since="v0.3.7">
+        <h2>LDAP / Active Directory Login &amp; 3-Tier RBAC</h2>
+        <p>Protect the Web UI and REST API with native <strong>LDAPS / LDAP authentication</strong> (<code>ui.auth.mode: ldap</code>) and <strong>3-tier RBAC</strong> (<code>viewer</code> &lt; <code>operator</code> &lt; <code>admin</code>) — supporting both direct Active Directory UPN bind (zero shared service account) and service-account bind, nested AD group resolution, per-user role overrides (<code>adminUsers</code> / <code>operatorUsers</code> / <code>viewerUsers</code>), and HS256-signed JWT sessions (<code>HttpOnly</code> cookie + <code>Authorization: Bearer</code> for CLI / <code>kubeocto-mcp</code>).</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>3-Tier Role Matrix</h3>
+            <ul>
+              <li><strong><code>viewer</code>:</strong> All read-only dashboards, logs &amp; reports, DuckDB SQL Explorer, Capacity Planner, Playground chat, and on-demand smoke tests.</li>
+              <li><strong><code>operator</code>:</strong> Day-2 ML operations — deploy/scale/edit/revert/delete Models, run/delete Benchmarks &amp; Optimizations, manage Jobs, and warm/scan Caches.</li>
+              <li><strong><code>admin</code>:</strong> Full cluster control including ModelServers, ModelCache lifecycle/pruning, and ModelEndpoints.</li>
+            </ul>
+          </div>
+          <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>ui:
+  auth:
+    mode: ldap
+    existingSecret: kubeocto-ui-auth
+    sessionTTL: 24h
+    ldap:
+      url: ldaps://ldap.example.com:636
+      upnDomain: example.com
+      baseDN: DC=example,DC=com
+      adminUsers: ["alice@example.com"]
+      operatorGroups: ["ml-ops"]
+      viewerGroups: []</code></pre></div>
+        </div>
+      </section>
+
       <!-- 10. API & RBAC -->
       <section id="api">
         <h2>REST API &amp; RBAC Reference</h2>
@@ -862,6 +892,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
               <tr data-since="v0.3.6"><td><code>POST /api/v1/placement/recommend</code></td><td>Capacity Planner: HF <code>config.json</code> weights + KV-cache footprint &amp; ranked best-fit servers</td></tr>
               <tr data-since="v0.3.6"><td><code>GET /api/v1/catalog/templates</code> · <code>/api/v1/catalog/nim-search</code></td><td>Curated one-click engine templates &amp; live NVIDIA NGC NIM-only catalog search</td></tr>
               <tr data-since="v0.3.6"><td><code>GET /api/v1/analytics/status</code> · <code>POST /api/v1/analytics/query</code></td><td>Optional DuckDB Analytics Sidecar status, preset queries &amp; read-only SQL over S3 Parquet</td></tr>
+              <tr data-since="v0.3.7"><td><code>POST /api/v1/auth/login</code> · <code>POST /api/v1/auth/logout</code></td><td>LDAP/AD sign-in issuing an <code>HttpOnly</code> HS256 JWT cookie &amp; Bearer token, plus sign-out</td></tr>
               <tr data-since="v0.2.4"><td><code>GET /api/v1/activity</code> · <code>GET /api/v1/activity/logs</code></td><td>Unified activity feed + pod container logs, Job logs, K8s events, and conditions</td></tr>
             </tbody>
           </table>
@@ -878,7 +909,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
       </section>
 
       <footer>
-        <span id="footerVer">KubeOcto v0.3.6 — Apache-2.0 Open Source License</span>
+        <span id="footerVer">KubeOcto v0.3.7 — Apache-2.0 Open Source License</span>
         <span><a href="https://github.com/mickeysh/kubeocto">github.com/mickeysh/kubeocto</a> · <a href="crds.md">CRD Reference (MD)</a> · <a href="web-ui.md">Web UI (MD)</a></span>
       </footer>
     </main>
@@ -921,7 +952,8 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
     }
 
     const VERSION_NOTES = {
-      "v0.3.6": { label: "v0.3.6 (Latest)", summary: "Optional Per-Request Parquet/JSONL Telemetry Offload to S3/COSI (default: snappy-compressed Apache Parquet via pure-Go parquet-go), Optional DuckDB Analytics Sidecar (analytics.enabled=true) with 8 built-in Parquet & lm-eval/JSON presets + SVG Bar/Scatter Charts, Capacity Planner & Placement Advisor with live telemetry memory and model-family vLLM/SGLang arg recommendations, engine-aware Deploy Model form with Quick Templates, Artifact Provenance (spec.provenance), live HF/MLX/NVIDIA NGC NIM search, KubeOcto MCP Server (cmd/mcp), and controller rollback hardening against transient NodeNotReady blips." },
+      "v0.3.7": { label: "v0.3.7 (Latest)", summary: "Native LDAP / Active Directory login (ui.auth.mode=ldap) with direct UPN or service-account bind, nested AD group resolution, per-user role overrides (adminUsers / operatorUsers / viewerUsers), HS256-signed JWT sessions (HttpOnly cookie + Bearer token for CLI/MCP), 3-tier RBAC (viewer with Playground chat & smoke tests < operator for day-2 Models/Benchmarks/Optimizations/Jobs/Cache warm-scan < admin), full-screen Sign-In overlay, top-bar user/role badge, and role-aware UI controls." },
+      "v0.3.6": { label: "v0.3.6", summary: "Optional Per-Request Parquet/JSONL Telemetry Offload to S3/COSI (default: snappy-compressed Apache Parquet via pure-Go parquet-go), Optional DuckDB Analytics Sidecar (analytics.enabled=true) with 8 built-in Parquet & lm-eval/JSON presets + SVG Bar/Scatter Charts, Capacity Planner & Placement Advisor with live telemetry memory and model-family vLLM/SGLang arg recommendations, engine-aware Deploy Model form with Quick Templates, Artifact Provenance (spec.provenance), live HF/MLX/NVIDIA NGC NIM search, KubeOcto MCP Server (cmd/mcp), and controller rollback hardening against transient NodeNotReady blips." },
       "v0.3.5": { label: "v0.3.5", summary: "Automated ModelOptimization CRD (Kubernetes GPU isolated trial sweeps with auto-tolerated taints & isolated ports + Apple Silicon oMLX snapshot/sweep/restore + Pareto winner approval), ModelEndpoint CRD (LiteLLM ConfigMap & Gateway API HTTPRoute adapters), Kubernetes COSI BucketInfo + S3 HTML & JSON benchmark report upload UI + Helm COSI templates, and a dedicated Overview homepage with full-width static top bar." },
       "v0.3.4": { label: "v0.3.4", summary: "KV-Cache Tier Benchmark suite (cold prefill vs warm prefix speedup & retrieval bandwidth), Realistic Workload profiles (RAG/Agent/Coding/Doc/Chat) with SLO Goodput, custom JSONL datasets & energy/cost estimates, Suite-Aware Adaptive Benchmarks Table & Compare Views (All / Perf & Quality / KV-Cache Tiers / Workloads / Scheduled), Pluggable Benchmark Runner Job contract + zero-dependency SigV4 S3 artifact offload, Capability-Based Engine Drivers with native SGLang deploy & metrics scraping, and Kubernetes /scale subresource on Model for kubectl scale & HPA/KEDA." },
       "v0.3.3": { label: "v0.3.3", summary: "Modular decoupling (internal/domain + --mode=all|operator|api + Helm split mode), 9 kubeocto_* Prometheus metrics + Grafana dashboard & ServiceMonitor, Continuous Qualification Gates (spec.qualification), Cron-Scheduled Benchmarks (spec.schedule), Unified Jobs Console (logs/stop/retry/delete), Collapsible Sidebar UI with right slide-over form drawers, full-width Single & Side-by-Side (A/B) Playground, silhouette icon actions, sanitized Support Bundle export, and optional UI Auth / RBAC (none|token|proxy)." },
@@ -938,7 +970,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
     }
 
     function selectDocVersion(ver) {
-      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.6"];
+      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.7"];
       const selNum = parseVer(ver);
       const badge = document.getElementById("heroVerBadge");
       if (badge) badge.textContent = "Release " + ver;
@@ -978,7 +1010,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
         grp.classList.toggle("hidden", !anyVis);
       });
     }
-    selectDocVersion("v0.3.6");
+    selectDocVersion("v0.3.7");
 
     // Highlight active sidebar section on scroll
     const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));

@@ -16,7 +16,7 @@
 
 - **One control plane for Macs & GPU nodes:** Manage Apple Silicon **oMLX** hosts and Kubernetes GPU nodes (**vLLM**, **SGLang**, **NVIDIA NIM**, or custom containers) from `kubectl` or the embedded Web UI — with **zero agents or SSH** on Macs.
 
-- **Embedded zero-CDN Web UI (`:8090`):** Air-gap-ready dashboard compiled into the Go binary with an **Overview** homepage, bidirectional **Form ↔ Raw YAML** editing, Single & Side-by-Side (A/B) **Playground**, **Jobs Console**, live pod/Job logs, and optional **Auth / RBAC** (`none | token | proxy`).
+- **Embedded zero-CDN Web UI (`:8090`):** Air-gap-ready dashboard compiled into the Go binary with an **Overview** homepage, bidirectional **Form ↔ Raw YAML** editing, Single & Side-by-Side (A/B) **Playground**, **Jobs Console**, live pod/Job logs, and optional **Auth / 3-Tier RBAC** (`none | token | proxy | ldap` with `viewer`, `operator`, and `admin` roles).
 
 - **Safe, GitOps-ready rollouts:** Pre-flight node/taint/PVC checks, 7-protocol smoke tests, revision history with one-click revert, benchmark **Qualification Gates** with automatic rollback, immutable `spec.provenance` pinning (`hfRevision` + `imageDigest`), and Kubernetes `/scale` (HPA/KEDA).
 
@@ -59,7 +59,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.6 \
+  --version 0.3.7 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -76,7 +76,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.3.6
+  --set image.tag=v0.3.7
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):
