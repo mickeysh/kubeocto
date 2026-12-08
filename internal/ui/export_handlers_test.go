@@ -113,8 +113,8 @@ func TestExportK8sHandlers(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "gpu-node-01") {
 		t.Fatalf("portable export should not include node hostname:\n%s", rec.Body.String())
 	}
-	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "qwen-test-k8s.yaml") {
-		t.Fatalf("expected download Content-Disposition, got %q", cd)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "qwen-test.yaml") {
+		t.Fatalf("expected download Content-Disposition with qwen-test.yaml, got %q", cd)
 	}
 
 	// 3. POST /api/v1/models/export-k8s (raw YAML)

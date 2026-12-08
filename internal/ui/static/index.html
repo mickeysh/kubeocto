@@ -283,8 +283,19 @@
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <select id="serverFilter" class="input"><option value="all">All Servers</option></select>
           <input id="searchInput" class="input" type="text" placeholder="Search model or ID..." style="width:210px;" />
-          <button id="exportModelsBtn" class="btn btn-ghost" onclick="openBulkExportModal()" title="Export selected Kubernetes models as standalone PVC + Deployment + Service YAML">Export K8s</button>
           <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
+        </div>
+      </div>
+
+      <div id="modelsBulkBar" class="card hidden" style="padding:10px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-color:var(--teal); background:var(--teal-soft);">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <strong id="modelsBulkCount" class="mono" style="font-size:13px;">0 selected</strong>
+          <button class="btn btn-ghost btn-sm" onclick="clearSelectedModels()">Clear</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-teal btn-sm" onclick="bulkSetModelsState('loaded')">▶ Start</button>
+          <button class="btn btn-orange btn-sm" onclick="bulkSetModelsState('unloaded')">■ Stop</button>
+          <button id="modelsBulkExportBtn" class="btn btn-ghost btn-sm" onclick="openBulkExportModalFromSelection()">Export K8s</button>
         </div>
       </div>
 
@@ -293,6 +304,7 @@
           <table>
             <thead>
               <tr>
+                <th style="width:34px; text-align:center;" onclick="event.stopPropagation()"><input id="modelsSelectAll" type="checkbox" title="Select all visible models" onchange="toggleSelectAllModels(this.checked)" /></th>
                 <th>Model</th><th>Engine</th><th>Server(s)</th><th>Phase</th><th>Smoke</th><th>Size</th><th>KV%</th><th style="text-align:right;">Actions</th>
               </tr>
             </thead>
@@ -1502,16 +1514,23 @@
     }
 
     function renderModels() {
+      if (!state.selectedModels) state.selectedModels = new Set();
+      const allKeys = new Set(state.models.map(m => `${m.metadata.namespace}/${m.metadata.name}`));
+      for (const k of Array.from(state.selectedModels)) {
+        if (!allKeys.has(k)) state.selectedModels.delete(k);
+      }
       const list = state.models.filter(m => {
         if (state.engine !== "all" && (m.spec?.engine || "container") !== state.engine) return false;
         if (state.server !== "all" && !modelServers(m).includes(state.server)) return false;
         if (state.search && !m.metadata.name.toLowerCase().includes(state.search) && !(m.spec?.modelId || "").toLowerCase().includes(state.search)) return false;
         return true;
       });
+      state.visibleModelKeys = list.map(m => `${m.metadata.namespace}/${m.metadata.name}`);
       $("modelsBody").innerHTML = !list.length
-        ? `<tr><td colspan="8" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`
+        ? `<tr><td colspan="9" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`
         : list.map(m => {
-          const ns = m.metadata.namespace, name = m.metadata.name, st = m.status || {}, srvs = modelServers(m), phase = st.phase || "Pending";
+          const ns = m.metadata.namespace, name = m.metadata.name, key = `${ns}/${name}`, st = m.status || {}, srvs = modelServers(m), phase = st.phase || "Pending";
+          const isSelected = state.selectedModels.has(key);
           const isLoaded = phase === "Loaded", isBusy = phase === "Downloading" || phase === "Starting" || phase === "Loading";
           const smokeHtml = st.smokeStatus === "Passed" ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">${ICO.check} Passed</span>` : st.smokeStatus === "Failed" ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">${ICO.cross} Failed</span>` : `<span class="muted">—</span>`;
           const telSeries = state.telemetry?.models?.[`${ns}/${name}`]?.samples || [];
@@ -1526,7 +1545,8 @@
               ${lastTok > 0 ? `<span class="mono muted" style="font-size:10.5px;">${lastTok.toFixed(1)} t/s</span>` : ""}
             </div>`;
           }
-          return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')">
+          return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')" style="${isSelected ? 'background:var(--teal-soft);' : ''}">
+            <td style="text-align:center;" onclick="event.stopPropagation()"><input type="checkbox" class="model-row-cb" value="${esc(key)}" ${isSelected ? "checked" : ""} onchange="toggleSelectModel('${esc(key)}', this.checked)" /></td>
             <td><div style="font-weight:600; display:flex; align-items:center; gap:5px;"><span>${esc(name)}</span> ${st.pinned ? `<span title="Pinned" style="color:var(--orange);">${ICO.pin}</span>` : ''}</div><div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div></td>
             <td>${engineTag(m.spec?.engine)}</td>
             <td><div style="display:flex; flex-wrap:wrap; gap:4px;">${srvs.map(s => `<span class="tag mono" style="background:var(--surface-alt);">${esc(s)}</span>`).join("")}</div></td>
@@ -1546,6 +1566,86 @@
               </div>
             </td></tr>`;
         }).join("");
+      updateModelsBulkBar();
+    }
+
+    function toggleSelectModel(key, checked) {
+      if (!state.selectedModels) state.selectedModels = new Set();
+      if (checked) state.selectedModels.add(key);
+      else state.selectedModels.delete(key);
+      renderModels();
+    }
+
+    function toggleSelectAllModels(checked) {
+      if (!state.selectedModels) state.selectedModels = new Set();
+      const vis = state.visibleModelKeys || [];
+      for (const k of vis) {
+        if (checked) state.selectedModels.add(k);
+        else state.selectedModels.delete(k);
+      }
+      renderModels();
+    }
+
+    function clearSelectedModels() {
+      if (state.selectedModels) state.selectedModels.clear();
+      renderModels();
+    }
+
+    function updateModelsBulkBar() {
+      const sel = state.selectedModels || new Set();
+      const bar = $("modelsBulkBar");
+      const allCb = $("modelsSelectAll");
+      const vis = state.visibleModelKeys || [];
+      if (allCb) {
+        const visSelCount = vis.filter(k => sel.has(k)).length;
+        allCb.checked = vis.length > 0 && visSelCount === vis.length;
+        allCb.indeterminate = visSelCount > 0 && visSelCount < vis.length;
+      }
+      if (!bar) return;
+      if (sel.size === 0) {
+        bar.classList.add("hidden");
+        return;
+      }
+      bar.classList.remove("hidden");
+      const k8sSelCount = (state.models || []).filter(m =>
+        sel.has(`${m.metadata.namespace}/${m.metadata.name}`) &&
+        m.spec?.engine !== "omlx" &&
+        m.spec?.kubernetes?.template?.spec?.containers?.length
+      ).length;
+      $("modelsBulkCount").textContent = `${sel.size} model${sel.size === 1 ? "" : "s"} selected`;
+      const expBtn = $("modelsBulkExportBtn");
+      if (expBtn) {
+        expBtn.disabled = k8sSelCount === 0;
+        expBtn.title = k8sSelCount === 0 ? "Select at least one Kubernetes-backed model to export" : `Export ${k8sSelCount} Kubernetes model(s) as standalone YAML`;
+      }
+    }
+
+    async function bulkSetModelsState(targetState) {
+      const keys = Array.from(state.selectedModels || []);
+      if (!keys.length) return;
+      const verb = targetState === "loaded" ? "Starting" : "Stopping";
+      toast(`${verb} ${keys.length} model${keys.length === 1 ? "" : "s"}…`);
+      let ok = 0, failed = 0;
+      await Promise.all(keys.map(async key => {
+        const idx = key.indexOf("/");
+        const ns = key.slice(0, idx), name = key.slice(idx + 1);
+        try {
+          await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ state: targetState }),
+          });
+          ok++;
+        } catch (_) { failed++; }
+      }));
+      const doneVerb = targetState === "loaded" ? "Started" : "Stopped";
+      toast(failed ? `${doneVerb} ${ok} model(s), ${failed} failed` : `${doneVerb} ${ok} model${ok === 1 ? "" : "s"}`);
+      clearSelectedModels();
+      await loadAll(true);
+    }
+
+    function openBulkExportModalFromSelection() {
+      const sel = state.selectedModels || new Set();
+      openBulkExportModal(sel);
     }
 
     function renderServers() {
@@ -2149,26 +2249,28 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `${name}-k8s.yaml`;
+        a.download = `${name}.yaml`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        toast(`Downloaded ${name}-k8s.yaml`);
+        toast(`Downloaded ${name}.yaml`);
       } catch (e) { toast("Export failed: " + e.message); }
     }
 
-    function openBulkExportModal() {
+    function openBulkExportModal(preselectedSet) {
       const k8sModels = (state.models || []).filter(m => m.spec?.engine !== "omlx" && m.spec?.kubernetes?.template?.spec?.containers?.length);
       const listEl = $("bulkExportModelList");
+      const hasPre = preselectedSet && preselectedSet.size > 0;
       if (!k8sModels.length) {
         listEl.innerHTML = `<div class="muted" style="font-size:12px;">No Kubernetes-backed models available to export.</div>`;
         $("bulkExportYamlBox").value = "";
       } else {
         listEl.innerHTML = k8sModels.map(m => {
           const ref = `${m.metadata.namespace}/${m.metadata.name}`;
+          const checked = hasPre ? preselectedSet.has(ref) : true;
           return `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; padding:3px 4px;">
-            <input type="checkbox" class="bulk-exp-cb" value="${esc(ref)}" checked onchange="refreshBulkExportYaml()" />
+            <input type="checkbox" class="bulk-exp-cb" value="${esc(ref)}" ${checked ? "checked" : ""} onchange="refreshBulkExportYaml()" />
             <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(ref)}">${esc(m.metadata.name)}</span>
           </label>`;
         }).join("");
@@ -2207,20 +2309,24 @@
 
     function downloadBulkExportYaml() {
       const yml = $("bulkExportYamlBox")?.value || "";
-      if (!yml || yml.startsWith("# Select") || yml.startsWith("# Export failed")) {
+      const selected = Array.from(document.querySelectorAll(".bulk-exp-cb:checked")).map(cb => cb.value);
+      if (!selected.length || !yml || yml.startsWith("# Select") || yml.startsWith("# Export failed")) {
         toast("Select at least one model to export");
         return;
       }
+      const filename = selected.length === 1
+        ? `${selected[0].split("/").pop()}.yaml`
+        : "kubeocto-models.yaml";
       const blob = new Blob([yml], { type: "text/yaml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "kubeocto-models-k8s.yaml";
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      toast("Downloaded kubeocto-models-k8s.yaml");
+      toast(`Downloaded ${filename}`);
     }
 
     async function patchModel(ns, name, body) {

@@ -149,7 +149,7 @@ func (s *Server) handleExportModelK8s(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
 	if strings.EqualFold(r.URL.Query().Get("download"), "true") || r.URL.Query().Get("download") == "1" {
 		safeName := strings.ReplaceAll(name, "\"", "")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", safeName+"-k8s.yaml"))
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", safeName+".yaml"))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(out)
@@ -233,7 +233,11 @@ func (s *Server) handleExportModelsK8s(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
 	if strings.EqualFold(q.Get("download"), "true") || q.Get("download") == "1" {
-		w.Header().Set("Content-Disposition", `attachment; filename="kubeocto-models-k8s.yaml"`)
+		fname := "kubeocto-models.yaml"
+		if len(models) == 1 {
+			fname = strings.ReplaceAll(models[0].Name, "\"", "") + ".yaml"
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(out)

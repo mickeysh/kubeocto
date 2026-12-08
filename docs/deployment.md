@@ -146,4 +146,4 @@ kubeocto export -f my-model.yaml --portable | kubectl apply -f -
 ```
 
 - **Flags:** `-f <path|dir|->` (repeatable input file/directory or stdin), `-o <path>` (output file, defaults to stdout), `--portable` (strip node pinning), `--namespace <ns>` (override namespace), `--no-pvc`, `--no-service`, `--no-kv-pvc`.
-- **Web UI & REST API:** Available in the Models toolbar (**Export K8s** multi-model modal), in each Model Inspector's **Edit YAML** tab (**Standalone K8s (PVC + Deploy + Svc)** toggle), via `GET /api/v1/models/export-k8s`, `GET /api/v1/models/{ns}/{name}/export-k8s`, and `POST /api/v1/models/export-k8s`, and via the `export_model_k8s` tool in `kubeocto-mcp`.
+- **Web UI & REST API:** Available in the Models table multi-select action bar (**Start / Stop / Export K8s**), in each Model Inspector's **Edit YAML** tab (**Standalone K8s (PVC + Deploy + Svc)** toggle), via `GET /api/v1/models/export-k8s`, `GET /api/v1/models/{ns}/{name}/export-k8s`, and `POST /api/v1/models/export-k8s`, and via the `export_model_k8s` tool in `kubeocto-mcp`.
