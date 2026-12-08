@@ -18,7 +18,7 @@
 
 - **Embedded zero-CDN Web UI (`:8090`):** Air-gap-ready dashboard compiled into the Go binary with an **Overview** homepage, bidirectional **Form ↔ Raw YAML** editing, Single & Side-by-Side (A/B) **Playground**, **Jobs Console**, live pod/Job logs, and optional **Auth / 3-Tier RBAC** (`none | token | proxy | ldap` with `viewer`, `operator`, and `admin` roles).
 
-- **Safe, GitOps-ready rollouts:** Pre-flight node/taint/PVC checks, 7-protocol smoke tests, revision history with one-click revert, benchmark **Qualification Gates** with automatic rollback, immutable `spec.provenance` pinning (`hfRevision` + `imageDigest`), and Kubernetes `/scale` (HPA/KEDA).
+- **Safe, GitOps-ready rollouts & zero lock-in export:** Pre-flight node/taint/PVC checks, 7-protocol smoke tests, revision history with one-click revert, benchmark **Qualification Gates** with automatic rollback, immutable `spec.provenance` pinning (`hfRevision` + `imageDigest`), Kubernetes `/scale` (HPA/KEDA), and one-click **Standalone Kubernetes Export** (`Deployment` + `Service` YAML via Web UI, REST API, `kubeocto export` CLI, or `export_model_k8s` MCP tool) so any tuned model can run on clusters without KubeOcto installed.
 
 - **Capacity Planner & Placement Advisor:** Inspects Hugging Face `config.json` to estimate exact weight + KV-cache GiB, checks running models and local `ModelCache` hits, and ranks best-fit servers before deployment.
 

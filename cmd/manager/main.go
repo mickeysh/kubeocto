@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"flag"
+	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,6 +23,7 @@ import (
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/artifacts"
 	"github.com/kubeocto/kubeocto/internal/controller"
+	"github.com/kubeocto/kubeocto/internal/domain"
 	"github.com/kubeocto/kubeocto/internal/telemetry"
 	"github.com/kubeocto/kubeocto/internal/ui"
 )
@@ -30,10 +36,12 @@ func init() {
 }
 
 func main() {
-	// Support optional positional subcommand: kubeocto [all|operator|api] [flags...]
+	// Support optional positional subcommand: kubeocto [all|operator|api|export] [flags...]
 	defaultMode := "all"
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		switch strings.ToLower(os.Args[1]) {
+		case "export":
+			os.Exit(runExportCLI(os.Args[2:]))
 		case "all", "operator", "api":
 			defaultMode = strings.ToLower(os.Args[1])
 			os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
@@ -223,7 +231,7 @@ func main() {
 		}
 		if err := mgr.Add(&ui.Server{
 			Addr:         uiAddr,
-			Version:      "v0.3.7",
+			Version:      "v0.3.8",
 			Client:       mgr.GetClient(),
 			KubeClient:   kubeClient,
 			Telemetry:    telemetryCollector,
@@ -285,4 +293,119 @@ func envOrDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiStringFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
+
+// runExportCLI implements `kubeocto export` to convert one or more KubeOcto Model YAML files
+// (or a directory of YAMLs, optionally with ModelServer/ModelCache/PVC docs) into standalone
+// Kubernetes PVC + Deployment + Service YAML.
+func runExportCLI(args []string) int {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	var files multiStringFlag
+	var outPath string
+	var portable bool
+	var noService bool
+	var noPVC bool
+	var noKVPVC bool
+	var namespace string
+	fs.Var(&files, "f", "Input KubeOcto YAML file, directory, or '-' for stdin (repeatable for multi-model export).")
+	fs.StringVar(&outPath, "o", "", "Optional output file path (defaults to stdout).")
+	fs.BoolVar(&portable, "portable", false, "Strip node hostname pinning and emit a single portable Deployment per Model.")
+	fs.BoolVar(&noService, "no-service", false, "Omit generated v1 Service manifests.")
+	fs.BoolVar(&noPVC, "no-pvc", false, "Omit connected PersistentVolumeClaim manifests (cache, volume, and KV-offload PVCs).")
+	fs.BoolVar(&noKVPVC, "no-kv-pvc", false, "Omit KV-offload PersistentVolumeClaim manifest(s).")
+	fs.StringVar(&namespace, "namespace", "", "Optional namespace override for exported manifests.")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if len(files) == 0 {
+		files = append(files, "-")
+	}
+
+	var combined bytes.Buffer
+	appendDoc := func(b []byte) {
+		if combined.Len() > 0 {
+			combined.WriteString("\n---\n")
+		}
+		combined.Write(b)
+	}
+	for _, p := range files {
+		if p == "" || p == "-" {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error reading stdin: %v\n", err)
+				return 1
+			}
+			appendDoc(b)
+			continue
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error accessing %s: %v\n", p, err)
+			return 1
+		}
+		if info.IsDir() {
+			entries, err := os.ReadDir(p)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error reading directory %s: %v\n", p, err)
+				return 1
+			}
+			var yamlFiles []string
+			for _, e := range entries {
+				if e.IsDir() {
+					continue
+				}
+				lower := strings.ToLower(e.Name())
+				if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
+					yamlFiles = append(yamlFiles, filepath.Join(p, e.Name()))
+				}
+			}
+			sort.Strings(yamlFiles)
+			for _, yf := range yamlFiles {
+				b, err := os.ReadFile(yf)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "error reading %s: %v\n", yf, err)
+					return 1
+				}
+				appendDoc(b)
+			}
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error reading %s: %v\n", p, err)
+			return 1
+		}
+		appendDoc(b)
+	}
+
+	opts := domain.DefaultExportOptions()
+	opts.Portable = portable
+	opts.IncludeService = !noService
+	opts.IncludePVCs = !noPVC
+	opts.IncludeKVOffloadPVC = !noPVC && !noKVPVC
+	opts.Namespace = namespace
+
+	out, err := domain.ParseAndExportYAML(combined.Bytes(), opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "export failed: %v\n", err)
+		return 1
+	}
+
+	if strings.TrimSpace(outPath) != "" {
+		if err := os.WriteFile(outPath, out, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "error writing %s: %v\n", outPath, err)
+			return 1
+		}
+		return 0
+	}
+	_, _ = os.Stdout.Write(out)
+	return 0
 }

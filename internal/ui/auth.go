@@ -209,6 +209,7 @@ func requiredRoleForRequest(r *http.Request) string {
 		case "/api/v1/models/preflight",
 			"/api/v1/models/preview-yaml",
 			"/api/v1/models/parse-yaml",
+			"/api/v1/models/export-k8s",
 			"/api/v1/analytics/query",
 			"/api/v1/placement/recommend":
 			return "viewer"

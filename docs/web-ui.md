@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.7`)
+# KubeOcto Web UI & REST API (`v0.3.8`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -26,7 +26,8 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 ### 4. Model Drawer (Placement, Parameters & Clean YAML)
 - **Placement & State:** Toggle `Loaded` / `On-Demand` / `Unloaded`, adjust **Replicas** directly with the `/scale` stepper (`v0.3.4`) alongside copyable `kubectl scale` & HPA YAML snippets, scale across servers with a live diff preview (adding/removing Deployments), copy the active **ClusterIP Service URL**, or trigger a **Live Smoke Test** on both Kubernetes and oMLX models.
 - **Edit Parameters:** Update oMLX settings, vLLM arguments, smoke test type, or `ClusterIP` Service without editing raw YAML.
-- **Edit YAML:** Strips `last-applied-configuration` and server-managed metadata (`managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`) for clean direct editing.
+- **Edit YAML & Standalone K8s Export:** Strips `last-applied-configuration` and server-managed metadata (`managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`) for clean direct editing. For Kubernetes-backed models, switch to **Standalone K8s (PVC + Deploy + Svc)** to generate portable standard Kubernetes manifests (with cache PVCs, explicit volume PVCs, KV-offload, and provenance already resolved, and zero `kubeocto.io/*` operator clutter), toggle **Portable** / **Include PVCs**, and **Copy** or **Download `<model-name>.yaml`** for any cluster without KubeOcto.
+- **Models Table Multi-Row Select (`v0.3.8`):** Check one or more rows in the Models table to reveal the inline bulk action bar with **▶ Start**, **■ Stop**, and **Export K8s** (opens the export modal displaying the selected Kubernetes models as pills, live combined YAML preview, and per-model `<model-name>.yaml` file downloads).
 
 ### 5. Activity & Rollbacks Log Sidebar
 - Click any row in the **Activity & Rollbacks** tab to open a slide-over log inspector showing:
@@ -92,6 +93,9 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `POST /api/v1/models/parse-yaml` | Parse raw `Model` YAML back into JSON for form syncing |
 | `POST /api/v1/models/yaml` | Create a `Model` directly from raw YAML |
 | `GET /api/v1/models/{ns}/{name}/yaml` | Fetch clean `Model` YAML (stripped of managed metadata) |
+| `GET /api/v1/models/export-k8s` | Bulk export multiple (or all) Kubernetes-backed `Model`s into one combined `PVC` + `Deployment` + `Service` YAML with deduplicated PVCs (`?models=ns/a,ns/b&portable=true&pvc=true&service=true`) |
+| `GET /api/v1/models/{ns}/{name}/export-k8s` | Export a `Model` as standalone `v1 PVC` + `apps/v1 Deployment` + `v1 Service` YAML (`?portable=true&pvc=true&service=true&targetNamespace=<ns>&download=true`) |
+| `POST /api/v1/models/export-k8s` | Convert raw single- or multi-doc KubeOcto YAML (one or more `Model`s + optional `ModelServer`/`ModelCache`/`PVC`) into standalone Kubernetes manifests (`viewer`) |
 | `PUT /api/v1/models/{ns}/{name}/yaml` | Update a `Model` from edited YAML |
 | `PATCH /api/v1/models/{ns}/{name}` | Patch state, `replicas`, `serverRefs`, oMLX settings, vLLM/SGLang args, `smokeTest`, or `service` |
 | `DELETE /api/v1/models/{ns}/{name}` | Delete a `Model` |

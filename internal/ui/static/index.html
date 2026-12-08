@@ -287,11 +287,24 @@
         </div>
       </div>
 
+      <div id="modelsBulkBar" class="card hidden" style="padding:10px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-color:var(--teal); background:var(--teal-soft);">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <strong id="modelsBulkCount" class="mono" style="font-size:13px;">0 selected</strong>
+          <button class="btn btn-ghost btn-sm" onclick="clearSelectedModels()">Clear</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-teal btn-sm" onclick="bulkSetModelsState('loaded')">▶ Start</button>
+          <button class="btn btn-orange btn-sm" onclick="bulkSetModelsState('unloaded')">■ Stop</button>
+          <button id="modelsBulkExportBtn" class="btn btn-ghost btn-sm" onclick="openBulkExportModalFromSelection()">Export K8s</button>
+        </div>
+      </div>
+
       <div class="card">
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
+                <th style="width:34px; text-align:center;" onclick="event.stopPropagation()"><input id="modelsSelectAll" type="checkbox" title="Select all visible models" onchange="toggleSelectAllModels(this.checked)" /></th>
                 <th>Model</th><th>Engine</th><th>Server(s)</th><th>Phase</th><th>Smoke</th><th>Size</th><th>KV%</th><th style="text-align:right;">Actions</th>
               </tr>
             </thead>
@@ -640,6 +653,31 @@
     <div id="drawerTabsBar" class="tabs-bar" style="padding:0 20px;"></div>
     <div id="drawerBody" class="drawer-body"></div>
   </aside>
+
+  <!-- BULK STANDALONE K8S EXPORT MODAL -->
+  <div id="bulkExportModalWrap" class="modal-wrap">
+    <div class="card modal" style="max-width:780px;">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:10px;"><img src="/icon-color.png" alt="" style="width:26px; height:26px;" /><strong>Export Standalone Kubernetes YAML</strong></div>
+        <button onclick="closeBulkExportModal()" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="muted" style="font-size:12px;">Standard Kubernetes <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> YAML for the selected models (shared PVCs are automatically deduplicated; no KubeOcto CRD required).</div>
+        <div id="bulkExportModelList" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;"></div>
+        <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted);">
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPortable" type="checkbox" onchange="refreshBulkExportYaml()" /> Portable (strip node pinning)</label>
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPVC" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include PVCs</label>
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpSvc" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include Services</label>
+        </div>
+        <textarea id="bulkExportYamlBox" rows="17" class="yaml mono" readonly placeholder="Generating standalone Kubernetes YAML..."></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" onclick="closeBulkExportModal()">Close</button>
+        <button class="btn btn-ghost" onclick="navigator.clipboard?.writeText($('bulkExportYamlBox').value);toast('Copied standalone K8s YAML')">Copy YAML</button>
+        <button id="bulkExportDownloadBtn" class="btn btn-teal" onclick="downloadBulkExportYaml()">Download .yaml</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ADD SERVER MODAL -->
   <div id="srvModalWrap" class="modal-wrap">
@@ -993,7 +1031,7 @@
         </div>
         <div id="bmKVCacheBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
           <strong style="font-size:12px; color:var(--teal);">KV-Cache Tier Benchmark (Cold Prefill vs Warm Shared-Prefix Retrieval)</strong>
-          <div class="grid-3">
+          <div class="grid-2">
             <div class="field"><label>Storage / Cache Tier</label>
               <select id="bmKvTier" class="input mono">
                 <option value="gpu-prefix">gpu-prefix</option>
@@ -1002,6 +1040,15 @@
                 <option value="shared-nfs">shared-nfs</option>
               </select>
             </div>
+            <div class="field"><label>Eviction Mode (True Disk Spill)</label>
+              <select id="bmKvEvict" class="input mono">
+                <option value="none">none (GPU HBM prefix cache)</option>
+                <option value="pod-restart">pod-restart (wipe HBM/RAM → disk)</option>
+                <option value="reset-api">reset-api (POST /reset_prefix_cache)</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-2">
             <div class="field"><label>Context Lengths</label><input id="bmKvCtx" class="input mono" value="8192,16384,32768" /></div>
             <div class="field"><label>Warm Repeats</label><input id="bmKvRep" class="input mono" type="number" min="1" max="10" value="3" /></div>
           </div>
@@ -1461,16 +1508,23 @@
     }
 
     function renderModels() {
+      if (!state.selectedModels) state.selectedModels = new Set();
+      const allKeys = new Set(state.models.map(m => `${m.metadata.namespace}/${m.metadata.name}`));
+      for (const k of Array.from(state.selectedModels)) {
+        if (!allKeys.has(k)) state.selectedModels.delete(k);
+      }
       const list = state.models.filter(m => {
         if (state.engine !== "all" && (m.spec?.engine || "container") !== state.engine) return false;
         if (state.server !== "all" && !modelServers(m).includes(state.server)) return false;
         if (state.search && !m.metadata.name.toLowerCase().includes(state.search) && !(m.spec?.modelId || "").toLowerCase().includes(state.search)) return false;
         return true;
       });
+      state.visibleModelKeys = list.map(m => `${m.metadata.namespace}/${m.metadata.name}`);
       $("modelsBody").innerHTML = !list.length
-        ? `<tr><td colspan="8" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`
+        ? `<tr><td colspan="9" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`
         : list.map(m => {
-          const ns = m.metadata.namespace, name = m.metadata.name, st = m.status || {}, srvs = modelServers(m), phase = st.phase || "Pending";
+          const ns = m.metadata.namespace, name = m.metadata.name, key = `${ns}/${name}`, st = m.status || {}, srvs = modelServers(m), phase = st.phase || "Pending";
+          const isSelected = state.selectedModels.has(key);
           const isLoaded = phase === "Loaded", isBusy = phase === "Downloading" || phase === "Starting" || phase === "Loading";
           const smokeHtml = st.smokeStatus === "Passed" ? `<span class="tag" style="background:var(--success-soft);color:var(--success);">${ICO.check} Passed</span>` : st.smokeStatus === "Failed" ? `<span class="tag" style="background:var(--err-soft);color:var(--err);">${ICO.cross} Failed</span>` : `<span class="muted">—</span>`;
           const telSeries = state.telemetry?.models?.[`${ns}/${name}`]?.samples || [];
@@ -1485,7 +1539,8 @@
               ${lastTok > 0 ? `<span class="mono muted" style="font-size:10.5px;">${lastTok.toFixed(1)} t/s</span>` : ""}
             </div>`;
           }
-          return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')">
+          return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')" style="${isSelected ? 'background:var(--teal-soft);' : ''}">
+            <td style="text-align:center;" onclick="event.stopPropagation()"><input type="checkbox" class="model-row-cb" value="${esc(key)}" ${isSelected ? "checked" : ""} onchange="toggleSelectModel('${esc(key)}', this.checked)" /></td>
             <td><div style="font-weight:600; display:flex; align-items:center; gap:5px;"><span>${esc(name)}</span> ${st.pinned ? `<span title="Pinned" style="color:var(--orange);">${ICO.pin}</span>` : ''}</div><div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div></td>
             <td>${engineTag(m.spec?.engine)}</td>
             <td><div style="display:flex; flex-wrap:wrap; gap:4px;">${srvs.map(s => `<span class="tag mono" style="background:var(--surface-alt);">${esc(s)}</span>`).join("")}</div></td>
@@ -1505,6 +1560,86 @@
               </div>
             </td></tr>`;
         }).join("");
+      updateModelsBulkBar();
+    }
+
+    function toggleSelectModel(key, checked) {
+      if (!state.selectedModels) state.selectedModels = new Set();
+      if (checked) state.selectedModels.add(key);
+      else state.selectedModels.delete(key);
+      renderModels();
+    }
+
+    function toggleSelectAllModels(checked) {
+      if (!state.selectedModels) state.selectedModels = new Set();
+      const vis = state.visibleModelKeys || [];
+      for (const k of vis) {
+        if (checked) state.selectedModels.add(k);
+        else state.selectedModels.delete(k);
+      }
+      renderModels();
+    }
+
+    function clearSelectedModels() {
+      if (state.selectedModels) state.selectedModels.clear();
+      renderModels();
+    }
+
+    function updateModelsBulkBar() {
+      const sel = state.selectedModels || new Set();
+      const bar = $("modelsBulkBar");
+      const allCb = $("modelsSelectAll");
+      const vis = state.visibleModelKeys || [];
+      if (allCb) {
+        const visSelCount = vis.filter(k => sel.has(k)).length;
+        allCb.checked = vis.length > 0 && visSelCount === vis.length;
+        allCb.indeterminate = visSelCount > 0 && visSelCount < vis.length;
+      }
+      if (!bar) return;
+      if (sel.size === 0) {
+        bar.classList.add("hidden");
+        return;
+      }
+      bar.classList.remove("hidden");
+      const k8sSelCount = (state.models || []).filter(m =>
+        sel.has(`${m.metadata.namespace}/${m.metadata.name}`) &&
+        m.spec?.engine !== "omlx" &&
+        m.spec?.kubernetes?.template?.spec?.containers?.length
+      ).length;
+      $("modelsBulkCount").textContent = `${sel.size} model${sel.size === 1 ? "" : "s"} selected`;
+      const expBtn = $("modelsBulkExportBtn");
+      if (expBtn) {
+        expBtn.disabled = k8sSelCount === 0;
+        expBtn.title = k8sSelCount === 0 ? "Select at least one Kubernetes-backed model to export" : `Export ${k8sSelCount} Kubernetes model(s) as standalone YAML`;
+      }
+    }
+
+    async function bulkSetModelsState(targetState) {
+      const keys = Array.from(state.selectedModels || []);
+      if (!keys.length) return;
+      const verb = targetState === "loaded" ? "Starting" : "Stopping";
+      toast(`${verb} ${keys.length} model${keys.length === 1 ? "" : "s"}…`);
+      let ok = 0, failed = 0;
+      await Promise.all(keys.map(async key => {
+        const idx = key.indexOf("/");
+        const ns = key.slice(0, idx), name = key.slice(idx + 1);
+        try {
+          await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ state: targetState }),
+          });
+          ok++;
+        } catch (_) { failed++; }
+      }));
+      const doneVerb = targetState === "loaded" ? "Started" : "Stopped";
+      toast(failed ? `${doneVerb} ${ok} model(s), ${failed} failed` : `${doneVerb} ${ok} model${ok === 1 ? "" : "s"}`);
+      clearSelectedModels();
+      await loadAll(true);
+    }
+
+    function openBulkExportModalFromSelection() {
+      const sel = state.selectedModels || new Set();
+      openBulkExportModal(sel);
     }
 
     function renderServers() {
@@ -1766,11 +1901,40 @@
       }
 
       if (state.dtab === "yaml") {
+        const mode = state.drawerYamlMode || "model";
+        const portable = !!state.drawerExportPortable;
+        const incPVC = state.drawerExportPVC !== false;
         body.innerHTML = `<div class="muted" style="font-size:12px;">Loading YAML…</div>`;
         try {
-          const yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/yaml`);
-          body.innerHTML = `<textarea id="editYamlBox" rows="19" class="yaml mono">${esc(yml)}</textarea>
-            <button class="btn btn-teal" onclick="saveModelYaml('${ns}','${name}')">Apply Edited YAML</button>`;
+          let yml = "";
+          if (mode === "k8s" && !isOmlx) {
+            yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/export-k8s?portable=${portable ? "true" : "false"}&pvc=${incPVC ? "true" : "false"}`);
+          } else {
+            yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/yaml`);
+          }
+          body.innerHTML = `
+            ${!isOmlx ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-sm ${mode==='model'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='model';renderDrawer()">KubeOcto Model</button>
+                <button class="btn btn-sm ${mode==='k8s'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='k8s';renderDrawer()">Standalone K8s (PVC + Deploy + Svc)</button>
+              </div>
+              ${mode === "k8s" ? `<div style="display:flex; gap:12px; flex-wrap:wrap; font-size:12px; color:var(--muted);">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" ${portable ? "checked" : ""} onchange="state.drawerExportPortable=this.checked;renderDrawer()" /> Portable</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" ${incPVC ? "checked" : ""} onchange="state.drawerExportPVC=this.checked;renderDrawer()" /> Include PVCs</label>
+              </div>` : ""}
+            </div>` : ""}
+            ${mode === "k8s" && !isOmlx
+              ? `<div class="muted" style="font-size:11.5px; margin-bottom:6px;">Standard Kubernetes <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> manifests — apply with <code>kubectl apply -f</code> on any cluster without KubeOcto.</div>
+                 <textarea id="exportK8sYamlBox" rows="18" class="yaml mono" readonly>${esc(yml)}</textarea>
+                 <div style="display:flex; gap:8px; margin-top:8px;">
+                   <button class="btn btn-teal" onclick="navigator.clipboard?.writeText($('exportK8sYamlBox').value);toast('Copied standalone K8s YAML')">Copy YAML</button>
+                   <button class="btn btn-ghost" onclick="downloadStandaloneK8sYaml('${ns}','${name}',${portable ? "true" : "false"},${incPVC ? "true" : "false"})">Download .yaml</button>
+                 </div>`
+              : `<textarea id="editYamlBox" rows="19" class="yaml mono">${esc(yml)}</textarea>
+                 <div style="display:flex; gap:8px; margin-top:8px;">
+                   <button class="btn btn-teal" onclick="saveModelYaml('${ns}','${name}')">Apply Edited YAML</button>
+                   <button class="btn btn-ghost" onclick="navigator.clipboard?.writeText($('editYamlBox').value);toast('Copied Model YAML')">Copy YAML</button>
+                 </div>`}`;
         } catch (e) { body.innerHTML = `<div style="color:var(--err);">${esc(e.message)}</div>`; }
         return;
       }
@@ -2070,6 +2234,112 @@
         toast(`Applied YAML for ${name}`);
         await loadAll(true);
       } catch (e) { toast("YAML apply failed: " + e.message); }
+    }
+
+    async function downloadStandaloneK8sYaml(ns, name, portable, incPVC = true) {
+      try {
+        const yml = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/export-k8s?portable=${portable ? "true" : "false"}&pvc=${incPVC ? "true" : "false"}`);
+        const blob = new Blob([yml], { type: "text/yaml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${name}.yaml`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast(`Downloaded ${name}.yaml`);
+      } catch (e) { toast("Export failed: " + e.message); }
+    }
+
+    function openBulkExportModal(preselectedSet) {
+      const selSet = preselectedSet && preselectedSet.size > 0 ? preselectedSet : (state.selectedModels || new Set());
+      const selectedK8s = (state.models || []).filter(m =>
+        selSet.has(`${m.metadata.namespace}/${m.metadata.name}`) &&
+        m.spec?.engine !== "omlx" &&
+        m.spec?.kubernetes?.template?.spec?.containers?.length
+      );
+      state.bulkExportRefs = selectedK8s.map(m => `${m.metadata.namespace}/${m.metadata.name}`);
+      const listEl = $("bulkExportModelList");
+      const dlBtn = $("bulkExportDownloadBtn");
+      if (dlBtn) {
+        dlBtn.textContent = selectedK8s.length > 1 ? `Download ${selectedK8s.length} .yaml files` : "Download .yaml";
+      }
+      if (!selectedK8s.length) {
+        listEl.innerHTML = `<div class="muted" style="font-size:12px;">No Kubernetes-backed models selected.</div>`;
+        $("bulkExportYamlBox").value = "";
+      } else {
+        listEl.innerHTML = selectedK8s.map(m =>
+          `<span class="tag mono" style="background:var(--teal-soft); color:var(--teal); font-size:12px; padding:4px 9px;" title="${esc(m.metadata.namespace)}/${esc(m.metadata.name)}">${esc(m.metadata.name)}</span>`
+        ).join("");
+        refreshBulkExportYaml();
+      }
+      $("bulkExportModalWrap").classList.add("open");
+    }
+
+    function closeBulkExportModal() {
+      $("bulkExportModalWrap").classList.remove("open");
+    }
+
+    async function refreshBulkExportYaml() {
+      const selected = state.bulkExportRefs || [];
+      const box = $("bulkExportYamlBox");
+      if (!selected.length) {
+        box.value = "# No Kubernetes-backed models selected.";
+        return;
+      }
+      box.value = "# Generating standalone Kubernetes YAML...";
+      const portable = $("bulkExpPortable")?.checked ? "true" : "false";
+      const pvc = $("bulkExpPVC")?.checked !== false ? "true" : "false";
+      const svc = $("bulkExpSvc")?.checked !== false ? "true" : "false";
+      try {
+        const yml = await api(`/api/v1/models/export-k8s?models=${encodeURIComponent(selected.join(","))}&portable=${portable}&pvc=${pvc}&service=${svc}`);
+        box.value = yml;
+      } catch (e) {
+        box.value = `# Export failed: ${e.message}`;
+      }
+    }
+
+    async function downloadBulkExportYaml() {
+      const selected = state.bulkExportRefs || [];
+      if (!selected.length) {
+        toast("No models selected to export");
+        return;
+      }
+      const portable = $("bulkExpPortable")?.checked ? "true" : "false";
+      const pvc = $("bulkExpPVC")?.checked !== false ? "true" : "false";
+      const svc = $("bulkExpSvc")?.checked !== false ? "true" : "false";
+      let ok = 0, failed = 0;
+      for (let i = 0; i < selected.length; i++) {
+        const ref = selected[i];
+        const idx = ref.indexOf("/");
+        const ns = ref.slice(0, idx), name = ref.slice(idx + 1);
+        try {
+          const yml = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/export-k8s?portable=${portable}&pvc=${pvc}&service=${svc}`);
+          const blob = new Blob([yml], { type: "text/yaml;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `${name}.yaml`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          ok++;
+          if (i < selected.length - 1) {
+            await new Promise(r => setTimeout(r, 150));
+          }
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (failed) {
+        toast(`Downloaded ${ok} YAML file(s), ${failed} failed`);
+      } else if (ok === 1) {
+        toast(`Downloaded ${selected[0].split("/").pop()}.yaml`);
+      } else {
+        toast(`Downloaded ${ok} YAML files`);
+      }
     }
 
     async function patchModel(ns, name, body) {
@@ -3477,6 +3747,7 @@
       const kvCache = suite === "kv-cache" ? {
         enabled: true,
         tierLabel: $("bmKvTier")?.value || "local-nvme",
+        evictMode: $("bmKvEvict")?.value || "none",
         contextLengths: ($("bmKvCtx")?.value || "8192,16384,32768").split(",").map(x => Number(x.trim())).filter(n => n > 0),
         repeats: Number($("bmKvRep")?.value) || 3,
       } : undefined;

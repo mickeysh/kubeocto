@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/domain"
 	"github.com/kubeocto/kubeocto/internal/omlx"
 	"github.com/kubeocto/kubeocto/internal/smoke"
 )
@@ -836,49 +837,9 @@ func buildPodTemplate(model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName 
 	return tpl
 }
 
-// applyProvenanceToPodSpec pins container image digest and Hugging Face revision when spec.provenance is set.
+// applyProvenanceToPodSpec delegates to domain.ApplyProvenanceToPodSpec.
 func applyProvenanceToPodSpec(spec *corev1.PodSpec, engine string, prov *v1alpha1.ModelProvenance) {
-	if spec == nil || prov == nil || len(spec.Containers) == 0 {
-		return
-	}
-	c := &spec.Containers[0]
-	if dig := strings.TrimSpace(prov.ImageDigest); dig != "" && c.Image != "" && !strings.Contains(c.Image, "@") {
-		if !strings.HasPrefix(dig, "sha256:") {
-			dig = "sha256:" + dig
-		}
-		// Strip tag if present (preserving registry port colons before the last '/')
-		base := c.Image
-		lastSlash := strings.LastIndex(base, "/")
-		if colon := strings.LastIndex(base, ":"); colon > lastSlash {
-			base = base[:colon]
-		}
-		c.Image = base + "@" + dig
-	}
-	if rev := strings.TrimSpace(prov.HFRevision); rev != "" {
-		hasEnv := false
-		for _, e := range c.Env {
-			if e.Name == "HF_REVISION" {
-				hasEnv = true
-				break
-			}
-		}
-		if !hasEnv {
-			c.Env = append(c.Env, corev1.EnvVar{Name: "HF_REVISION", Value: rev})
-		}
-		eng := strings.ToLower(strings.TrimSpace(engine))
-		if eng == "vllm" || eng == "sglang" {
-			hasRevArg := false
-			for _, a := range c.Args {
-				if a == "--revision" || strings.HasPrefix(a, "--revision=") {
-					hasRevArg = true
-					break
-				}
-			}
-			if !hasRevArg {
-				c.Args = append(c.Args, "--revision", rev)
-			}
-		}
-	}
+	domain.ApplyProvenanceToPodSpec(spec, engine, prov)
 }
 
 func deploymentNameFor(model *v1alpha1.Model, serverName string) string {

@@ -146,6 +146,10 @@ spec:
                     repeats: {type: integer}
                     concurrency: {type: integer}
                     reservedOutputTokens: {type: integer}
+                    evictMode:
+                      type: string
+                      enum: [none, pod-restart, reset-api]
+                    coldSettleSeconds: {type: integer}
                 workload:
                   type: object
                   properties:

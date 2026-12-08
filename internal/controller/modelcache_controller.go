@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -603,121 +602,9 @@ func (r *ModelCacheReconciler) readJobPodLogs(ctx context.Context, ns, jobName s
 	return string(b), err
 }
 
-// InjectCacheIntoPodSpec mounts a ModelCache PVC and injects HF/kernel env vars + optional HF_TOKEN secretKeyRef
-// onto the primary container of a Model PodSpec. Returns a warning message if an RWO cache is used across >1 servers.
+// InjectCacheIntoPodSpec delegates to domain.InjectCacheIntoPodSpec.
 func InjectCacheIntoPodSpec(podSpec *corev1.PodSpec, ref *v1alpha1.CacheRefSpec, mc *v1alpha1.ModelCache, serverCount int) string {
-	if podSpec == nil || ref == nil || mc == nil || len(podSpec.Containers) == 0 {
-		return ""
-	}
-	pvcName := mc.Status.PVCName
-	if pvcName == "" {
-		if mc.Spec.Storage.ExistingPVC != "" {
-			pvcName = mc.Spec.Storage.ExistingPVC
-		} else {
-			pvcName = mc.Name
-		}
-	}
-	mountPath := strings.TrimSpace(ref.MountPath)
-	if mountPath == "" {
-		mountPath = "/cache"
-	}
-
-	const volName = "kubeocto-cache"
-	hasVol := false
-	for i := range podSpec.Volumes {
-		if podSpec.Volumes[i].Name == volName {
-			podSpec.Volumes[i].PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}
-			hasVol = true
-			break
-		}
-	}
-	if !hasVol {
-		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-			Name: volName,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName},
-			},
-		})
-	}
-
-	c := &podSpec.Containers[0]
-	hasMount := false
-	for i := range c.VolumeMounts {
-		if c.VolumeMounts[i].Name == volName {
-			c.VolumeMounts[i].MountPath = mountPath
-			hasMount = true
-			break
-		}
-	}
-	if !hasMount {
-		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
-			Name:      volName,
-			MountPath: mountPath,
-		})
-	}
-
-	setEnv := func(ev corev1.EnvVar) {
-		for i := range c.Env {
-			if c.Env[i].Name == ev.Name {
-				c.Env[i] = ev
-				return
-			}
-		}
-		c.Env = append(c.Env, ev)
-	}
-
-	hfHome := path.Join(mountPath, "huggingface")
-	setEnv(corev1.EnvVar{Name: "HF_HOME", Value: hfHome})
-	setEnv(corev1.EnvVar{Name: "HF_HUB_CACHE", Value: path.Join(hfHome, "hub")})
-	setEnv(corev1.EnvVar{Name: "HUGGINGFACE_HUB_CACHE", Value: path.Join(hfHome, "hub")})
-	setEnv(corev1.EnvVar{Name: "HF_DATASETS_CACHE", Value: path.Join(hfHome, "datasets")})
-	setEnv(corev1.EnvVar{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"})
-
-	mountKernels := ref.MountKernels == nil || *ref.MountKernels
-	if mountKernels {
-		kRoot := path.Join(mountPath, "kernels")
-		setEnv(corev1.EnvVar{Name: "TRITON_CACHE_DIR", Value: path.Join(kRoot, "triton")})
-		setEnv(corev1.EnvVar{Name: "VLLM_CACHE_ROOT", Value: path.Join(kRoot, "vllm")})
-		setEnv(corev1.EnvVar{Name: "FLASHINFER_WORKSPACE_BASE", Value: path.Join(kRoot, "flashinfer")})
-		setEnv(corev1.EnvVar{Name: "TORCHINDUCTOR_CACHE_DIR", Value: path.Join(kRoot, "torchinductor")})
-		setEnv(corev1.EnvVar{Name: "CUDA_CACHE_PATH", Value: path.Join(kRoot, "cuda")})
-	}
-
-	injectToken := ref.InjectHFToken == nil || *ref.InjectHFToken
-	if injectToken && mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
-		key := mc.Spec.HFTokenSecretRef.Key
-		if key == "" {
-			key = "token"
-		}
-		setEnv(corev1.EnvVar{
-			Name: "HF_TOKEN",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: mc.Spec.HFTokenSecretRef.Name},
-					Key:                  key,
-				},
-			},
-		})
-	}
-
-	// Check RWO multi-node warning
-	if serverCount > 1 {
-		hasRWX := false
-		modes := mc.Status.AccessModes
-		if len(modes) == 0 {
-			modes = mc.Spec.Storage.AccessModes
-		}
-		for _, m := range modes {
-			if m == string(corev1.ReadWriteMany) || m == "RWX" {
-				hasRWX = true
-				break
-			}
-		}
-		if len(modes) > 0 && !hasRWX {
-			return fmt.Sprintf("ModelCache %q uses ReadWriteOnce (RWO) but Model spans %d servers; use ReadWriteMany (RWX) to avoid multi-node scheduling deadlocks", mc.Name, serverCount)
-		}
-	}
-	return ""
+	return domain.InjectCacheIntoPodSpec(podSpec, ref, mc, serverCount)
 }
 
 // IsWaitForFirstConsumer delegates to domain.IsWaitForFirstConsumer.
@@ -730,135 +617,9 @@ func ResolveCacheNodeScheduling(ctx context.Context, c client.Client, mc *v1alph
 	return domain.ResolveCacheNodeScheduling(ctx, c, mc, pvc)
 }
 
-// InjectKVOffloadIntoPodSpec mounts a per-server node-local NVMe/disk PVC and injects LMCache env vars
-// onto the primary container of a Model PodSpec.
+// InjectKVOffloadIntoPodSpec delegates to domain.InjectKVOffloadIntoPodSpec.
 func InjectKVOffloadIntoPodSpec(podSpec *corev1.PodSpec, kv *v1alpha1.KVOffloadSpec, pvcName string) {
-	if podSpec == nil || kv == nil || !kv.Enabled || pvcName == "" || len(podSpec.Containers) == 0 {
-		return
-	}
-	mountPath := strings.TrimSpace(kv.MountPath)
-	if mountPath == "" {
-		mountPath = "/kv-cache"
-	}
-	const volName = "kubeocto-kv-offload"
-	hasVol := false
-	for i := range podSpec.Volumes {
-		if podSpec.Volumes[i].Name == volName {
-			podSpec.Volumes[i].PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}
-			hasVol = true
-			break
-		}
-	}
-	if !hasVol {
-		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-			Name: volName,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName},
-			},
-		})
-	}
-
-	c := &podSpec.Containers[0]
-	hasMount := false
-	for i := range c.VolumeMounts {
-		if c.VolumeMounts[i].Name == volName {
-			c.VolumeMounts[i].MountPath = mountPath
-			hasMount = true
-			break
-		}
-	}
-	if !hasMount {
-		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
-			Name:      volName,
-			MountPath: mountPath,
-		})
-	}
-
-	backend := strings.ToLower(strings.TrimSpace(kv.Backend))
-	if backend == "" {
-		if strings.TrimSpace(kv.MPServerURL) != "" {
-			backend = "lmcache-mp"
-		} else {
-			backend = "lmcache"
-		}
-	}
-	if backend == "lmcache-mp" {
-		hasKVT := false
-		for _, a := range c.Args {
-			if a == "--kv-transfer-config" || strings.HasPrefix(a, "--kv-transfer-config=") {
-				hasKVT = true
-				break
-			}
-		}
-		if !hasKVT {
-			cfg := map[string]any{
-				"kv_connector":             "LMCacheMPConnector",
-				"kv_connector_module_path": "lmcache.integration.vllm.lmcache_mp_connector",
-				"kv_role":                  "kv_both",
-			}
-			if mpURL := strings.TrimSpace(kv.MPServerURL); mpURL != "" {
-				cfg["kv_connector_extra_config"] = map[string]string{
-					"lmcache.mp.server": mpURL,
-				}
-			}
-			if raw, err := json.Marshal(cfg); err == nil {
-				c.Args = append(c.Args, "--kv-transfer-config", string(raw))
-			}
-		}
-		return
-	}
-	if backend != "lmcache" {
-		return
-	}
-
-	setEnv := func(ev corev1.EnvVar) {
-		for i := range c.Env {
-			if c.Env[i].Name == ev.Name {
-				c.Env[i] = ev
-				return
-			}
-		}
-		c.Env = append(c.Env, ev)
-	}
-
-	cpuGB := int32(4)
-	if kv.CPUBufferGB != nil && *kv.CPUBufferGB >= 0 {
-		cpuGB = *kv.CPUBufferGB
-	}
-	chunkSize := kv.ChunkSize
-	if chunkSize <= 0 {
-		chunkSize = 256
-	}
-	maxDiskGB := kv.MaxDiskGB
-	if maxDiskGB <= 0 {
-		sizeStr := strings.TrimSpace(kv.Size)
-		if sizeStr == "" {
-			sizeStr = "100Gi"
-		}
-		if qty, err := resource.ParseQuantity(sizeStr); err == nil {
-			gib := qty.Value() / (1024 * 1024 * 1024)
-			if gib > 0 {
-				maxDiskGB = int32(gib * 80 / 100)
-			}
-		}
-		if maxDiskGB <= 0 {
-			maxDiskGB = 80
-		}
-	}
-
-	diskURI := "file://" + strings.TrimRight(mountPath, "/") + "/"
-	setEnv(corev1.EnvVar{Name: "LMCACHE_USE_EXPERIMENTAL", Value: "True"})
-	setEnv(corev1.EnvVar{Name: "LMCACHE_LOCAL_DISK", Value: diskURI})
-	setEnv(corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_DISK_SIZE", Value: fmt.Sprintf("%d", maxDiskGB)})
-	localCPU := "False"
-	if cpuGB > 0 {
-		localCPU = "True"
-	}
-	setEnv(corev1.EnvVar{Name: "LMCACHE_LOCAL_CPU", Value: localCPU})
-	if cpuGB > 0 {
-		setEnv(corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_CPU_SIZE", Value: fmt.Sprintf("%d", cpuGB)})
-	}
-	setEnv(corev1.EnvVar{Name: "LMCACHE_CHUNK_SIZE", Value: fmt.Sprintf("%d", chunkSize)})
+	domain.InjectKVOffloadIntoPodSpec(podSpec, kv, pvcName)
 }
 
 func (r *ModelCacheReconciler) SetupWithManager(mgr ctrl.Manager) error {
