@@ -23,6 +23,12 @@ func TestMCPInitializeListAndCall(t *testing.T) {
 			_, _ = w.Write([]byte(`{"configured":true,"mode":"cosi"}`))
 		case "/api/v1/placement/recommend":
 			_, _ = w.Write([]byte(`{"bestServer":"gpu-1","footprint":{"totalRequiredGiB":24.5}}`))
+		case "/api/v1/models/models/qwen-test/export-k8s":
+			w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+			_, _ = w.Write([]byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: qwen-test\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: qwen-test\n"))
+		case "/api/v1/models/export-k8s":
+			w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+			_, _ = w.Write([]byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: raw-model\n"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -44,7 +50,7 @@ func TestMCPInitializeListAndCall(t *testing.T) {
 		t.Fatalf("tools/list failed: %+v", listResp)
 	}
 	rawList, _ := json.Marshal(listResp.Result)
-	if !strings.Contains(string(rawList), "recommend_placement") || !strings.Contains(string(rawList), "get_fleet_status") {
+	if !strings.Contains(string(rawList), "recommend_placement") || !strings.Contains(string(rawList), "get_fleet_status") || !strings.Contains(string(rawList), "export_model_k8s") {
 		t.Fatalf("missing expected tools in list: %s", string(rawList))
 	}
 
@@ -61,5 +67,35 @@ func TestMCPInitializeListAndCall(t *testing.T) {
 	rawCall, _ := json.Marshal(callResp.Result)
 	if !strings.Contains(string(rawCall), "gpu-1") {
 		t.Fatalf("expected gpu-1 in recommend_placement response: %s", string(rawCall))
+	}
+
+	// 4. tools/call export_model_k8s (cluster model)
+	expResp := cli.handleRPC(ctx, rpcRequest{
+		JSONRPC: "2.0",
+		ID:      4,
+		Method:  "tools/call",
+		Params:  json.RawMessage(`{"name":"export_model_k8s","arguments":{"namespace":"models","name":"qwen-test","portable":true}}`),
+	})
+	if expResp == nil || expResp.Error != nil {
+		t.Fatalf("export_model_k8s failed: %+v", expResp)
+	}
+	rawExp, _ := json.Marshal(expResp.Result)
+	if !strings.Contains(string(rawExp), "kind: Deployment") || !strings.Contains(string(rawExp), "kind: Service") {
+		t.Fatalf("expected Deployment + Service YAML in export_model_k8s response: %s", string(rawExp))
+	}
+
+	// 5. tools/call export_model_k8s (raw YAML)
+	rawExpResp := cli.handleRPC(ctx, rpcRequest{
+		JSONRPC: "2.0",
+		ID:      5,
+		Method:  "tools/call",
+		Params:  json.RawMessage(`{"name":"export_model_k8s","arguments":{"yaml":"apiVersion: kubeocto.io/v1alpha1\nkind: Model\nmetadata:\n  name: raw-model\n"}}`),
+	})
+	if rawExpResp == nil || rawExpResp.Error != nil {
+		t.Fatalf("export_model_k8s (raw) failed: %+v", rawExpResp)
+	}
+	rawExp2, _ := json.Marshal(rawExpResp.Result)
+	if !strings.Contains(string(rawExp2), "name: raw-model") {
+		t.Fatalf("expected raw-model in export_model_k8s raw response: %s", string(rawExp2))
 	}
 }

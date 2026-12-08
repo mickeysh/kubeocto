@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 const (
 	mcpProtocolVersion = "2024-11-05"
 	mcpServerName      = "kubeocto-mcp"
-	mcpServerVersion   = "0.3.6"
+	mcpServerVersion   = "0.3.8"
 )
 
 type rpcRequest struct {
@@ -97,6 +98,37 @@ func (c *mcpClient) doJSON(ctx context.Context, method, path string, body any) (
 	return json.RawMessage(raw), nil
 }
 
+func (c *mcpClient) doText(ctx context.Context, method, path, contentType string, body []byte) (string, error) {
+	var rdr io.Reader
+	if len(body) > 0 {
+		rdr = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, rdr)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "text/yaml, text/plain, */*")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("HTTP %d from %s %s: %s", resp.StatusCode, method, path, strings.TrimSpace(string(raw)))
+	}
+	return string(raw), nil
+}
+
 func toolCatalog() []mcpTool {
 	emptyObj := map[string]any{"type": "object", "properties": map[string]any{}}
 	return []mcpTool{
@@ -171,6 +203,22 @@ func toolCatalog() []mcpTool {
 			Description: "List curated one-click KubeOcto deployment templates (vLLM, SGLang, NIM, oMLX).",
 			InputSchema: emptyObj,
 		},
+		{
+			Name:        "export_model_k8s",
+			Description: "Export a KubeOcto Model (either from the cluster by namespace+name, or from raw KubeOcto YAML) as standalone standard Kubernetes Deployment + Service (+ optional KV-offload PVC) YAML that runs on any cluster without KubeOcto.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"namespace":       map[string]any{"type": "string", "description": "Model namespace when exporting an existing cluster Model (default: default)."},
+					"name":            map[string]any{"type": "string", "description": "Model CR name when exporting an existing cluster Model."},
+					"yaml":            map[string]any{"type": "string", "description": "Optional raw KubeOcto Model YAML (single- or multi-doc) to convert offline without fetching from the cluster."},
+					"portable":        map[string]any{"type": "boolean", "description": "If true, strip node hostname pinning (kubernetes.io/hostname) and emit a single portable Deployment."},
+					"includeService":  map[string]any{"type": "boolean", "description": "Include a standard v1 Service manifest (default: true)."},
+					"includeKVPVC":    map[string]any{"type": "boolean", "description": "Include KV-offload PersistentVolumeClaim manifest(s) when kvOffload.enabled is true (default: true)."},
+					"targetNamespace": map[string]any{"type": "string", "description": "Optional namespace override for all exported Kubernetes resources."},
+				},
+			},
+		},
 	}
 }
 
@@ -224,6 +272,34 @@ func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]a
 		return c.doJSON(ctx, http.MethodGet, "/api/v1/endpoints", nil)
 	case "get_catalog_templates":
 		return c.doJSON(ctx, http.MethodGet, "/api/v1/catalog/templates", nil)
+	case "export_model_k8s":
+		q := url.Values{}
+		if v, ok := args["portable"].(bool); ok && v {
+			q.Set("portable", "true")
+		}
+		if v, ok := args["includeService"].(bool); ok && !v {
+			q.Set("service", "false")
+		}
+		if v, ok := args["includeKVPVC"].(bool); ok && !v {
+			q.Set("kvPvc", "false")
+		}
+		if tns := strArg("targetNamespace", ""); tns != "" {
+			q.Set("namespace", tns)
+		}
+		qs := ""
+		if enc := q.Encode(); enc != "" {
+			qs = "?" + enc
+		}
+		if rawYAML := strArg("yaml", ""); rawYAML != "" {
+			return c.doText(ctx, http.MethodPost, "/api/v1/models/export-k8s"+qs, "text/yaml", []byte(rawYAML))
+		}
+		modelName := strArg("name", "")
+		if modelName == "" {
+			return nil, fmt.Errorf("either 'name' (with optional 'namespace') or 'yaml' is required")
+		}
+		ns := strArg("namespace", "default")
+		path := fmt.Sprintf("/api/v1/models/%s/%s/export-k8s%s", url.PathEscape(ns), url.PathEscape(modelName), qs)
+		return c.doText(ctx, http.MethodGet, path, "", nil)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -276,12 +352,18 @@ func (c *mcpClient) handleRPC(ctx context.Context, req rpcRequest) *rpcResponse 
 				},
 			}
 		}
-		pretty, _ := json.MarshalIndent(res, "", "  ")
+		var text string
+		if s, ok := res.(string); ok {
+			text = s
+		} else {
+			pretty, _ := json.MarshalIndent(res, "", "  ")
+			text = string(pretty)
+		}
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: map[string]any{
-				"content": []map[string]any{{"type": "text", "text": string(pretty)}},
+				"content": []map[string]any{{"type": "text", "text": text}},
 			},
 		}
 	default:

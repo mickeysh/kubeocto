@@ -129,3 +129,21 @@ The controller runs as non-root (`65532:65532`) on `gcr.io/distroless/static:non
   - `services` (`get`, `list`, `watch`, `create`, `update`, `patch`, `delete` — for managed `ClusterIP` Services)
   - `events` (`get`, `list`, `watch`, `create`, `patch` — for recording and displaying reconciliation events)
 - `coordination.k8s.io`: `leases` (for optional leader election)
+
+## Exporting Standalone Kubernetes Manifests (`kubeocto export`)
+
+Any Kubernetes-backed `Model` CR can be exported as standard `apps/v1 Deployment` + `v1 Service` (+ optional KV-offload `PersistentVolumeClaim`) manifests that run on any Kubernetes cluster **without KubeOcto installed**:
+
+```bash
+# Convert a KubeOcto Model YAML (or multi-doc YAML with ModelServer + ModelCache) offline
+kubeocto export -f my-model.yaml -o my-model-k8s.yaml
+
+# Strip node hostname pinning (kubernetes.io/hostname) and collapse into a single portable Deployment
+kubeocto export -f my-model.yaml --portable --namespace inference-prod -o my-model-portable.yaml
+
+# Pipe directly into kubectl apply on another cluster
+kubeocto export -f my-model.yaml --portable | kubectl apply -f -
+```
+
+- **Flags:** `-f <path|->` (input YAML or stdin), `-o <path>` (output file, defaults to stdout), `--portable` (strip node pinning), `--namespace <ns>` (override namespace), `--no-service`, `--no-kv-pvc`.
+- **Web UI & REST API:** Available in the Model Inspector's **Edit YAML** tab (**Standalone K8s (Deployment + Service)** toggle), via `GET /api/v1/models/{ns}/{name}/export-k8s` and `POST /api/v1/models/export-k8s`, and via the `export_model_k8s` tool in `kubeocto-mcp`.

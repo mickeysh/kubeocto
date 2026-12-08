@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -18,6 +20,7 @@ import (
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/artifacts"
 	"github.com/kubeocto/kubeocto/internal/controller"
+	"github.com/kubeocto/kubeocto/internal/domain"
 	"github.com/kubeocto/kubeocto/internal/telemetry"
 	"github.com/kubeocto/kubeocto/internal/ui"
 )
@@ -30,10 +33,12 @@ func init() {
 }
 
 func main() {
-	// Support optional positional subcommand: kubeocto [all|operator|api] [flags...]
+	// Support optional positional subcommand: kubeocto [all|operator|api|export] [flags...]
 	defaultMode := "all"
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		switch strings.ToLower(os.Args[1]) {
+		case "export":
+			os.Exit(runExportCLI(os.Args[2:]))
 		case "all", "operator", "api":
 			defaultMode = strings.ToLower(os.Args[1])
 			os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
@@ -285,4 +290,59 @@ func envOrDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// runExportCLI implements `kubeocto export` to convert a KubeOcto Model YAML file
+// (optionally with ModelServer/ModelCache docs) into standalone Kubernetes Deployment + Service YAML.
+func runExportCLI(args []string) int {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	var filePath string
+	var outPath string
+	var portable bool
+	var noService bool
+	var noKVPVC bool
+	var namespace string
+	fs.StringVar(&filePath, "f", "-", "Input KubeOcto YAML file path (or '-' for stdin).")
+	fs.StringVar(&outPath, "o", "", "Optional output file path (defaults to stdout).")
+	fs.BoolVar(&portable, "portable", false, "Strip node hostname pinning and emit a single portable Deployment.")
+	fs.BoolVar(&noService, "no-service", false, "Omit the generated v1 Service manifest.")
+	fs.BoolVar(&noKVPVC, "no-kv-pvc", false, "Omit KV-offload PersistentVolumeClaim manifest(s).")
+	fs.StringVar(&namespace, "namespace", "", "Optional namespace override for exported manifests.")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	var raw []byte
+	var err error
+	if filePath == "" || filePath == "-" {
+		raw, err = io.ReadAll(os.Stdin)
+	} else {
+		raw, err = os.ReadFile(filePath)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error reading %s: %v\n", filePath, err)
+		return 1
+	}
+
+	opts := domain.DefaultExportOptions()
+	opts.Portable = portable
+	opts.IncludeService = !noService
+	opts.IncludeKVOffloadPVC = !noKVPVC
+	opts.Namespace = namespace
+
+	out, err := domain.ParseAndExportYAML(raw, opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "export failed: %v\n", err)
+		return 1
+	}
+
+	if strings.TrimSpace(outPath) != "" {
+		if err := os.WriteFile(outPath, out, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "error writing %s: %v\n", outPath, err)
+			return 1
+		}
+		return 0
+	}
+	_, _ = os.Stdout.Write(out)
+	return 0
 }
