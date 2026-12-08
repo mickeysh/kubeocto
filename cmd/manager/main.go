@@ -231,7 +231,7 @@ func main() {
 		}
 		if err := mgr.Add(&ui.Server{
 			Addr:         uiAddr,
-			Version:      "v0.3.7",
+			Version:      "v0.3.8",
 			Client:       mgr.GetClient(),
 			KubeClient:   kubeClient,
 			Telemetry:    telemetryCollector,

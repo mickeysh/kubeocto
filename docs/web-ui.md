@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.7`)
+# KubeOcto Web UI & REST API (`v0.3.8`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -26,7 +26,8 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 ### 4. Model Drawer (Placement, Parameters & Clean YAML)
 - **Placement & State:** Toggle `Loaded` / `On-Demand` / `Unloaded`, adjust **Replicas** directly with the `/scale` stepper (`v0.3.4`) alongside copyable `kubectl scale` & HPA YAML snippets, scale across servers with a live diff preview (adding/removing Deployments), copy the active **ClusterIP Service URL**, or trigger a **Live Smoke Test** on both Kubernetes and oMLX models.
 - **Edit Parameters:** Update oMLX settings, vLLM arguments, smoke test type, or `ClusterIP` Service without editing raw YAML.
-- **Edit YAML & Standalone K8s Export:** Strips `last-applied-configuration` and server-managed metadata (`managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`) for clean direct editing. For Kubernetes-backed models, switch to **Standalone K8s (Deployment + Service)** to generate portable standard Kubernetes manifests (with cache PVCs, KV-offload, and provenance already resolved, and zero `kubeocto.io/*` operator clutter), toggle **Portable (strip node pinning)**, and **Copy** or **Download `.yaml`** for any cluster without KubeOcto.
+- **Edit YAML & Standalone K8s Export:** Strips `last-applied-configuration` and server-managed metadata (`managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`) for clean direct editing. For Kubernetes-backed models, switch to **Standalone K8s (PVC + Deploy + Svc)** to generate portable standard Kubernetes manifests (with cache PVCs, explicit volume PVCs, KV-offload, and provenance already resolved, and zero `kubeocto.io/*` operator clutter), toggle **Portable** / **Include PVCs**, and **Copy** or **Download `<model-name>.yaml`** for any cluster without KubeOcto.
+- **Models Table Multi-Row Select (`v0.3.8`):** Check one or more rows in the Models table to reveal the inline bulk action bar with **▶ Start**, **■ Stop**, and **Export K8s** (opens the export modal displaying the selected Kubernetes models as pills, live combined YAML preview, and per-model `<model-name>.yaml` file downloads).
 
 ### 5. Activity & Rollbacks Log Sidebar
 - Click any row in the **Activity & Rollbacks** tab to open a slide-over log inspector showing:
