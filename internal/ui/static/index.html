@@ -674,7 +674,7 @@
       <div class="modal-foot">
         <button class="btn btn-ghost" onclick="closeBulkExportModal()">Close</button>
         <button class="btn btn-ghost" onclick="navigator.clipboard?.writeText($('bulkExportYamlBox').value);toast('Copied standalone K8s YAML')">Copy YAML</button>
-        <button class="btn btn-teal" onclick="downloadBulkExportYaml()">Download .yaml</button>
+        <button id="bulkExportDownloadBtn" class="btn btn-teal" onclick="downloadBulkExportYaml()">Download .yaml</button>
       </div>
     </div>
   </div>
@@ -2261,6 +2261,10 @@
       );
       state.bulkExportRefs = selectedK8s.map(m => `${m.metadata.namespace}/${m.metadata.name}`);
       const listEl = $("bulkExportModelList");
+      const dlBtn = $("bulkExportDownloadBtn");
+      if (dlBtn) {
+        dlBtn.textContent = selectedK8s.length > 1 ? `Download ${selectedK8s.length} .yaml files` : "Download .yaml";
+      }
       if (!selectedK8s.length) {
         listEl.innerHTML = `<div class="muted" style="font-size:12px;">No Kubernetes-backed models selected.</div>`;
         $("bulkExportYamlBox").value = "";
@@ -2296,26 +2300,46 @@
       }
     }
 
-    function downloadBulkExportYaml() {
-      const yml = $("bulkExportYamlBox")?.value || "";
+    async function downloadBulkExportYaml() {
       const selected = state.bulkExportRefs || [];
-      if (!selected.length || !yml || yml.startsWith("# No ") || yml.startsWith("# Export failed")) {
+      if (!selected.length) {
         toast("No models selected to export");
         return;
       }
-      const filename = selected.length === 1
-        ? `${selected[0].split("/").pop()}.yaml`
-        : "kubeocto-models.yaml";
-      const blob = new Blob([yml], { type: "text/yaml;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast(`Downloaded ${filename}`);
+      const portable = $("bulkExpPortable")?.checked ? "true" : "false";
+      const pvc = $("bulkExpPVC")?.checked !== false ? "true" : "false";
+      const svc = $("bulkExpSvc")?.checked !== false ? "true" : "false";
+      let ok = 0, failed = 0;
+      for (let i = 0; i < selected.length; i++) {
+        const ref = selected[i];
+        const idx = ref.indexOf("/");
+        const ns = ref.slice(0, idx), name = ref.slice(idx + 1);
+        try {
+          const yml = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/export-k8s?portable=${portable}&pvc=${pvc}&service=${svc}`);
+          const blob = new Blob([yml], { type: "text/yaml;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `${name}.yaml`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          ok++;
+          if (i < selected.length - 1) {
+            await new Promise(r => setTimeout(r, 150));
+          }
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (failed) {
+        toast(`Downloaded ${ok} YAML file(s), ${failed} failed`);
+      } else if (ok === 1) {
+        toast(`Downloaded ${selected[0].split("/").pop()}.yaml`);
+      } else {
+        toast(`Downloaded ${ok} YAML files`);
+      }
     }
 
     async function patchModel(ns, name, body) {
