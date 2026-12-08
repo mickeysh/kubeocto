@@ -18,6 +18,10 @@ import (
 func newMockSSEServer(coldDelay, warmDelay time.Duration) *httptest.Server {
 	var calls atomic.Int32
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
 		n := calls.Add(1)
 		if n == 1 && coldDelay > 0 {
 			time.Sleep(coldDelay)
@@ -55,6 +59,73 @@ func TestRunKVCacheTierBenchmark(t *testing.T) {
 	}
 	if res.AvgSpeedupFactor < 2.0 || res.AvgPrefillSavedPct < 50.0 {
 		t.Fatalf("expected speedup >= 2x and saved >= 50%%, got %+v", res)
+	}
+}
+
+func TestRunKVCacheDiskSpillEvictAndMetrics(t *testing.T) {
+	var evicted atomic.Bool
+	var evictCalls atomic.Int32
+	var diskHits, loadBytes, storeBytes atomic.Int64
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			fmt.Fprintf(w, "vllm:prompt_tokens_cached_by_source_total{model_name=\"m\",source=\"disk\"} %d\n", diskHits.Load())
+			fmt.Fprintf(w, "vllm:prompt_tokens_cached_by_source_total{model_name=\"m\",source=\"device\"} 0\n")
+			fmt.Fprintf(w, "vllm:prompt_tokens_cached_by_source_total{model_name=\"m\",source=\"host\"} 0\n")
+			fmt.Fprintf(w, "vllm:kv_offload_load_bytes_total{model_name=\"m\"} %d\n", loadBytes.Load())
+			fmt.Fprintf(w, "vllm:kv_offload_store_bytes_total{model_name=\"m\"} %d\n", storeBytes.Load())
+			return
+		}
+		if !evicted.Load() {
+			time.Sleep(40 * time.Millisecond)
+			storeBytes.Add(128 * 1024 * 1024)
+		} else {
+			time.Sleep(5 * time.Millisecond)
+			diskHits.Add(4096)
+			loadBytes.Add(128 * 1024 * 1024)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		// Exercise delta.reasoning (used by Qwen4 / vLLM reasoning parsers)
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking...\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	res, err := RunKVCacheWithEvict(
+		context.Background(),
+		TargetConfig{BaseURL: srv.URL, ModelID: "qwen4-35b-a3b"},
+		&v1alpha1.BenchmarkKVCacheSpec{
+			Enabled:           true,
+			TierLabel:         "vast-nfs",
+			EvictMode:         "pod-restart",
+			ColdSettleSeconds: 0,
+			ContextLengths:    []int{4096, 8192},
+			Repeats:           2,
+			Concurrency:       1,
+		},
+		func(ctx context.Context) error {
+			evictCalls.Add(1)
+			evicted.Store(true)
+			return nil
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("RunKVCacheWithEvict failed: %v", err)
+	}
+	if evictCalls.Load() != 1 {
+		t.Fatalf("expected evictFn to be called once, got %d", evictCalls.Load())
+	}
+	if res.EvictMode != "pod-restart" || res.VerifiedSource != "disk" {
+		t.Fatalf("expected evictMode=pod-restart and verifiedSource=disk, got %+v", res)
+	}
+	if res.TotalLoadBytes <= 0 || res.TotalStoreBytes <= 0 || len(res.Points) != 2 {
+		t.Fatalf("expected non-zero load/store bytes and 2 points, got %+v", res)
+	}
+	for _, pt := range res.Points {
+		if pt.VerifiedSource != "disk" || pt.DiskHitTokens == 0 || pt.LoadBytes == 0 {
+			t.Fatalf("expected verified disk hit on point, got %+v", pt)
+		}
 	}
 }
 

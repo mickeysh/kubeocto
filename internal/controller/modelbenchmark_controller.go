@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -422,11 +423,29 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 		}
 	}
 
-	// 6c. KV-Cache Tier Benchmark (v0.3.4)
+	// 6c. KV-Cache Tier Benchmark (v0.3.4+, with optional pod-restart eviction & /metrics source verification)
 	var kvCacheRes *v1alpha1.BenchmarkKVCacheResult
 	if runKVCache && !isCustomRunner {
+		var evictFn benchmark.KVCacheEvictFunc
+		if srv.Spec.Type == v1alpha1.ServerTypeKubernetes {
+			depName := ""
+			for _, st := range mdl.Status.Servers {
+				if (srvName == "" || st.Server == srvName) && st.DeploymentName != "" {
+					depName = st.DeploymentName
+					break
+				}
+			}
+			if depName == "" && srvName != "" {
+				depName = deploymentNameFor(&mdl, srvName)
+			}
+			if depName != "" {
+				evictFn = func(evCtx context.Context) error {
+					return r.restartModelPodAndWaitReady(evCtx, nn.Namespace, depName, target.BaseURL, target.AuthToken)
+				}
+			}
+		}
 		var err error
-		kvCacheRes, err = benchmark.RunKVCache(runCtx, target, bench.Spec.KVCache, func(step string, frac float64) {
+		kvCacheRes, err = benchmark.RunKVCacheWithEvict(runCtx, target, bench.Spec.KVCache, evictFn, func(step string, frac float64) {
 			updateProgress(10+int(frac*80), step, hw, perfRes, nil)
 		})
 		if err != nil {
@@ -1127,6 +1146,77 @@ func (r *ModelBenchmarkReconciler) readJobPodLogs(ctx context.Context, ns, jobNa
 		return "", err
 	}
 	return string(b), nil
+}
+
+// restartModelPodAndWaitReady deletes the active pod(s) of a managed model Deployment
+// to guarantee a full wipe of GPU HBM, CPU RAM, and Linux OS page cache (when mem-guard is used),
+// then waits for the replacement pod to become Ready and pass /health.
+func (r *ModelBenchmarkReconciler) restartModelPodAndWaitReady(ctx context.Context, ns, depName, baseURL, authToken string) error {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabels{"app": depName}); err != nil {
+		return fmt.Errorf("list pods for deployment %s: %w", depName, err)
+	}
+	oldUIDs := make(map[types.UID]struct{}, len(pods.Items))
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		oldUIDs[p.UID] = struct{}{}
+		if err := r.Delete(ctx, p); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete pod %s: %w", p.Name, err)
+		}
+	}
+
+	httpCli := &http.Client{Timeout: 5 * time.Second}
+	healthURL := strings.TrimRight(baseURL, "/") + "/health"
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for restarted pod of %s: %w", depName, ctx.Err())
+		case <-ticker.C:
+			var cur corev1.PodList
+			if err := r.List(ctx, &cur, client.InNamespace(ns), client.MatchingLabels{"app": depName}); err != nil {
+				continue
+			}
+			newReady := false
+			for i := range cur.Items {
+				p := &cur.Items[i]
+				if _, isOld := oldUIDs[p.UID]; isOld {
+					continue
+				}
+				if p.DeletionTimestamp != nil || p.Status.Phase != corev1.PodRunning {
+					continue
+				}
+				for _, c := range p.Status.Conditions {
+					if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+						newReady = true
+						break
+					}
+				}
+				if newReady {
+					break
+				}
+			}
+			if !newReady {
+				continue
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+			if err != nil {
+				continue
+			}
+			if authToken != "" {
+				req.Header.Set("Authorization", "Bearer "+authToken)
+			}
+			resp, err := httpCli.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					return nil
+				}
+			}
+		}
+	}
 }
 
 func (r *ModelBenchmarkReconciler) SetupWithManager(mgr ctrl.Manager) error {

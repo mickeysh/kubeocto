@@ -263,18 +263,40 @@
         </div>
       </div>` : "";
 
+    const fmtBytes = (n) => {
+      if (!n || n <= 0) return "";
+      if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+      return `${(n / 1048576).toFixed(0)} MB`;
+    };
+    const srcBadge = (src, evict) => {
+      const parts = [];
+      if (src) {
+        const col = src === "disk" ? "var(--success)" : src === "host" ? "var(--teal)" : "var(--muted)";
+        parts.push(`<span class="badge" style="font-size:10px;padding:1px 6px;color:${col};border:1px solid ${col};background:transparent;">src: ${esc(src)}</span>`);
+      }
+      if (evict && evict !== "none") {
+        parts.push(`<span class="badge" style="font-size:10px;padding:1px 6px;color:var(--orange);border:1px solid var(--orange);background:transparent;">${esc(evict)}</span>`);
+      }
+      return parts.join(" ");
+    };
+
     const matrixHtml = `
       <div class="card">
         <div style="padding:12px 16px; border-bottom:1px solid var(--border);">
           <strong style="font-size:14px;">Context-by-Context KV-Cache Breakdown</strong>
-          <div class="muted" style="font-size:12px;">Green highlights the fastest warm TTFT and highest speedup per context length.</div>
+          <div class="muted" style="font-size:12px;">Green highlights the fastest warm TTFT and highest speedup per context length. Verified source badges confirm whether hits came from disk, host RAM, or GPU HBM.</div>
         </div>
         <div class="table-wrap">
           <table class="mono" style="font-size:12px;">
             <thead>
               <tr>
                 <th>Context</th>
-                ${sel.map(b => `<th><div>${esc(b.status?.kvCache?.tierLabel || "kv-cache")}</div><div class="muted" style="font-weight:400;">${esc(b.spec?.modelRef || "")} · ${esc(b.status?.hardware?.server || "")}</div></th>`).join("")}
+                ${sel.map(b => {
+                  const kv = b.status?.kvCache || {};
+                  const badges = srcBadge(kv.verifiedSource, kv.evictMode || b.spec?.kvCache?.evictMode);
+                  const loaded = fmtBytes(kv.totalLoadBytes);
+                  return `<th><div>${esc(kv.tierLabel || "kv-cache")} ${badges}</div><div class="muted" style="font-weight:400;">${esc(b.spec?.modelRef || "")} · ${esc(b.status?.hardware?.server || "")}${loaded ? ` · ${loaded} loaded` : ""}</div></th>`;
+                }).join("")}
               </tr>
             </thead>
             <tbody>
@@ -287,9 +309,10 @@
                     const pt = (b.status?.kvCache?.points || []).find(p => p.contextTokens === ctx);
                     if (!pt) return `<td class="muted">—</td>`;
                     const isBest = bestWarm > 0 && pt.warmTTFTMs === bestWarm;
+                    const srcInfo = pt.verifiedSource ? ` · ${esc(pt.verifiedSource)}${pt.loadBytes > 0 ? ` (${fmtBytes(pt.loadBytes)})` : ""}` : "";
                     return `<td class="${isBest ? "winner-cell" : ""}">
                       <div style="font-weight:${isBest ? 700 : 500};color:${isBest ? "var(--success)" : "inherit"};">${Math.round(pt.warmTTFTMs || 0).toLocaleString()} ms <span style="color:var(--teal);">(${(pt.speedupFactor || 0).toFixed(1)}x)</span></div>
-                      <div class="muted" style="font-size:10.5px;">cold ${Math.round(pt.coldTTFTMs || 0).toLocaleString()} ms · ${Math.round(pt.retrievalTokPerSec || 0).toLocaleString()} t/s</div>
+                      <div class="muted" style="font-size:10.5px;">cold ${Math.round(pt.coldTTFTMs || 0).toLocaleString()} ms · ${Math.round(pt.retrievalTokPerSec || 0).toLocaleString()} t/s${srcInfo}</div>
                     </td>`;
                   }).join("")}
                 </tr>`;

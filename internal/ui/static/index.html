@@ -993,7 +993,7 @@
         </div>
         <div id="bmKVCacheBox" class="card hidden" style="padding:12px; display:flex; flex-direction:column; gap:10px; border-color:var(--teal);">
           <strong style="font-size:12px; color:var(--teal);">KV-Cache Tier Benchmark (Cold Prefill vs Warm Shared-Prefix Retrieval)</strong>
-          <div class="grid-3">
+          <div class="grid-2">
             <div class="field"><label>Storage / Cache Tier</label>
               <select id="bmKvTier" class="input mono">
                 <option value="gpu-prefix">gpu-prefix</option>
@@ -1002,6 +1002,15 @@
                 <option value="shared-nfs">shared-nfs</option>
               </select>
             </div>
+            <div class="field"><label>Eviction Mode (True Disk Spill)</label>
+              <select id="bmKvEvict" class="input mono">
+                <option value="none">none (GPU HBM prefix cache)</option>
+                <option value="pod-restart">pod-restart (wipe HBM/RAM → disk)</option>
+                <option value="reset-api">reset-api (POST /reset_prefix_cache)</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-2">
             <div class="field"><label>Context Lengths</label><input id="bmKvCtx" class="input mono" value="8192,16384,32768" /></div>
             <div class="field"><label>Warm Repeats</label><input id="bmKvRep" class="input mono" type="number" min="1" max="10" value="3" /></div>
           </div>
@@ -3477,6 +3486,7 @@
       const kvCache = suite === "kv-cache" ? {
         enabled: true,
         tierLabel: $("bmKvTier")?.value || "local-nvme",
+        evictMode: $("bmKvEvict")?.value || "none",
         contextLengths: ($("bmKvCtx")?.value || "8192,16384,32768").split(",").map(x => Number(x.trim())).filter(n => n > 0),
         repeats: Number($("bmKvRep")?.value) || 3,
       } : undefined;

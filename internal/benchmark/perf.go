@@ -325,6 +325,7 @@ func runStreamingChatOpts(ctx context.Context, cli *http.Client, target TargetCo
 				Delta struct {
 					Content          string `json:"content"`
 					ReasoningContent string `json:"reasoning_content"`
+					Reasoning        string `json:"reasoning"`
 				} `json:"delta"`
 			} `json:"choices"`
 			Usage *struct {
@@ -338,7 +339,7 @@ func runStreamingChatOpts(ctx context.Context, cli *http.Client, target TargetCo
 			usageCompletion = chunk.Usage.CompletionTokens
 		}
 		if len(chunk.Choices) > 0 {
-			txt := chunk.Choices[0].Delta.Content + chunk.Choices[0].Delta.ReasoningContent
+			txt := chunk.Choices[0].Delta.Content + chunk.Choices[0].Delta.ReasoningContent + chunk.Choices[0].Delta.Reasoning
 			if txt != "" {
 				if firstTokenAt.IsZero() {
 					firstTokenAt = time.Now()

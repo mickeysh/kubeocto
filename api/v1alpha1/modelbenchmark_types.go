@@ -117,22 +117,38 @@ type BenchmarkKVCacheSpec struct {
 	Repeats            int    `json:"repeats,omitempty"`            // warm replays per context length (default: 3)
 	Concurrency        int    `json:"concurrency,omitempty"`        // concurrent warm replays (default: 1)
 	ReservedOutputToks int    `json:"reservedOutputTokens,omitempty"` // default: 64
+	// EvictMode controls cache eviction between cold prefills and warm replays:
+	// "none" (default: immediate GPU prefix cache test), "pod-restart" (restart target K8s pod to wipe
+	// GPU HBM, CPU RAM, and OS page cache for true disk-spill testing), or "reset-api" (POST /reset_prefix_cache).
+	EvictMode         string `json:"evictMode,omitempty"`
+	ColdSettleSeconds int    `json:"coldSettleSeconds,omitempty"` // settle wait after cold prefills before eviction (default: 3 when evictMode != none)
 }
 
 // BenchmarkKVCachePoint holds cold vs warm KV-cache metrics at a single context length.
 type BenchmarkKVCachePoint struct {
-	ContextTokens        int     `json:"contextTokens"`
-	ColdTTFTMs           float64 `json:"coldTTFTMs"`
-	WarmTTFTMs           float64 `json:"warmTTFTMs"`
-	SpeedupFactor        float64 `json:"speedupFactor"`
-	PrefillSavedPct      float64 `json:"prefillSavedPct"`
-	RetrievalTokPerSec   float64 `json:"retrievalTokPerSec"`
-	EstimatedHitRatePct  float64 `json:"estimatedHitRatePct"`
+	ContextTokens       int     `json:"contextTokens"`
+	ColdTTFTMs          float64 `json:"coldTTFTMs"`
+	WarmTTFTMs          float64 `json:"warmTTFTMs"`
+	SpeedupFactor       float64 `json:"speedupFactor"`
+	PrefillSavedPct     float64 `json:"prefillSavedPct"`
+	RetrievalTokPerSec  float64 `json:"retrievalTokPerSec"`
+	EstimatedHitRatePct float64 `json:"estimatedHitRatePct"`
+	// VerifiedSource reports the dominant cache tier observed via vLLM /metrics ("disk", "host", "device", "mixed").
+	VerifiedSource  string `json:"verifiedSource,omitempty"`
+	DiskHitTokens   int64  `json:"diskHitTokens,omitempty"`
+	HostHitTokens   int64  `json:"hostHitTokens,omitempty"`
+	DeviceHitTokens int64  `json:"deviceHitTokens,omitempty"`
+	LoadBytes       int64  `json:"loadBytes,omitempty"`
+	StoreBytes      int64  `json:"storeBytes,omitempty"`
 }
 
 // BenchmarkKVCacheResult aggregates KV-cache tier benchmark results.
 type BenchmarkKVCacheResult struct {
 	TierLabel            string                  `json:"tierLabel,omitempty"`
+	EvictMode            string                  `json:"evictMode,omitempty"`
+	VerifiedSource       string                  `json:"verifiedSource,omitempty"`
+	TotalLoadBytes       int64                   `json:"totalLoadBytes,omitempty"`
+	TotalStoreBytes      int64                   `json:"totalStoreBytes,omitempty"`
 	AvgSpeedupFactor     float64                 `json:"avgSpeedupFactor"`
 	AvgPrefillSavedPct   float64                 `json:"avgPrefillSavedPct"`
 	PeakRetrievalTokPerS float64                 `json:"peakRetrievalTokPerSec"`
