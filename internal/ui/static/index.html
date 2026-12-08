@@ -658,28 +658,22 @@
   <div id="bulkExportModalWrap" class="modal-wrap">
     <div class="card modal" style="max-width:780px;">
       <div class="modal-head">
-        <div style="display:flex; align-items:center; gap:10px;"><img src="/icon-color.png" alt="" style="width:26px; height:26px;" /><strong>Export Standalone Kubernetes YAML (Multi-Model)</strong></div>
+        <div style="display:flex; align-items:center; gap:10px;"><img src="/icon-color.png" alt="" style="width:26px; height:26px;" /><strong>Export Standalone Kubernetes YAML</strong></div>
         <button onclick="closeBulkExportModal()" class="btn btn-ghost btn-sm">✕</button>
       </div>
       <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-        <div class="muted" style="font-size:12px;">Select one or more Kubernetes-backed Models to export as standard <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> YAML (shared PVCs are automatically deduplicated; no KubeOcto CRD required).</div>
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-          <div style="display:flex; gap:6px;">
-            <button class="btn btn-ghost btn-sm" onclick="toggleBulkExportAll(true)">Select All</button>
-            <button class="btn btn-ghost btn-sm" onclick="toggleBulkExportAll(false)">Clear</button>
-          </div>
-          <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted);">
-            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPortable" type="checkbox" onchange="refreshBulkExportYaml()" /> Portable (strip node pinning)</label>
-            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPVC" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include PVCs</label>
-            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpSvc" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include Services</label>
-          </div>
+        <div class="muted" style="font-size:12px;">Standard Kubernetes <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> YAML for the selected models (shared PVCs are automatically deduplicated; no KubeOcto CRD required).</div>
+        <div id="bulkExportModelList" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;"></div>
+        <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted);">
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPortable" type="checkbox" onchange="refreshBulkExportYaml()" /> Portable (strip node pinning)</label>
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPVC" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include PVCs</label>
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpSvc" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include Services</label>
         </div>
-        <div id="bulkExportModelList" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:6px; max-height:150px; overflow-y:auto; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-alt);"></div>
-        <textarea id="bulkExportYamlBox" rows="15" class="yaml mono" readonly placeholder="Select at least one Kubernetes model to generate standalone YAML..."></textarea>
+        <textarea id="bulkExportYamlBox" rows="17" class="yaml mono" readonly placeholder="Generating standalone Kubernetes YAML..."></textarea>
       </div>
       <div class="modal-foot">
         <button class="btn btn-ghost" onclick="closeBulkExportModal()">Close</button>
-        <button class="btn btn-ghost" onclick="navigator.clipboard?.writeText($('bulkExportYamlBox').value);toast('Copied multi-model K8s YAML')">Copy YAML</button>
+        <button class="btn btn-ghost" onclick="navigator.clipboard?.writeText($('bulkExportYamlBox').value);toast('Copied standalone K8s YAML')">Copy YAML</button>
         <button class="btn btn-teal" onclick="downloadBulkExportYaml()">Download .yaml</button>
       </div>
     </div>
@@ -2259,21 +2253,21 @@
     }
 
     function openBulkExportModal(preselectedSet) {
-      const k8sModels = (state.models || []).filter(m => m.spec?.engine !== "omlx" && m.spec?.kubernetes?.template?.spec?.containers?.length);
+      const selSet = preselectedSet && preselectedSet.size > 0 ? preselectedSet : (state.selectedModels || new Set());
+      const selectedK8s = (state.models || []).filter(m =>
+        selSet.has(`${m.metadata.namespace}/${m.metadata.name}`) &&
+        m.spec?.engine !== "omlx" &&
+        m.spec?.kubernetes?.template?.spec?.containers?.length
+      );
+      state.bulkExportRefs = selectedK8s.map(m => `${m.metadata.namespace}/${m.metadata.name}`);
       const listEl = $("bulkExportModelList");
-      const hasPre = preselectedSet && preselectedSet.size > 0;
-      if (!k8sModels.length) {
-        listEl.innerHTML = `<div class="muted" style="font-size:12px;">No Kubernetes-backed models available to export.</div>`;
+      if (!selectedK8s.length) {
+        listEl.innerHTML = `<div class="muted" style="font-size:12px;">No Kubernetes-backed models selected.</div>`;
         $("bulkExportYamlBox").value = "";
       } else {
-        listEl.innerHTML = k8sModels.map(m => {
-          const ref = `${m.metadata.namespace}/${m.metadata.name}`;
-          const checked = hasPre ? preselectedSet.has(ref) : true;
-          return `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; padding:3px 4px;">
-            <input type="checkbox" class="bulk-exp-cb" value="${esc(ref)}" ${checked ? "checked" : ""} onchange="refreshBulkExportYaml()" />
-            <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(ref)}">${esc(m.metadata.name)}</span>
-          </label>`;
-        }).join("");
+        listEl.innerHTML = selectedK8s.map(m =>
+          `<span class="tag mono" style="background:var(--teal-soft); color:var(--teal); font-size:12px; padding:4px 9px;" title="${esc(m.metadata.namespace)}/${esc(m.metadata.name)}">${esc(m.metadata.name)}</span>`
+        ).join("");
         refreshBulkExportYaml();
       }
       $("bulkExportModalWrap").classList.add("open");
@@ -2283,16 +2277,11 @@
       $("bulkExportModalWrap").classList.remove("open");
     }
 
-    function toggleBulkExportAll(checked) {
-      document.querySelectorAll(".bulk-exp-cb").forEach(cb => { cb.checked = checked; });
-      refreshBulkExportYaml();
-    }
-
     async function refreshBulkExportYaml() {
-      const selected = Array.from(document.querySelectorAll(".bulk-exp-cb:checked")).map(cb => cb.value);
+      const selected = state.bulkExportRefs || [];
       const box = $("bulkExportYamlBox");
       if (!selected.length) {
-        box.value = "# Select one or more models above to preview standalone Kubernetes YAML.";
+        box.value = "# No Kubernetes-backed models selected.";
         return;
       }
       box.value = "# Generating standalone Kubernetes YAML...";
@@ -2309,9 +2298,9 @@
 
     function downloadBulkExportYaml() {
       const yml = $("bulkExportYamlBox")?.value || "";
-      const selected = Array.from(document.querySelectorAll(".bulk-exp-cb:checked")).map(cb => cb.value);
-      if (!selected.length || !yml || yml.startsWith("# Select") || yml.startsWith("# Export failed")) {
-        toast("Select at least one model to export");
+      const selected = state.bulkExportRefs || [];
+      if (!selected.length || !yml || yml.startsWith("# No ") || yml.startsWith("# Export failed")) {
+        toast("No models selected to export");
         return;
       }
       const filename = selected.length === 1
