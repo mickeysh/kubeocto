@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/models", s.handleCreateModel)
 	mux.HandleFunc("POST /api/v1/models/preview-yaml", s.handlePreviewModelYAML)
 	mux.HandleFunc("POST /api/v1/models/parse-yaml", s.handleParseModelYAML)
+	mux.HandleFunc("GET /api/v1/models/export-k8s", s.handleExportModelsK8s)
 	mux.HandleFunc("POST /api/v1/models/export-k8s", s.handleExportRawModelK8s)
 	mux.HandleFunc("POST /api/v1/models/yaml", s.handleCreateModelYAML)
 	mux.HandleFunc("POST /api/v1/models/preflight", s.handleModelPreFlight)

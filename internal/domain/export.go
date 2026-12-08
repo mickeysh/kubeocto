@@ -18,18 +18,22 @@ import (
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 )
 
-// ExportOptions controls how a KubeOcto Model CR is rendered into standalone
-// Kubernetes manifests (Deployment, Service, optional KV-offload PVC) that can
-// be applied on any cluster without KubeOcto installed.
+// ExportOptions controls how one or more KubeOcto Model CRs are rendered into
+// standalone Kubernetes manifests (PersistentVolumeClaim, Deployment, Service)
+// that can be applied on any cluster without KubeOcto installed.
 type ExportOptions struct {
 	// Portable strips node-specific hostname pinning (kubernetes.io/hostname)
 	// and collapses multi-server Deployments into a single portable Deployment
 	// named after the Model.
 	Portable bool
-	// IncludeService emits a standard v1 Service alongside the Deployment(s).
+	// IncludeService emits a standard v1 Service alongside each Model's Deployment(s).
 	IncludeService bool
-	// IncludeKVOffloadPVC emits PersistentVolumeClaim manifest(s) when
-	// spec.kvOffload.enabled is true.
+	// IncludePVCs emits connected PersistentVolumeClaim manifests (ModelCache PVCs,
+	// explicit template volume PVCs when supplied, and KV-offload PVCs), deduplicated
+	// across exported models.
+	IncludePVCs bool
+	// IncludeKVOffloadPVC is a legacy alias for IncludePVCs (if explicitly false when
+	// IncludePVCs is true, KV-offload PVCs are omitted).
 	IncludeKVOffloadPVC bool
 	// Namespace optionally overrides metadata.namespace in all exported resources.
 	Namespace string
@@ -40,6 +44,7 @@ func DefaultExportOptions() ExportOptions {
 	return ExportOptions{
 		Portable:            false,
 		IncludeService:      true,
+		IncludePVCs:         true,
 		IncludeKVOffloadPVC: true,
 	}
 }
@@ -335,127 +340,259 @@ func ApplyProvenanceToPodSpec(spec *corev1.PodSpec, engine string, prov *v1alpha
 	}
 }
 
-// ExportStandaloneYAML renders a KubeOcto Model CR (plus optional ModelServers and ModelCache)
-// into standard multi-document Kubernetes YAML (apps/v1 Deployment + v1 Service + optional v1 PVC)
+// ExportStandaloneYAML renders a single KubeOcto Model CR (plus optional ModelServers and ModelCache)
+// into standard multi-document Kubernetes YAML (v1 PVC + apps/v1 Deployment + v1 Service)
 // that can be applied directly on any cluster without KubeOcto installed.
 func ExportStandaloneYAML(model *v1alpha1.Model, servers map[string]*v1alpha1.ModelServer, mc *v1alpha1.ModelCache, opts ExportOptions) ([]byte, error) {
 	if model == nil {
 		return nil, fmt.Errorf("model is required")
 	}
-	if model.Spec.Kubernetes == nil || len(model.Spec.Kubernetes.Template.Spec.Containers) == 0 {
-		return nil, fmt.Errorf("model %q has no spec.kubernetes pod template (engine=%q cannot be exported as a Kubernetes Deployment)", model.Name, model.Spec.Engine)
-	}
-
-	ns := strings.TrimSpace(opts.Namespace)
-	if ns == "" {
-		ns = model.Namespace
-	}
-	if ns == "" {
-		ns = "default"
-	}
-
-	// If cacheRef is set on the Model but no ModelCache object was supplied, synthesize
-	// a minimal ModelCache pointing to the PVC of the same name so the volume mount and
-	// HF/kernel env vars are still emitted in the standalone manifest.
-	effectiveMC := mc
-	if effectiveMC == nil && model.Spec.CacheRef != nil && strings.TrimSpace(model.Spec.CacheRef.Name) != "" {
-		effectiveMC = &v1alpha1.ModelCache{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      strings.TrimSpace(model.Spec.CacheRef.Name),
-				Namespace: ns,
-			},
+	caches := map[string]*v1alpha1.ModelCache{}
+	if mc != nil && mc.Name != "" {
+		caches[mc.Name] = mc
+		if mc.Namespace != "" {
+			caches[mc.Namespace+"/"+mc.Name] = mc
 		}
 	}
+	return ExportModelsStandaloneYAML([]*v1alpha1.Model{model}, servers, caches, nil, opts)
+}
 
-	// Determine target deployment targets (either single portable deployment or one per serverRef).
-	type target struct {
-		depName    string
-		serverName string
-		server     *v1alpha1.ModelServer
+// ExportModelsStandaloneYAML renders one or more KubeOcto Model CRs (plus optional ModelServers,
+// ModelCaches, and live PersistentVolumeClaims) into a single clean multi-document Kubernetes YAML.
+// Shared PVCs referenced across multiple Models are automatically deduplicated.
+func ExportModelsStandaloneYAML(
+	models []*v1alpha1.Model,
+	servers map[string]*v1alpha1.ModelServer,
+	caches map[string]*v1alpha1.ModelCache,
+	pvcs map[string]*corev1.PersistentVolumeClaim,
+	opts ExportOptions,
+) ([]byte, error) {
+	if len(models) == 0 {
+		return nil, fmt.Errorf("at least one model is required")
 	}
 
-	var targets []target
-	if opts.Portable || len(model.Spec.ServerRefs) == 0 {
-		// In portable mode, still inherit non-node-specific defaults (runtimeClassName, hostNetwork)
-		// from the first matching Kubernetes ModelServer if available.
-		var firstSrv *v1alpha1.ModelServer
-		for _, ref := range model.Spec.ServerRefs {
-			if s, ok := servers[ref]; ok && s != nil && s.Spec.Type == v1alpha1.ServerTypeKubernetes {
-				firstSrv = s
-				break
+	lookupServer := func(ns, name string) *v1alpha1.ModelServer {
+		if servers == nil {
+			return nil
+		}
+		if s, ok := servers[ns+"/"+name]; ok && s != nil {
+			return s
+		}
+		return servers[name]
+	}
+	lookupCache := func(ns, name string) *v1alpha1.ModelCache {
+		if caches == nil {
+			return nil
+		}
+		if c, ok := caches[ns+"/"+name]; ok && c != nil {
+			return c
+		}
+		return caches[name]
+	}
+	lookupPVC := func(ns, name string) *corev1.PersistentVolumeClaim {
+		if pvcs == nil {
+			return nil
+		}
+		if p, ok := pvcs[ns+"/"+name]; ok && p != nil {
+			return p
+		}
+		return pvcs[name]
+	}
+
+	var pvcDocs [][]byte
+	var workloadDocs [][]byte
+	seenPVCs := map[string]bool{}
+	var exportedModelNames []string
+
+	emitPVC := func(pvc corev1.PersistentVolumeClaim) error {
+		key := pvc.Namespace + "/" + pvc.Name
+		if seenPVCs[key] {
+			return nil
+		}
+		seenPVCs[key] = true
+		b, err := marshalCleanK8sObject(pvc)
+		if err != nil {
+			return err
+		}
+		pvcDocs = append(pvcDocs, b)
+		return nil
+	}
+
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		if model.Spec.Kubernetes == nil || len(model.Spec.Kubernetes.Template.Spec.Containers) == 0 {
+			if len(models) == 1 {
+				return nil, fmt.Errorf("model %q has no spec.kubernetes pod template (engine=%q cannot be exported as a Kubernetes Deployment)", model.Name, model.Spec.Engine)
+			}
+			continue
+		}
+
+		origNS := model.Namespace
+		if origNS == "" {
+			origNS = "default"
+		}
+		ns := strings.TrimSpace(opts.Namespace)
+		if ns == "" {
+			ns = origNS
+		}
+
+		// Resolve ModelCache (if cacheRef is set).
+		var effectiveMC *v1alpha1.ModelCache
+		if model.Spec.CacheRef != nil && strings.TrimSpace(model.Spec.CacheRef.Name) != "" {
+			refName := strings.TrimSpace(model.Spec.CacheRef.Name)
+			effectiveMC = lookupCache(origNS, refName)
+			if effectiveMC == nil {
+				effectiveMC = &v1alpha1.ModelCache{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      refName,
+						Namespace: ns,
+					},
+				}
 			}
 		}
-		targets = []target{{depName: model.Name, server: firstSrv}}
-	} else {
-		for _, ref := range model.Spec.ServerRefs {
-			srv := servers[ref]
-			if srv != nil && srv.Spec.Type != "" && srv.Spec.Type != v1alpha1.ServerTypeKubernetes {
+
+		// Determine deployment targets (single portable deployment or one per Kubernetes serverRef).
+		type target struct {
+			depName    string
+			serverName string
+			server     *v1alpha1.ModelServer
+		}
+		var targets []target
+		if opts.Portable || len(model.Spec.ServerRefs) == 0 {
+			var firstSrv *v1alpha1.ModelServer
+			for _, ref := range model.Spec.ServerRefs {
+				if s := lookupServer(origNS, ref); s != nil && (s.Spec.Type == "" || s.Spec.Type == v1alpha1.ServerTypeKubernetes) {
+					firstSrv = s
+					break
+				}
+			}
+			targets = []target{{depName: model.Name, server: firstSrv}}
+		} else {
+			for _, ref := range model.Spec.ServerRefs {
+				srv := lookupServer(origNS, ref)
+				if srv != nil && srv.Spec.Type != "" && srv.Spec.Type != v1alpha1.ServerTypeKubernetes {
+					continue
+				}
+				depName := fmt.Sprintf("%s-%s", model.Name, ref)
+				if model.Spec.Kubernetes.DeploymentNames != nil {
+					if override, ok := model.Spec.Kubernetes.DeploymentNames[ref]; ok && strings.TrimSpace(override) != "" {
+						depName = strings.TrimSpace(override)
+					}
+				}
+				targets = append(targets, target{depName: depName, serverName: ref, server: srv})
+			}
+			if len(targets) == 0 {
+				if len(models) == 1 {
+					return nil, fmt.Errorf("model %q has no Kubernetes serverRefs to export", model.Name)
+				}
 				continue
 			}
-			depName := fmt.Sprintf("%s-%s", model.Name, ref)
-			if model.Spec.Kubernetes.DeploymentNames != nil {
-				if override, ok := model.Spec.Kubernetes.DeploymentNames[ref]; ok && strings.TrimSpace(override) != "" {
-					depName = strings.TrimSpace(override)
+		}
+
+		// Emit connected PVCs (ModelCache PVC + any explicit template volume PVCs).
+		if opts.IncludePVCs {
+			if effectiveMC != nil && model.Spec.CacheRef != nil {
+				cachePVCName := effectiveMC.Status.PVCName
+				if cachePVCName == "" {
+					if effectiveMC.Spec.Storage.ExistingPVC != "" {
+						cachePVCName = effectiveMC.Spec.Storage.ExistingPVC
+					} else {
+						cachePVCName = effectiveMC.Name
+					}
+				}
+				if livePVC := lookupPVC(origNS, cachePVCName); livePVC != nil {
+					if err := emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
+						return nil, err
+					}
+				} else if synth, ok := buildStandaloneCachePVC(ns, cachePVCName, effectiveMC); ok {
+					if err := emitPVC(synth); err != nil {
+						return nil, err
+					}
 				}
 			}
-			targets = append(targets, target{depName: depName, serverName: ref, server: srv})
-		}
-		if len(targets) == 0 {
-			return nil, fmt.Errorf("model %q has no Kubernetes serverRefs to export", model.Name)
-		}
-	}
-
-	replicas := int32(1)
-	if model.Spec.Replicas != nil {
-		replicas = *model.Spec.Replicas
-	}
-
-	multiServer := len(targets) > 1
-	var docs [][]byte
-	var exportedDeps []appsv1.Deployment
-
-	for _, t := range targets {
-		kvPVCName := ""
-		if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
-			if t.serverName != "" {
-				kvPVCName = fmt.Sprintf("%s-%s-kv", model.Name, t.serverName)
-			} else {
-				kvPVCName = fmt.Sprintf("%s-kv", model.Name)
-			}
-			if opts.IncludeKVOffloadPVC {
-				pvc := buildStandaloneKVOffloadPVC(ns, kvPVCName, model.Name, model.Spec.KVOffload)
-				b, err := marshalCleanK8sObject(pvc)
-				if err != nil {
-					return nil, err
+			for _, vol := range model.Spec.Kubernetes.Template.Spec.Volumes {
+				if vol.PersistentVolumeClaim != nil && strings.TrimSpace(vol.PersistentVolumeClaim.ClaimName) != "" {
+					claim := strings.TrimSpace(vol.PersistentVolumeClaim.ClaimName)
+					if livePVC := lookupPVC(origNS, claim); livePVC != nil {
+						if err := emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
+							return nil, err
+						}
+					}
 				}
-				docs = append(docs, b)
 			}
 		}
 
-		dep := buildStandaloneDeployment(model, ns, t.depName, t.server, replicas, effectiveMC, len(targets), kvPVCName, opts.Portable, multiServer)
-		exportedDeps = append(exportedDeps, dep)
-		b, err := marshalCleanK8sObject(dep)
-		if err != nil {
-			return nil, err
+		replicas := int32(1)
+		if model.Spec.Replicas != nil {
+			replicas = *model.Spec.Replicas
 		}
-		docs = append(docs, b)
+
+		multiServer := len(targets) > 1
+		var exportedDeps []appsv1.Deployment
+
+		for _, t := range targets {
+			kvPVCName := ""
+			if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
+				if t.serverName != "" {
+					kvPVCName = fmt.Sprintf("%s-%s-kv", model.Name, t.serverName)
+				} else {
+					kvPVCName = fmt.Sprintf("%s-kv", model.Name)
+				}
+				if opts.IncludePVCs && opts.IncludeKVOffloadPVC {
+					if livePVC := lookupPVC(origNS, kvPVCName); livePVC != nil {
+						if err := emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
+							return nil, err
+						}
+					} else {
+						pvc := buildStandaloneKVOffloadPVC(ns, kvPVCName, model.Name, model.Spec.KVOffload)
+						if err := emitPVC(pvc); err != nil {
+							return nil, err
+						}
+					}
+				}
+			}
+
+			dep := buildStandaloneDeployment(model, ns, t.depName, t.server, replicas, effectiveMC, len(targets), kvPVCName, opts.Portable, multiServer)
+			exportedDeps = append(exportedDeps, dep)
+			b, err := marshalCleanK8sObject(dep)
+			if err != nil {
+				return nil, err
+			}
+			workloadDocs = append(workloadDocs, b)
+		}
+
+		if opts.IncludeService {
+			svc := buildStandaloneService(model, ns, exportedDeps, multiServer)
+			b, err := marshalCleanK8sObject(svc)
+			if err != nil {
+				return nil, err
+			}
+			workloadDocs = append(workloadDocs, b)
+		}
+
+		exportedModelNames = append(exportedModelNames, ns+"/"+model.Name)
 	}
 
-	if opts.IncludeService {
-		svc := buildStandaloneService(model, ns, exportedDeps, multiServer)
-		b, err := marshalCleanK8sObject(svc)
-		if err != nil {
-			return nil, err
-		}
-		docs = append(docs, b)
+	if len(exportedModelNames) == 0 {
+		return nil, fmt.Errorf("no Kubernetes-backed models found to export")
 	}
+
+	docs := make([][]byte, 0, len(pvcDocs)+len(workloadDocs))
+	docs = append(docs, pvcDocs...)
+	docs = append(docs, workloadDocs...)
 
 	var out bytes.Buffer
 	modeLabel := "cluster-pinned"
 	if opts.Portable {
 		modeLabel = "portable"
 	}
-	fmt.Fprintf(&out, "# Exported from KubeOcto Model %s/%s (%s)\n", ns, model.Name, modeLabel)
+	if len(exportedModelNames) == 1 {
+		fmt.Fprintf(&out, "# Exported from KubeOcto Model %s (%s)\n", exportedModelNames[0], modeLabel)
+	} else {
+		fmt.Fprintf(&out, "# Exported from %d KubeOcto Models (%s): %s\n", len(exportedModelNames), modeLabel, strings.Join(exportedModelNames, ", "))
+	}
 	out.WriteString("# Standalone Kubernetes manifests — apply with `kubectl apply -f` on any cluster (no KubeOcto required).\n")
 	for i, d := range docs {
 		if i > 0 {
@@ -466,14 +603,15 @@ func ExportStandaloneYAML(model *v1alpha1.Model, servers map[string]*v1alpha1.Mo
 	return out.Bytes(), nil
 }
 
-// ParseAndExportYAML parses a single- or multi-document YAML containing a KubeOcto Model
-// (and optionally accompanying ModelServer and ModelCache documents) and exports standalone
-// Kubernetes Deployment + Service YAML.
+// ParseAndExportYAML parses a single- or multi-document YAML containing one or more KubeOcto Models
+// (and optionally accompanying ModelServer, ModelCache, and PersistentVolumeClaim documents) and
+// exports standalone Kubernetes PVC + Deployment + Service YAML.
 func ParseAndExportYAML(raw []byte, opts ExportOptions) ([]byte, error) {
 	chunks := splitYAMLDocuments(raw)
-	var model *v1alpha1.Model
+	var models []*v1alpha1.Model
 	servers := map[string]*v1alpha1.ModelServer{}
 	caches := map[string]*v1alpha1.ModelCache{}
+	pvcs := map[string]*corev1.PersistentVolumeClaim{}
 
 	for _, chunk := range chunks {
 		trimmed := bytes.TrimSpace(chunk)
@@ -492,14 +630,18 @@ func ParseAndExportYAML(raw []byte, opts ExportOptions) ([]byte, error) {
 			if err := sigyaml.Unmarshal(trimmed, &m); err != nil {
 				return nil, fmt.Errorf("invalid Model YAML: %w", err)
 			}
-			model = &m
+			models = append(models, &m)
 		case "ModelServer":
 			var s v1alpha1.ModelServer
 			if err := sigyaml.Unmarshal(trimmed, &s); err != nil {
 				return nil, fmt.Errorf("invalid ModelServer YAML: %w", err)
 			}
 			if s.Name != "" {
-				servers[s.Name] = &s
+				cp := s
+				servers[s.Name] = &cp
+				if s.Namespace != "" {
+					servers[s.Namespace+"/"+s.Name] = &cp
+				}
 			}
 		case "ModelCache":
 			var c v1alpha1.ModelCache
@@ -507,18 +649,30 @@ func ParseAndExportYAML(raw []byte, opts ExportOptions) ([]byte, error) {
 				return nil, fmt.Errorf("invalid ModelCache YAML: %w", err)
 			}
 			if c.Name != "" {
-				caches[c.Name] = &c
+				cp := c
+				caches[c.Name] = &cp
+				if c.Namespace != "" {
+					caches[c.Namespace+"/"+c.Name] = &cp
+				}
+			}
+		case "PersistentVolumeClaim":
+			var p corev1.PersistentVolumeClaim
+			if err := sigyaml.Unmarshal(trimmed, &p); err != nil {
+				return nil, fmt.Errorf("invalid PersistentVolumeClaim YAML: %w", err)
+			}
+			if p.Name != "" {
+				cp := p
+				pvcs[p.Name] = &cp
+				if p.Namespace != "" {
+					pvcs[p.Namespace+"/"+p.Name] = &cp
+				}
 			}
 		}
 	}
-	if model == nil {
+	if len(models) == 0 {
 		return nil, fmt.Errorf("no KubeOcto Model document found in YAML input")
 	}
-	var mc *v1alpha1.ModelCache
-	if model.Spec.CacheRef != nil && model.Spec.CacheRef.Name != "" {
-		mc = caches[model.Spec.CacheRef.Name]
-	}
-	return ExportStandaloneYAML(model, servers, mc, opts)
+	return ExportModelsStandaloneYAML(models, servers, caches, pvcs, opts)
 }
 
 func buildStandaloneDeployment(
@@ -737,6 +891,111 @@ func buildStandaloneKVOffloadPVC(ns, pvcName, modelName string, kv *v1alpha1.KVO
 		pvc.Spec.StorageClassName = &sc
 	}
 	return pvc
+}
+
+// buildStandaloneCachePVC synthesizes a portable PersistentVolumeClaim from a ModelCache CR's
+// storage spec when no live cluster PVC object is available.
+func buildStandaloneCachePVC(ns, pvcName string, mc *v1alpha1.ModelCache) (corev1.PersistentVolumeClaim, bool) {
+	if mc == nil || pvcName == "" {
+		return corev1.PersistentVolumeClaim{}, false
+	}
+	sizeStr := strings.TrimSpace(mc.Spec.Storage.Size)
+	if sizeStr == "" && mc.Spec.Storage.StorageClassName == "" && len(mc.Spec.Storage.AccessModes) == 0 {
+		return corev1.PersistentVolumeClaim{}, false
+	}
+	if sizeStr == "" {
+		sizeStr = "100Gi"
+	}
+	qty, err := resource.ParseQuantity(sizeStr)
+	if err != nil {
+		qty = resource.MustParse("100Gi")
+	}
+	var modes []corev1.PersistentVolumeAccessMode
+	for _, m := range mc.Spec.Storage.AccessModes {
+		switch strings.TrimSpace(m) {
+		case "RWX", string(corev1.ReadWriteMany):
+			modes = append(modes, corev1.ReadWriteMany)
+		case "ROX", string(corev1.ReadOnlyMany):
+			modes = append(modes, corev1.ReadOnlyMany)
+		case "RWO", string(corev1.ReadWriteOnce):
+			modes = append(modes, corev1.ReadWriteOnce)
+		}
+	}
+	if len(modes) == 0 {
+		modes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+	}
+	pvc := corev1.PersistentVolumeClaim{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "v1",
+			Kind:       "PersistentVolumeClaim",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      pvcName,
+			Namespace: ns,
+			Labels:    map[string]string{"app.kubernetes.io/component": "model-cache"},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: modes,
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceStorage: qty,
+				},
+			},
+		},
+	}
+	if sc := strings.TrimSpace(mc.Spec.Storage.StorageClassName); sc != "" {
+		pvc.Spec.StorageClassName = &sc
+	}
+	return pvc, true
+}
+
+// sanitizeStandalonePVC strips cluster-specific runtime metadata, PV binding fields, and
+// KubeOcto operator annotations from a live PersistentVolumeClaim so it can be cleanly
+// re-applied on another cluster.
+func sanitizeStandalonePVC(src *corev1.PersistentVolumeClaim, targetNS string) corev1.PersistentVolumeClaim {
+	spec := *src.Spec.DeepCopy()
+	spec.VolumeName = ""
+	spec.DataSource = nil
+	spec.DataSourceRef = nil
+
+	var labels map[string]string
+	for k, v := range src.Labels {
+		if strings.HasPrefix(k, "kubeocto.io/") {
+			continue
+		}
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		labels[k] = v
+	}
+	var annotations map[string]string
+	for k, v := range src.Annotations {
+		if strings.HasPrefix(k, "kubeocto.io/") ||
+			strings.HasPrefix(k, "pv.kubernetes.io/") ||
+			strings.HasPrefix(k, "volume.kubernetes.io/") ||
+			strings.HasPrefix(k, "volume.beta.kubernetes.io/") ||
+			k == "kubectl.kubernetes.io/last-applied-configuration" {
+			continue
+		}
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[k] = v
+	}
+
+	return corev1.PersistentVolumeClaim{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "v1",
+			Kind:       "PersistentVolumeClaim",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        src.Name,
+			Namespace:   targetNS,
+			Labels:      labels,
+			Annotations: annotations,
+		},
+		Spec: spec,
+	}
 }
 
 // marshalCleanK8sObject serializes a Kubernetes API struct to YAML after removing

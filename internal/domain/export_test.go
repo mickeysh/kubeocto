@@ -269,3 +269,87 @@ spec:
 		t.Fatalf("expected error exporting non-Kubernetes oMLX Model")
 	}
 }
+
+func TestExportModelsStandaloneYAML_MultiModelAndDeduplicatedPVCs(t *testing.T) {
+	m1, servers, mc := sampleExportModel()
+	mc.Spec.Storage = v1alpha1.ModelCacheStorageSpec{
+		StorageClassName: "nfs-rwx",
+		Size:             "500Gi",
+		AccessModes:      []string{"ReadWriteMany"},
+	}
+	m1.Spec.ServerRefs = []string{"gpu-1"}
+	m1.Spec.KVOffload = nil
+	m1.Spec.Kubernetes.Template.Spec.Volumes = []corev1.Volume{{
+		Name: "extra-vol",
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "extra-data-pvc"},
+		},
+	}}
+
+	m2 := m1.DeepCopy()
+	m2.Name = "qwen4-35b"
+	m2.Spec.ModelID = "qwen4-35b"
+	m2.Spec.Kubernetes.Template.Spec.Volumes = nil
+
+	scName := "nfs-rwx"
+	pvcs := map[string]*corev1.PersistentVolumeClaim{
+		"models/shared-hf-pvc": {
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "shared-hf-pvc",
+				Namespace: "models",
+				Annotations: map[string]string{
+					"pv.kubernetes.io/bind-completed": "yes",
+					"kubeocto.io/cache":               "shared-hf-cache",
+					"custom.io/keep":                  "true",
+				},
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				StorageClassName: &scName,
+				VolumeName:       "pv-12345",
+				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+			},
+		},
+		"models/extra-data-pvc": {
+			ObjectMeta: metav1.ObjectMeta{Name: "extra-data-pvc", Namespace: "models"},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				StorageClassName: &scName,
+				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			},
+		},
+	}
+
+	caches := map[string]*v1alpha1.ModelCache{"models/shared-hf-cache": mc}
+	out, err := ExportModelsStandaloneYAML([]*v1alpha1.Model{m1, m2}, servers, caches, pvcs, DefaultExportOptions())
+	if err != nil {
+		t.Fatalf("ExportModelsStandaloneYAML failed: %v", err)
+	}
+	text := string(out)
+
+	if strings.Contains(text, "pv-12345") || strings.Contains(text, "bind-completed") || strings.Contains(text, "kubeocto.io/") {
+		t.Fatalf("sanitized PVC leaked runtime/operator fields:\n%s", text)
+	}
+	if !strings.Contains(text, "custom.io/keep: \"true\"") {
+		t.Fatalf("expected user annotation preserved on PVC:\n%s", text)
+	}
+
+	// Count documents: 2 deduplicated PVCs + 2 Deployments + 2 Services = 6 docs.
+	chunks := splitYAMLDocuments(out)
+	var pvcCount, depCount, svcCount int
+	for _, ch := range chunks {
+		var hdr struct {
+			Kind string `json:"kind"`
+		}
+		_ = sigyaml.Unmarshal(ch, &hdr)
+		switch hdr.Kind {
+		case "PersistentVolumeClaim":
+			pvcCount++
+		case "Deployment":
+			depCount++
+		case "Service":
+			svcCount++
+		}
+	}
+	if pvcCount != 2 || depCount != 2 || svcCount != 2 {
+		t.Fatalf("expected 2 PVCs (deduplicated), 2 Deployments, 2 Services; got %d, %d, %d", pvcCount, depCount, svcCount)
+	}
+}

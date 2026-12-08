@@ -92,8 +92,9 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `POST /api/v1/models/parse-yaml` | Parse raw `Model` YAML back into JSON for form syncing |
 | `POST /api/v1/models/yaml` | Create a `Model` directly from raw YAML |
 | `GET /api/v1/models/{ns}/{name}/yaml` | Fetch clean `Model` YAML (stripped of managed metadata) |
-| `GET /api/v1/models/{ns}/{name}/export-k8s` | Export a `Model` as standalone `apps/v1 Deployment` + `v1 Service` (+ optional KV-offload `PVC`) YAML (`?portable=true&service=true&kvPvc=true&namespace=<ns>&download=true`) |
-| `POST /api/v1/models/export-k8s` | Convert raw single- or multi-doc KubeOcto YAML (`Model` + optional `ModelServer`/`ModelCache`) into standalone Kubernetes manifests (`viewer`) |
+| `GET /api/v1/models/export-k8s` | Bulk export multiple (or all) Kubernetes-backed `Model`s into one combined `PVC` + `Deployment` + `Service` YAML with deduplicated PVCs (`?models=ns/a,ns/b&portable=true&pvc=true&service=true`) |
+| `GET /api/v1/models/{ns}/{name}/export-k8s` | Export a `Model` as standalone `v1 PVC` + `apps/v1 Deployment` + `v1 Service` YAML (`?portable=true&pvc=true&service=true&targetNamespace=<ns>&download=true`) |
+| `POST /api/v1/models/export-k8s` | Convert raw single- or multi-doc KubeOcto YAML (one or more `Model`s + optional `ModelServer`/`ModelCache`/`PVC`) into standalone Kubernetes manifests (`viewer`) |
 | `PUT /api/v1/models/{ns}/{name}/yaml` | Update a `Model` from edited YAML |
 | `PATCH /api/v1/models/{ns}/{name}` | Patch state, `replicas`, `serverRefs`, oMLX settings, vLLM/SGLang args, `smokeTest`, or `service` |
 | `DELETE /api/v1/models/{ns}/{name}` | Delete a `Model` |

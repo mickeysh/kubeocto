@@ -28,7 +28,11 @@ func TestMCPInitializeListAndCall(t *testing.T) {
 			_, _ = w.Write([]byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: qwen-test\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: qwen-test\n"))
 		case "/api/v1/models/export-k8s":
 			w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
-			_, _ = w.Write([]byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: raw-model\n"))
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte("apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: shared-pvc\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: qwen-test\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: gemma-test\n"))
+			} else {
+				_, _ = w.Write([]byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: raw-model\n"))
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -97,5 +101,20 @@ func TestMCPInitializeListAndCall(t *testing.T) {
 	rawExp2, _ := json.Marshal(rawExpResp.Result)
 	if !strings.Contains(string(rawExp2), "name: raw-model") {
 		t.Fatalf("expected raw-model in export_model_k8s raw response: %s", string(rawExp2))
+	}
+
+	// 6. tools/call export_model_k8s (multi-model)
+	multiResp := cli.handleRPC(ctx, rpcRequest{
+		JSONRPC: "2.0",
+		ID:      6,
+		Method:  "tools/call",
+		Params:  json.RawMessage(`{"name":"export_model_k8s","arguments":{"models":["models/qwen-test","models/gemma-test"],"portable":true,"includePVCs":true}}`),
+	})
+	if multiResp == nil || multiResp.Error != nil {
+		t.Fatalf("export_model_k8s (multi) failed: %+v", multiResp)
+	}
+	rawMulti, _ := json.Marshal(multiResp.Result)
+	if !strings.Contains(string(rawMulti), "shared-pvc") || !strings.Contains(string(rawMulti), "gemma-test") {
+		t.Fatalf("expected shared-pvc and gemma-test in multi-model export response: %s", string(rawMulti))
 	}
 }

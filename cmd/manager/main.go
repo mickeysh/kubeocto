@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -292,45 +295,105 @@ func envOrDefault(key, def string) string {
 	return def
 }
 
-// runExportCLI implements `kubeocto export` to convert a KubeOcto Model YAML file
-// (optionally with ModelServer/ModelCache docs) into standalone Kubernetes Deployment + Service YAML.
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiStringFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
+
+// runExportCLI implements `kubeocto export` to convert one or more KubeOcto Model YAML files
+// (or a directory of YAMLs, optionally with ModelServer/ModelCache/PVC docs) into standalone
+// Kubernetes PVC + Deployment + Service YAML.
 func runExportCLI(args []string) int {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
-	var filePath string
+	var files multiStringFlag
 	var outPath string
 	var portable bool
 	var noService bool
+	var noPVC bool
 	var noKVPVC bool
 	var namespace string
-	fs.StringVar(&filePath, "f", "-", "Input KubeOcto YAML file path (or '-' for stdin).")
+	fs.Var(&files, "f", "Input KubeOcto YAML file, directory, or '-' for stdin (repeatable for multi-model export).")
 	fs.StringVar(&outPath, "o", "", "Optional output file path (defaults to stdout).")
-	fs.BoolVar(&portable, "portable", false, "Strip node hostname pinning and emit a single portable Deployment.")
-	fs.BoolVar(&noService, "no-service", false, "Omit the generated v1 Service manifest.")
+	fs.BoolVar(&portable, "portable", false, "Strip node hostname pinning and emit a single portable Deployment per Model.")
+	fs.BoolVar(&noService, "no-service", false, "Omit generated v1 Service manifests.")
+	fs.BoolVar(&noPVC, "no-pvc", false, "Omit connected PersistentVolumeClaim manifests (cache, volume, and KV-offload PVCs).")
 	fs.BoolVar(&noKVPVC, "no-kv-pvc", false, "Omit KV-offload PersistentVolumeClaim manifest(s).")
 	fs.StringVar(&namespace, "namespace", "", "Optional namespace override for exported manifests.")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-
-	var raw []byte
-	var err error
-	if filePath == "" || filePath == "-" {
-		raw, err = io.ReadAll(os.Stdin)
-	} else {
-		raw, err = os.ReadFile(filePath)
+	if len(files) == 0 {
+		files = append(files, "-")
 	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error reading %s: %v\n", filePath, err)
-		return 1
+
+	var combined bytes.Buffer
+	appendDoc := func(b []byte) {
+		if combined.Len() > 0 {
+			combined.WriteString("\n---\n")
+		}
+		combined.Write(b)
+	}
+	for _, p := range files {
+		if p == "" || p == "-" {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error reading stdin: %v\n", err)
+				return 1
+			}
+			appendDoc(b)
+			continue
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error accessing %s: %v\n", p, err)
+			return 1
+		}
+		if info.IsDir() {
+			entries, err := os.ReadDir(p)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error reading directory %s: %v\n", p, err)
+				return 1
+			}
+			var yamlFiles []string
+			for _, e := range entries {
+				if e.IsDir() {
+					continue
+				}
+				lower := strings.ToLower(e.Name())
+				if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
+					yamlFiles = append(yamlFiles, filepath.Join(p, e.Name()))
+				}
+			}
+			sort.Strings(yamlFiles)
+			for _, yf := range yamlFiles {
+				b, err := os.ReadFile(yf)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "error reading %s: %v\n", yf, err)
+					return 1
+				}
+				appendDoc(b)
+			}
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error reading %s: %v\n", p, err)
+			return 1
+		}
+		appendDoc(b)
 	}
 
 	opts := domain.DefaultExportOptions()
 	opts.Portable = portable
 	opts.IncludeService = !noService
-	opts.IncludeKVOffloadPVC = !noKVPVC
+	opts.IncludePVCs = !noPVC
+	opts.IncludeKVOffloadPVC = !noPVC && !noKVPVC
 	opts.Namespace = namespace
 
-	out, err := domain.ParseAndExportYAML(raw, opts)
+	out, err := domain.ParseAndExportYAML(combined.Bytes(), opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "export failed: %v\n", err)
 		return 1

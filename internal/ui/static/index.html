@@ -283,6 +283,7 @@
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <select id="serverFilter" class="input"><option value="all">All Servers</option></select>
           <input id="searchInput" class="input" type="text" placeholder="Search model or ID..." style="width:210px;" />
+          <button id="exportModelsBtn" class="btn btn-ghost" onclick="openBulkExportModal()" title="Export selected Kubernetes models as standalone PVC + Deployment + Service YAML">Export K8s</button>
           <button id="deployBtn" class="btn btn-orange"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Deploy Model</button>
         </div>
       </div>
@@ -640,6 +641,37 @@
     <div id="drawerTabsBar" class="tabs-bar" style="padding:0 20px;"></div>
     <div id="drawerBody" class="drawer-body"></div>
   </aside>
+
+  <!-- BULK STANDALONE K8S EXPORT MODAL -->
+  <div id="bulkExportModalWrap" class="modal-wrap">
+    <div class="card modal" style="max-width:780px;">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:10px;"><img src="/icon-color.png" alt="" style="width:26px; height:26px;" /><strong>Export Standalone Kubernetes YAML (Multi-Model)</strong></div>
+        <button onclick="closeBulkExportModal()" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="muted" style="font-size:12px;">Select one or more Kubernetes-backed Models to export as standard <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> YAML (shared PVCs are automatically deduplicated; no KubeOcto CRD required).</div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-ghost btn-sm" onclick="toggleBulkExportAll(true)">Select All</button>
+            <button class="btn btn-ghost btn-sm" onclick="toggleBulkExportAll(false)">Clear</button>
+          </div>
+          <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted);">
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPortable" type="checkbox" onchange="refreshBulkExportYaml()" /> Portable (strip node pinning)</label>
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpPVC" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include PVCs</label>
+            <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input id="bulkExpSvc" type="checkbox" checked onchange="refreshBulkExportYaml()" /> Include Services</label>
+          </div>
+        </div>
+        <div id="bulkExportModelList" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:6px; max-height:150px; overflow-y:auto; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-alt);"></div>
+        <textarea id="bulkExportYamlBox" rows="15" class="yaml mono" readonly placeholder="Select at least one Kubernetes model to generate standalone YAML..."></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" onclick="closeBulkExportModal()">Close</button>
+        <button class="btn btn-ghost" onclick="navigator.clipboard?.writeText($('bulkExportYamlBox').value);toast('Copied multi-model K8s YAML')">Copy YAML</button>
+        <button class="btn btn-teal" onclick="downloadBulkExportYaml()">Download .yaml</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ADD SERVER MODAL -->
   <div id="srvModalWrap" class="modal-wrap">
@@ -1777,11 +1809,12 @@
       if (state.dtab === "yaml") {
         const mode = state.drawerYamlMode || "model";
         const portable = !!state.drawerExportPortable;
+        const incPVC = state.drawerExportPVC !== false;
         body.innerHTML = `<div class="muted" style="font-size:12px;">Loading YAML…</div>`;
         try {
           let yml = "";
           if (mode === "k8s" && !isOmlx) {
-            yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/export-k8s?portable=${portable ? "true" : "false"}`);
+            yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/export-k8s?portable=${portable ? "true" : "false"}&pvc=${incPVC ? "true" : "false"}`);
           } else {
             yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/yaml`);
           }
@@ -1789,19 +1822,19 @@
             ${!isOmlx ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
               <div style="display:flex; gap:6px;">
                 <button class="btn btn-sm ${mode==='model'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='model';renderDrawer()">KubeOcto Model</button>
-                <button class="btn btn-sm ${mode==='k8s'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='k8s';renderDrawer()">Standalone K8s (Deployment + Service)</button>
+                <button class="btn btn-sm ${mode==='k8s'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='k8s';renderDrawer()">Standalone K8s (PVC + Deploy + Svc)</button>
               </div>
-              ${mode === "k8s" ? `<label style="display:flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); cursor:pointer;">
-                <input type="checkbox" ${portable ? "checked" : ""} onchange="state.drawerExportPortable=this.checked;renderDrawer()" />
-                Portable (strip node pinning)
-              </label>` : ""}
+              ${mode === "k8s" ? `<div style="display:flex; gap:12px; flex-wrap:wrap; font-size:12px; color:var(--muted);">
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" ${portable ? "checked" : ""} onchange="state.drawerExportPortable=this.checked;renderDrawer()" /> Portable</label>
+                <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" ${incPVC ? "checked" : ""} onchange="state.drawerExportPVC=this.checked;renderDrawer()" /> Include PVCs</label>
+              </div>` : ""}
             </div>` : ""}
             ${mode === "k8s" && !isOmlx
-              ? `<div class="muted" style="font-size:11.5px; margin-bottom:6px;">Standard Kubernetes <code>Deployment</code> + <code>Service</code> manifests — apply with <code>kubectl apply -f</code> on any cluster without KubeOcto.</div>
+              ? `<div class="muted" style="font-size:11.5px; margin-bottom:6px;">Standard Kubernetes <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> manifests — apply with <code>kubectl apply -f</code> on any cluster without KubeOcto.</div>
                  <textarea id="exportK8sYamlBox" rows="18" class="yaml mono" readonly>${esc(yml)}</textarea>
                  <div style="display:flex; gap:8px; margin-top:8px;">
                    <button class="btn btn-teal" onclick="navigator.clipboard?.writeText($('exportK8sYamlBox').value);toast('Copied standalone K8s YAML')">Copy YAML</button>
-                   <button class="btn btn-ghost" onclick="downloadStandaloneK8sYaml('${ns}','${name}',${portable ? "true" : "false"})">Download .yaml</button>
+                   <button class="btn btn-ghost" onclick="downloadStandaloneK8sYaml('${ns}','${name}',${portable ? "true" : "false"},${incPVC ? "true" : "false"})">Download .yaml</button>
                  </div>`
               : `<textarea id="editYamlBox" rows="19" class="yaml mono">${esc(yml)}</textarea>
                  <div style="display:flex; gap:8px; margin-top:8px;">
@@ -2109,9 +2142,9 @@
       } catch (e) { toast("YAML apply failed: " + e.message); }
     }
 
-    async function downloadStandaloneK8sYaml(ns, name, portable) {
+    async function downloadStandaloneK8sYaml(ns, name, portable, incPVC = true) {
       try {
-        const yml = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/export-k8s?portable=${portable ? "true" : "false"}`);
+        const yml = await api(`/api/v1/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/export-k8s?portable=${portable ? "true" : "false"}&pvc=${incPVC ? "true" : "false"}`);
         const blob = new Blob([yml], { type: "text/yaml;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -2123,6 +2156,71 @@
         URL.revokeObjectURL(url);
         toast(`Downloaded ${name}-k8s.yaml`);
       } catch (e) { toast("Export failed: " + e.message); }
+    }
+
+    function openBulkExportModal() {
+      const k8sModels = (state.models || []).filter(m => m.spec?.engine !== "omlx" && m.spec?.kubernetes?.template?.spec?.containers?.length);
+      const listEl = $("bulkExportModelList");
+      if (!k8sModels.length) {
+        listEl.innerHTML = `<div class="muted" style="font-size:12px;">No Kubernetes-backed models available to export.</div>`;
+        $("bulkExportYamlBox").value = "";
+      } else {
+        listEl.innerHTML = k8sModels.map(m => {
+          const ref = `${m.metadata.namespace}/${m.metadata.name}`;
+          return `<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; padding:3px 4px;">
+            <input type="checkbox" class="bulk-exp-cb" value="${esc(ref)}" checked onchange="refreshBulkExportYaml()" />
+            <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(ref)}">${esc(m.metadata.name)}</span>
+          </label>`;
+        }).join("");
+        refreshBulkExportYaml();
+      }
+      $("bulkExportModalWrap").classList.add("open");
+    }
+
+    function closeBulkExportModal() {
+      $("bulkExportModalWrap").classList.remove("open");
+    }
+
+    function toggleBulkExportAll(checked) {
+      document.querySelectorAll(".bulk-exp-cb").forEach(cb => { cb.checked = checked; });
+      refreshBulkExportYaml();
+    }
+
+    async function refreshBulkExportYaml() {
+      const selected = Array.from(document.querySelectorAll(".bulk-exp-cb:checked")).map(cb => cb.value);
+      const box = $("bulkExportYamlBox");
+      if (!selected.length) {
+        box.value = "# Select one or more models above to preview standalone Kubernetes YAML.";
+        return;
+      }
+      box.value = "# Generating standalone Kubernetes YAML...";
+      const portable = $("bulkExpPortable")?.checked ? "true" : "false";
+      const pvc = $("bulkExpPVC")?.checked !== false ? "true" : "false";
+      const svc = $("bulkExpSvc")?.checked !== false ? "true" : "false";
+      try {
+        const yml = await api(`/api/v1/models/export-k8s?models=${encodeURIComponent(selected.join(","))}&portable=${portable}&pvc=${pvc}&service=${svc}`);
+        box.value = yml;
+      } catch (e) {
+        box.value = `# Export failed: ${e.message}`;
+      }
+    }
+
+    function downloadBulkExportYaml() {
+      const yml = $("bulkExportYamlBox")?.value || "";
+      if (!yml || yml.startsWith("# Select") || yml.startsWith("# Export failed")) {
+        toast("Select at least one model to export");
+        return;
+      }
+      const blob = new Blob([yml], { type: "text/yaml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "kubeocto-models-k8s.yaml";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast("Downloaded kubeocto-models-k8s.yaml");
     }
 
     async function patchModel(ns, name, body) {

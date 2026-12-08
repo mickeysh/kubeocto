@@ -205,15 +205,18 @@ func toolCatalog() []mcpTool {
 		},
 		{
 			Name:        "export_model_k8s",
-			Description: "Export a KubeOcto Model (either from the cluster by namespace+name, or from raw KubeOcto YAML) as standalone standard Kubernetes Deployment + Service (+ optional KV-offload PVC) YAML that runs on any cluster without KubeOcto.",
+			Description: "Export one or more KubeOcto Models (from the cluster by namespace+name, models[], all=true, or from raw multi-doc KubeOcto YAML) as standalone standard Kubernetes PersistentVolumeClaim + Deployment + Service YAML that runs on any cluster without KubeOcto.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"namespace":       map[string]any{"type": "string", "description": "Model namespace when exporting an existing cluster Model (default: default)."},
-					"name":            map[string]any{"type": "string", "description": "Model CR name when exporting an existing cluster Model."},
-					"yaml":            map[string]any{"type": "string", "description": "Optional raw KubeOcto Model YAML (single- or multi-doc) to convert offline without fetching from the cluster."},
-					"portable":        map[string]any{"type": "boolean", "description": "If true, strip node hostname pinning (kubernetes.io/hostname) and emit a single portable Deployment."},
-					"includeService":  map[string]any{"type": "boolean", "description": "Include a standard v1 Service manifest (default: true)."},
+					"namespace":       map[string]any{"type": "string", "description": "Model namespace when exporting a single Model or filtering bulk export (default: default for single model)."},
+					"name":            map[string]any{"type": "string", "description": "Single Model CR name when exporting one cluster Model."},
+					"models":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "List of 'namespace/name' (or 'name') refs for multi-model bulk export with deduplicated PVCs."},
+					"all":             map[string]any{"type": "boolean", "description": "If true, export all Kubernetes-backed Models in the cluster (optionally filtered by namespace)."},
+					"yaml":            map[string]any{"type": "string", "description": "Optional raw KubeOcto YAML (single- or multi-doc with one or more Models) to convert without fetching from the cluster."},
+					"portable":        map[string]any{"type": "boolean", "description": "If true, strip node hostname pinning (kubernetes.io/hostname) and emit a single portable Deployment per Model."},
+					"includePVCs":     map[string]any{"type": "boolean", "description": "Include connected PersistentVolumeClaim manifests (cache, volume, and KV-offload PVCs; default: true)."},
+					"includeService":  map[string]any{"type": "boolean", "description": "Include standard v1 Service manifests (default: true)."},
 					"includeKVPVC":    map[string]any{"type": "boolean", "description": "Include KV-offload PersistentVolumeClaim manifest(s) when kvOffload.enabled is true (default: true)."},
 					"targetNamespace": map[string]any{"type": "string", "description": "Optional namespace override for all exported Kubernetes resources."},
 				},
@@ -280,24 +283,54 @@ func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]a
 		if v, ok := args["includeService"].(bool); ok && !v {
 			q.Set("service", "false")
 		}
+		if v, ok := args["includePVCs"].(bool); ok && !v {
+			q.Set("pvc", "false")
+		}
 		if v, ok := args["includeKVPVC"].(bool); ok && !v {
 			q.Set("kvPvc", "false")
 		}
 		if tns := strArg("targetNamespace", ""); tns != "" {
-			q.Set("namespace", tns)
+			q.Set("targetNamespace", tns)
 		}
+		if rawYAML := strArg("yaml", ""); rawYAML != "" {
+			qs := ""
+			if enc := q.Encode(); enc != "" {
+				qs = "?" + enc
+			}
+			return c.doText(ctx, http.MethodPost, "/api/v1/models/export-k8s"+qs, "text/yaml", []byte(rawYAML))
+		}
+		// Multi-model export via models[] or all=true
+		var multiRefs []string
+		if rawList, ok := args["models"].([]any); ok {
+			for _, item := range rawList {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					multiRefs = append(multiRefs, strings.TrimSpace(s))
+				}
+			}
+		}
+		exportAll, _ := args["all"].(bool)
+		if len(multiRefs) > 0 || exportAll {
+			if len(multiRefs) > 0 {
+				q.Set("models", strings.Join(multiRefs, ","))
+			}
+			if ns := strArg("namespace", ""); ns != "" {
+				q.Set("namespace", ns)
+			}
+			qs := ""
+			if enc := q.Encode(); enc != "" {
+				qs = "?" + enc
+			}
+			return c.doText(ctx, http.MethodGet, "/api/v1/models/export-k8s"+qs, "", nil)
+		}
+		modelName := strArg("name", "")
+		if modelName == "" {
+			return nil, fmt.Errorf("specify 'name' (single model), 'models' / 'all: true' (multi-model), or 'yaml' (raw KubeOcto YAML)")
+		}
+		ns := strArg("namespace", "default")
 		qs := ""
 		if enc := q.Encode(); enc != "" {
 			qs = "?" + enc
 		}
-		if rawYAML := strArg("yaml", ""); rawYAML != "" {
-			return c.doText(ctx, http.MethodPost, "/api/v1/models/export-k8s"+qs, "text/yaml", []byte(rawYAML))
-		}
-		modelName := strArg("name", "")
-		if modelName == "" {
-			return nil, fmt.Errorf("either 'name' (with optional 'namespace') or 'yaml' is required")
-		}
-		ns := strArg("namespace", "default")
 		path := fmt.Sprintf("/api/v1/models/%s/%s/export-k8s%s", url.PathEscape(ns), url.PathEscape(modelName), qs)
 		return c.doText(ctx, http.MethodGet, path, "", nil)
 	default:

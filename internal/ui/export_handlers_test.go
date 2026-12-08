@@ -30,12 +30,30 @@ func TestExportK8sHandlers(t *testing.T) {
 			},
 		},
 	}
+	scName := "nfs-rwx"
+	cachePVC := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "shared-cache-pvc",
+			Namespace:   "models",
+			Annotations: map[string]string{"pv.kubernetes.io/bind-completed": "yes"},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			StorageClassName: &scName,
+			VolumeName:       "pv-bound-999",
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+		},
+	}
+	mc := &v1alpha1.ModelCache{
+		ObjectMeta: metav1.ObjectMeta{Name: "shared-cache", Namespace: "models"},
+		Status:     v1alpha1.ModelCacheStatus{PVCName: "shared-cache-pvc"},
+	}
 	model := &v1alpha1.Model{
 		ObjectMeta: metav1.ObjectMeta{Name: "qwen-test", Namespace: "models"},
 		Spec: v1alpha1.ModelSpec{
 			Engine:     "vllm",
 			ModelID:    "Qwen/Qwen3-8B",
 			ServerRefs: []string{"gpu-1"},
+			CacheRef:   &v1alpha1.CacheRefSpec{Name: "shared-cache"},
 			Port:       8000,
 			Service:    &v1alpha1.ModelServiceSpec{Enabled: true},
 			Kubernetes: &v1alpha1.KubernetesModelConfig{
@@ -51,8 +69,10 @@ func TestExportK8sHandlers(t *testing.T) {
 			},
 		},
 	}
+	model2 := model.DeepCopy()
+	model2.Name = "gemma-test"
 
-	c := fake.NewClientBuilder().WithScheme(sch).WithObjects(srv, model).Build()
+	c := fake.NewClientBuilder().WithScheme(sch).WithObjects(srv, mc, cachePVC, model, model2).Build()
 	s := &Server{Client: c}
 	h := s.Handler()
 
@@ -63,8 +83,25 @@ func TestExportK8sHandlers(t *testing.T) {
 		t.Fatalf("GET export-k8s failed: %d %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "kind: Deployment") || !strings.Contains(body, "kind: Service") || !strings.Contains(body, "gpu-node-01") {
+	if !strings.Contains(body, "kind: PersistentVolumeClaim") || !strings.Contains(body, "name: shared-cache-pvc") || !strings.Contains(body, "kind: Deployment") || !strings.Contains(body, "kind: Service") || !strings.Contains(body, "gpu-node-01") {
 		t.Fatalf("unexpected export-k8s output:\n%s", body)
+	}
+	if strings.Contains(body, "pv-bound-999") || strings.Contains(body, "bind-completed") {
+		t.Fatalf("exported PVC should strip runtime volumeName and bind annotations:\n%s", body)
+	}
+
+	// 1b. GET /api/v1/models/export-k8s (multi-model with deduplicated shared PVC)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/models/export-k8s?models=models/qwen-test,models/gemma-test&portable=true", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET multi-model export-k8s failed: %d %s", rec.Code, rec.Body.String())
+	}
+	multiBody := rec.Body.String()
+	if strings.Count(multiBody, "kind: PersistentVolumeClaim") != 1 {
+		t.Fatalf("expected shared PVC emitted exactly once in multi-model export:\n%s", multiBody)
+	}
+	if strings.Count(multiBody, "kind: Deployment") != 2 || strings.Count(multiBody, "kind: Service") != 2 {
+		t.Fatalf("expected 2 Deployments + 2 Services in multi-model export:\n%s", multiBody)
 	}
 
 	// 2. GET /api/v1/models/{ns}/{name}/export-k8s?portable=true&download=true
