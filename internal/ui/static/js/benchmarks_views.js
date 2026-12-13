@@ -50,52 +50,63 @@
     return `<span class="mono" style="font-size:11.5px;">${esc(parts.join(" · "))}</span>`;
   }
 
+  function kvCacheChips(b, kv) {
+    const chips = [];
+    const tier = kv.tierLabel || b.spec?.kvCache?.tierLabel;
+    if (tier) chips.push(chip("Tier", tier, "teal"));
+    if (kv.avgSpeedupFactor) chips.push(chip("Speedup", kv.avgSpeedupFactor.toFixed(1) + "x", "ok"));
+    if (kv.avgPrefillSavedPct) chips.push(chip("Saved", kv.avgPrefillSavedPct.toFixed(1) + "%"));
+    if (kv.peakRetrievalTokPerSec) {
+      const k = kv.peakRetrievalTokPerSec >= 1000
+        ? (kv.peakRetrievalTokPerSec / 1000).toFixed(1) + "K t/s"
+        : Math.round(kv.peakRetrievalTokPerSec) + " t/s";
+      chips.push(chip("Retrieval", k));
+    }
+    return chips;
+  }
+
+  function workloadChips(b, wl) {
+    const prof = wl.profile || b.spec?.workload?.profile || "workload";
+    const chips = [chip("Profile", prof.toUpperCase(), "orange")];
+    if (!wl.totalRequests) return chips;
+    const slo = wl.sloCompliancePct || 0;
+    chips.push(chip("Goodput", (wl.goodputRPS || 0).toFixed(2) + " r/s", slo >= 80 ? "ok" : ""));
+    chips.push(chip("SLO", slo.toFixed(0) + "%", slo >= 80 ? "ok" : "orange"));
+    chips.push(chip("OK", `${wl.successfulRequests || 0}/${wl.totalRequests}`));
+    if (wl.ttftP50Ms) chips.push(chip("TTFT p50", formatMs(wl.ttftP50Ms)));
+    return chips;
+  }
+
+  function scheduledChips(b, st) {
+    const chips = [];
+    if (b.spec?.schedule) chips.push(chip("Cron", b.spec.schedule, "teal"));
+    if (st.scheduledRuns) chips.push(chip("Runs", String(st.scheduledRuns)));
+    if (st.nextScheduledAt) chips.push(chip("Next", new Date(st.nextScheduledAt).toLocaleString()));
+    return chips;
+  }
+
+  function perfQualityChips(st) {
+    const p = st.performance || {}, ql = st.quality || {}, lc = st.longContext || {};
+    const chips = [];
+    if (ql.totalCount) chips.push(chip("Qual", ql.overallScore.toFixed(1) + "%", ql.overallScore >= 88 ? "ok" : "teal"));
+    if (p.singleStreamTokPerSec) chips.push(chip("C1", p.singleStreamTokPerSec.toFixed(1) + " t/s", "teal"));
+    if (p.peakTokPerSec) chips.push(chip("Peak", p.peakTokPerSec.toFixed(0) + " t/s"));
+    if (p.ttftP50Ms) chips.push(chip("TTFT", formatMs(p.ttftP50Ms)));
+    if (lc.keysTotal) chips.push(chip(`${Math.round((lc.targetTokens || 0) / 1024)}K`, `${lc.keysFound}/${lc.keysTotal} keys`, lc.keysFound === lc.keysTotal ? "ok" : "orange"));
+    return chips;
+  }
+
   function renderAdaptiveChips(b) {
     const st = b.status || {};
     const p = st.performance || {};
     const ql = st.quality || {};
-    const kv = st.kvCache || {};
-    const wl = st.workload || {};
-    const lc = st.longContext || {};
     const fam = classifyBenchFamily(b);
-    const chips = [];
 
-    if (fam === "kv-cache") {
-      if (kv.tierLabel || b.spec?.kvCache?.tierLabel) {
-        chips.push(chip("Tier", kv.tierLabel || b.spec.kvCache.tierLabel, "teal"));
-      }
-      if (kv.avgSpeedupFactor) {
-        chips.push(chip("Speedup", kv.avgSpeedupFactor.toFixed(1) + "x", "ok"));
-      }
-      if (kv.avgPrefillSavedPct) {
-        chips.push(chip("Saved", kv.avgPrefillSavedPct.toFixed(1) + "%"));
-      }
-      if (kv.peakRetrievalTokPerSec) {
-        const k = kv.peakRetrievalTokPerSec >= 1000
-          ? (kv.peakRetrievalTokPerSec / 1000).toFixed(1) + "K t/s"
-          : Math.round(kv.peakRetrievalTokPerSec) + " t/s";
-        chips.push(chip("Retrieval", k));
-      }
-    } else if (fam === "workload") {
-      const prof = wl.profile || b.spec?.workload?.profile || "workload";
-      chips.push(chip("Profile", prof.toUpperCase(), "orange"));
-      if (wl.totalRequests) {
-        chips.push(chip("Goodput", (wl.goodputRPS || 0).toFixed(2) + " r/s", (wl.sloCompliancePct || 0) >= 80 ? "ok" : ""));
-        chips.push(chip("SLO", (wl.sloCompliancePct || 0).toFixed(0) + "%", (wl.sloCompliancePct || 0) >= 80 ? "ok" : "orange"));
-        chips.push(chip("OK", `${wl.successfulRequests || 0}/${wl.totalRequests}`));
-        if (wl.ttftP50Ms) chips.push(chip("TTFT p50", formatMs(wl.ttftP50Ms)));
-      }
-    } else if (fam === "scheduled" && !ql.totalCount && !p.singleStreamTokPerSec) {
-      if (b.spec?.schedule) chips.push(chip("Cron", b.spec.schedule, "teal"));
-      if (st.scheduledRuns) chips.push(chip("Runs", String(st.scheduledRuns)));
-      if (st.nextScheduledAt) chips.push(chip("Next", new Date(st.nextScheduledAt).toLocaleString()));
-    } else {
-      if (ql.totalCount) chips.push(chip("Qual", ql.overallScore.toFixed(1) + "%", ql.overallScore >= 88 ? "ok" : "teal"));
-      if (p.singleStreamTokPerSec) chips.push(chip("C1", p.singleStreamTokPerSec.toFixed(1) + " t/s", "teal"));
-      if (p.peakTokPerSec) chips.push(chip("Peak", p.peakTokPerSec.toFixed(0) + " t/s"));
-      if (p.ttftP50Ms) chips.push(chip("TTFT", formatMs(p.ttftP50Ms)));
-      if (lc.keysTotal) chips.push(chip(`${Math.round((lc.targetTokens || 0) / 1024)}K`, `${lc.keysFound}/${lc.keysTotal} keys`, lc.keysFound === lc.keysTotal ? "ok" : "orange"));
-    }
+    let chips;
+    if (fam === "kv-cache") chips = kvCacheChips(b, st.kvCache || {});
+    else if (fam === "workload") chips = workloadChips(b, st.workload || {});
+    else if (fam === "scheduled" && !ql.totalCount && !p.singleStreamTokPerSec) chips = scheduledChips(b, st);
+    else chips = perfQualityChips(st);
 
     if (!chips.length) {
       if (st.phase === "Running") return `<span class="muted" style="font-size:11.5px;">${esc(st.currentStep || "Benchmark running…")}</span>`;
@@ -215,24 +226,46 @@
     }
   }
 
-  function renderKVCacheCompare(sel) {
-    // Collect union of context lengths across all selected KV-Cache runs
-    const ctxSet = new Set();
-    sel.forEach(b => (b.status?.kvCache?.points || []).forEach(pt => { if (pt.contextTokens) ctxSet.add(pt.contextTokens); }));
-    const ctxList = [...ctxSet].sort((a, b) => a - b);
-    const maxCtx = ctxList[ctxList.length - 1] || 0;
+  function fmtBytes(n) {
+    if (!n || n <= 0) return "";
+    if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+    return `${(n / 1048576).toFixed(0)} MB`;
+  }
 
-    // Pick winner by highest avgSpeedupFactor
-    const winner = sel.reduce((a, b) => ((b.status?.kvCache?.avgSpeedupFactor || 0) > (a.status?.kvCache?.avgSpeedupFactor || 0) ? b : a));
+  function kvSrcBadge(src, evict) {
+    const parts = [];
+    if (src) {
+      const col = src === "disk" ? "var(--success)" : src === "host" ? "var(--teal)" : "var(--muted)";
+      parts.push(`<span class="badge" style="font-size:10px;padding:1px 6px;color:${col};border:1px solid ${col};background:transparent;">src: ${esc(src)}</span>`);
+    }
+    if (evict && evict !== "none") {
+      parts.push(`<span class="badge" style="font-size:10px;padding:1px 6px;color:var(--orange);border:1px solid var(--orange);background:transparent;">${esc(evict)}</span>`);
+    }
+    return parts.join(" ");
+  }
+
+  function renderKVCacheBars(sel, maxCtx, winner) {
+    if (!maxCtx) return "";
     const winKv = winner.status?.kvCache || {};
-
-    // Visual bar comparison at largest context length
     const maxCold = Math.max(...sel.map(b => {
       const pt = (b.status?.kvCache?.points || []).find(p => p.contextTokens === maxCtx);
       return pt?.coldTTFTMs || 0;
     }), 1);
-
-    const barsHtml = maxCtx ? `
+    const barRows = sel.map(b => {
+      const kv = b.status?.kvCache || {};
+      const pt = (kv.points || []).find(p => p.contextTokens === maxCtx);
+      const warm = pt?.warmTTFTMs || 0;
+      const pct = warm > 0 ? Math.max(2, Math.min(100, (warm / maxCold) * 100)) : 0;
+      const isWin = b === winner;
+      const lbl = `${kv.tierLabel || "tier"} (${b.status?.hardware?.server || b.spec?.modelRef || ""})`;
+      const valText = warm ? `${Math.round(warm).toLocaleString()} ms (${(pt.speedupFactor || 0).toFixed(1)}x)` : "—";
+      return `<div class="bm-kv-bar-row">
+        <span class="bm-kv-bar-lbl" style="${isWin ? "font-weight:700;" : ""}">${esc(lbl)}</span>
+        <div class="bm-kv-bar-track"><div class="bm-kv-bar-fill" style="width:${pct.toFixed(1)}%;background:${isWin ? "var(--success)" : "var(--teal)"};"></div></div>
+        <span class="bm-kv-bar-val" style="${isWin ? "color:var(--success);font-weight:700;" : ""}">${valText}</span>
+      </div>`;
+    }).join("");
+    return `
       <div class="card" style="padding:16px; display:flex; flex-direction:column; gap:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
@@ -247,39 +280,49 @@
             <div class="bm-kv-bar-track"><div class="bm-kv-bar-fill" style="width:100%;background:var(--err);"></div></div>
             <span class="bm-kv-bar-val">${Math.round(maxCold).toLocaleString()} ms</span>
           </div>
-          ${sel.map(b => {
-            const kv = b.status?.kvCache || {};
-            const pt = (kv.points || []).find(p => p.contextTokens === maxCtx);
-            const warm = pt?.warmTTFTMs || 0;
-            const pct = warm > 0 ? Math.max(2, Math.min(100, (warm / maxCold) * 100)) : 0;
-            const isWin = b === winner;
-            const lbl = `${kv.tierLabel || "tier"} (${b.status?.hardware?.server || b.spec?.modelRef || ""})`;
-            return `<div class="bm-kv-bar-row">
-              <span class="bm-kv-bar-lbl" style="${isWin ? "font-weight:700;" : ""}">${esc(lbl)}</span>
-              <div class="bm-kv-bar-track"><div class="bm-kv-bar-fill" style="width:${pct.toFixed(1)}%;background:${isWin ? "var(--success)" : "var(--teal)"};"></div></div>
-              <span class="bm-kv-bar-val" style="${isWin ? "color:var(--success);font-weight:700;" : ""}">${warm ? `${Math.round(warm).toLocaleString()} ms (${(pt.speedupFactor || 0).toFixed(1)}x)` : "—"}</span>
-            </div>`;
-          }).join("")}
+          ${barRows}
         </div>
-      </div>` : "";
+      </div>`;
+  }
 
-    const fmtBytes = (n) => {
-      if (!n || n <= 0) return "";
-      if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
-      return `${(n / 1048576).toFixed(0)} MB`;
-    };
-    const srcBadge = (src, evict) => {
-      const parts = [];
-      if (src) {
-        const col = src === "disk" ? "var(--success)" : src === "host" ? "var(--teal)" : "var(--muted)";
-        parts.push(`<span class="badge" style="font-size:10px;padding:1px 6px;color:${col};border:1px solid ${col};background:transparent;">src: ${esc(src)}</span>`);
-      }
-      if (evict && evict !== "none") {
-        parts.push(`<span class="badge" style="font-size:10px;padding:1px 6px;color:var(--orange);border:1px solid var(--orange);background:transparent;">${esc(evict)}</span>`);
-      }
-      return parts.join(" ");
-    };
+  function renderKVCacheMatrixHeader(b) {
+    const kv = b.status?.kvCache || {};
+    const badges = kvSrcBadge(kv.verifiedSource, kv.evictMode || b.spec?.kvCache?.evictMode);
+    const loaded = fmtBytes(kv.totalLoadBytes);
+    const sub = `${esc(b.spec?.modelRef || "")} · ${esc(b.status?.hardware?.server || "")}${loaded ? ` · ${loaded} loaded` : ""}`;
+    return `<th><div>${esc(kv.tierLabel || "kv-cache")} ${badges}</div><div class="muted" style="font-weight:400;">${sub}</div></th>`;
+  }
 
+  function renderKVCacheMatrixCell(b, ctx, bestWarm) {
+    const pt = (b.status?.kvCache?.points || []).find(p => p.contextTokens === ctx);
+    if (!pt) return `<td class="muted">—</td>`;
+    const isBest = bestWarm > 0 && pt.warmTTFTMs === bestWarm;
+    const loadSuffix = pt.loadBytes > 0 ? ` (${fmtBytes(pt.loadBytes)})` : "";
+    const srcInfo = pt.verifiedSource ? ` · ${esc(pt.verifiedSource)}${loadSuffix}` : "";
+    return `<td class="${isBest ? "winner-cell" : ""}">
+      <div style="font-weight:${isBest ? 700 : 500};color:${isBest ? "var(--success)" : "inherit"};">${Math.round(pt.warmTTFTMs || 0).toLocaleString()} ms <span style="color:var(--teal);">(${(pt.speedupFactor || 0).toFixed(1)}x)</span></div>
+      <div class="muted" style="font-size:10.5px;">cold ${Math.round(pt.coldTTFTMs || 0).toLocaleString()} ms · ${Math.round(pt.retrievalTokPerSec || 0).toLocaleString()} t/s${srcInfo}</div>
+    </td>`;
+  }
+
+  function renderKVCacheMatrixRow(sel, ctx) {
+    const warms = sel.map(b => ((b.status?.kvCache?.points || []).find(p => p.contextTokens === ctx)?.warmTTFTMs) || 0).filter(v => v > 0);
+    const bestWarm = warms.length ? Math.min(...warms) : 0;
+    return `<tr>
+      <td style="font-weight:700;">${Math.round(ctx / 1024)}K</td>
+      ${sel.map(b => renderKVCacheMatrixCell(b, ctx, bestWarm)).join("")}
+    </tr>`;
+  }
+
+  function renderKVCacheCompare(sel) {
+    const ctxSet = new Set();
+    sel.forEach(b => (b.status?.kvCache?.points || []).forEach(pt => { if (pt.contextTokens) ctxSet.add(pt.contextTokens); }));
+    const ctxList = [...ctxSet].sort((a, b) => a - b);
+    const maxCtx = ctxList[ctxList.length - 1] || 0;
+    const winner = sel.reduce((a, b) => ((b.status?.kvCache?.avgSpeedupFactor || 0) > (a.status?.kvCache?.avgSpeedupFactor || 0) ? b : a));
+    const winKv = winner.status?.kvCache || {};
+
+    const barsHtml = renderKVCacheBars(sel, maxCtx, winner);
     const matrixHtml = `
       <div class="card">
         <div style="padding:12px 16px; border-bottom:1px solid var(--border);">
@@ -288,36 +331,8 @@
         </div>
         <div class="table-wrap">
           <table class="mono" style="font-size:12px;">
-            <thead>
-              <tr>
-                <th>Context</th>
-                ${sel.map(b => {
-                  const kv = b.status?.kvCache || {};
-                  const badges = srcBadge(kv.verifiedSource, kv.evictMode || b.spec?.kvCache?.evictMode);
-                  const loaded = fmtBytes(kv.totalLoadBytes);
-                  return `<th><div>${esc(kv.tierLabel || "kv-cache")} ${badges}</div><div class="muted" style="font-weight:400;">${esc(b.spec?.modelRef || "")} · ${esc(b.status?.hardware?.server || "")}${loaded ? ` · ${loaded} loaded` : ""}</div></th>`;
-                }).join("")}
-              </tr>
-            </thead>
-            <tbody>
-              ${ctxList.map(ctx => {
-                const warms = sel.map(b => ((b.status?.kvCache?.points || []).find(p => p.contextTokens === ctx)?.warmTTFTMs) || 0).filter(v => v > 0);
-                const bestWarm = warms.length ? Math.min(...warms) : 0;
-                return `<tr>
-                  <td style="font-weight:700;">${Math.round(ctx / 1024)}K</td>
-                  ${sel.map(b => {
-                    const pt = (b.status?.kvCache?.points || []).find(p => p.contextTokens === ctx);
-                    if (!pt) return `<td class="muted">—</td>`;
-                    const isBest = bestWarm > 0 && pt.warmTTFTMs === bestWarm;
-                    const srcInfo = pt.verifiedSource ? ` · ${esc(pt.verifiedSource)}${pt.loadBytes > 0 ? ` (${fmtBytes(pt.loadBytes)})` : ""}` : "";
-                    return `<td class="${isBest ? "winner-cell" : ""}">
-                      <div style="font-weight:${isBest ? 700 : 500};color:${isBest ? "var(--success)" : "inherit"};">${Math.round(pt.warmTTFTMs || 0).toLocaleString()} ms <span style="color:var(--teal);">(${(pt.speedupFactor || 0).toFixed(1)}x)</span></div>
-                      <div class="muted" style="font-size:10.5px;">cold ${Math.round(pt.coldTTFTMs || 0).toLocaleString()} ms · ${Math.round(pt.retrievalTokPerSec || 0).toLocaleString()} t/s${srcInfo}</div>
-                    </td>`;
-                  }).join("")}
-                </tr>`;
-              }).join("")}
-            </tbody>
+            <thead><tr><th>Context</th>${sel.map(renderKVCacheMatrixHeader).join("")}</tr></thead>
+            <tbody>${ctxList.map(ctx => renderKVCacheMatrixRow(sel, ctx)).join("")}</tbody>
           </table>
         </div>
       </div>`;
