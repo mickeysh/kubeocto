@@ -168,28 +168,56 @@ func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []hfSearchItem{}})
 		return
 	}
-	limit := 12
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 25 {
-			limit = n
-		}
-	}
+	limit := parseBoundedInt(r.URL.Query().Get("limit"), 12, 1, 25)
+	token := s.resolveQuerySecretToken(r)
 
-	var token string
-	if secName := strings.TrimSpace(r.URL.Query().Get("secret")); secName != "" {
-		ns := strings.TrimSpace(r.URL.Query().Get("namespace"))
-		key := strings.TrimSpace(r.URL.Query().Get("key"))
-		if key == "" {
-			key = "token"
-		}
-		if ns != "" {
-			var sec corev1.Secret
-			if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: secName}, &sec); err == nil {
-				token = strings.TrimSpace(string(sec.Data[key]))
-			}
-		}
+	raw, status, errMsg := fetchHFSearchResults(r.Context(), r, q, limit, token)
+	if errMsg != "" {
+		writeErr(w, status, errMsg)
+		return
 	}
+	cachedSet := s.buildClusterCachedModelSet(r.Context())
+	items := buildHFSearchItems(raw, cachedSet)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
 
+type rawHFModel struct {
+	ID          string `json:"id"`
+	Downloads   int64  `json:"downloads"`
+	Likes       int64  `json:"likes"`
+	PipelineTag string `json:"pipeline_tag"`
+	Gated       any    `json:"gated"`
+	Private     bool   `json:"private"`
+}
+
+func parseBoundedInt(raw string, def, minVal, maxVal int) int {
+	if raw == "" {
+		return def
+	}
+	if n, err := strconv.Atoi(raw); err == nil && n >= minVal && n <= maxVal {
+		return n
+	}
+	return def
+}
+
+func (s *Server) resolveQuerySecretToken(r *http.Request) string {
+	secName := strings.TrimSpace(r.URL.Query().Get("secret"))
+	ns := strings.TrimSpace(r.URL.Query().Get("namespace"))
+	if secName == "" || ns == "" {
+		return ""
+	}
+	key := strings.TrimSpace(r.URL.Query().Get("key"))
+	if key == "" {
+		key = "token"
+	}
+	var sec corev1.Secret
+	if err := s.Client.Get(r.Context(), types.NamespacedName{Namespace: ns, Name: secName}, &sec); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(sec.Data[key]))
+}
+
+func fetchHFSearchResults(parentCtx context.Context, r *http.Request, q string, limit int, token string) ([]rawHFModel, int, string) {
 	u := fmt.Sprintf("%s/api/models?search=%s&sort=downloads&direction=-1&limit=%d",
 		strings.TrimRight(hfAPIBaseURL, "/"), url.QueryEscape(q), limit)
 	if lib := strings.TrimSpace(r.URL.Query().Get("library")); lib != "" {
@@ -197,12 +225,11 @@ func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
 	} else if filt := strings.TrimSpace(r.URL.Query().Get("filter")); filt != "" {
 		u += "&filter=" + url.QueryEscape(filt)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, http.StatusInternalServerError, err.Error()
 	}
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
@@ -210,76 +237,76 @@ func (s *Server) handleHFSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, "HuggingFace Hub search failed: "+err.Error())
-		return
+		return nil, http.StatusBadGateway, "HuggingFace Hub search failed: " + err.Error()
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		writeErr(w, http.StatusBadGateway, fmt.Sprintf("HuggingFace Hub returned HTTP %d", resp.StatusCode))
-		return
+		return nil, http.StatusBadGateway, fmt.Sprintf("HuggingFace Hub returned HTTP %d", resp.StatusCode)
 	}
-
-	var raw []struct {
-		ID          string `json:"id"`
-		Downloads   int64  `json:"downloads"`
-		Likes       int64  `json:"likes"`
-		PipelineTag string `json:"pipeline_tag"`
-		Gated       any    `json:"gated"`
-		Private     bool   `json:"private"`
-	}
+	var raw []rawHFModel
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		writeErr(w, http.StatusBadGateway, "failed to decode HuggingFace response: "+err.Error())
-		return
+		return nil, http.StatusBadGateway, "failed to decode HuggingFace response: " + err.Error()
 	}
-	// Build lookup of models already cached in any ModelCache PVC in the cluster.
+	return raw, http.StatusOK, ""
+}
+
+func (s *Server) buildClusterCachedModelSet(ctx context.Context) map[string]bool {
 	cachedSet := map[string]bool{}
 	var caches v1alpha1.ModelCacheList
-	if err := s.Client.List(r.Context(), &caches); err == nil {
-		for i := range caches.Items {
-			mc := &caches.Items[i]
-			if mc.Spec.Contents != nil {
-				for _, mID := range mc.Spec.Contents.Models {
-					cachedSet[strings.ToLower(strings.TrimSpace(mID))] = true
-				}
+	if err := s.Client.List(ctx, &caches); err != nil {
+		return cachedSet
+	}
+	for i := range caches.Items {
+		mc := &caches.Items[i]
+		if mc.Spec.Contents != nil {
+			for _, mID := range mc.Spec.Contents.Models {
+				cachedSet[strings.ToLower(strings.TrimSpace(mID))] = true
 			}
-			for _, it := range mc.Status.CachedItems {
-				if it.Kind == "model" {
-					cachedSet[strings.ToLower(strings.TrimSpace(it.ID))] = true
-				}
+		}
+		for _, it := range mc.Status.CachedItems {
+			if it.Kind == "model" {
+				cachedSet[strings.ToLower(strings.TrimSpace(it.ID))] = true
 			}
 		}
 	}
+	return cachedSet
+}
 
+func buildHFSearchItems(raw []rawHFModel, cachedSet map[string]bool) []hfSearchItem {
 	items := make([]hfSearchItem, 0, len(raw))
 	for _, it := range raw {
 		if !v1alpha1.IsValidHFRepoID(it.ID) {
 			continue
 		}
-		gated := false
-		switch v := it.Gated.(type) {
-		case bool:
-			gated = v
-		case string:
-			gated = v != "" && v != "false"
-		}
 		hCfg := domain.InferModelConfigHeuristic(it.ID)
 		hFP := domain.EstimateFootprint(domain.PlacementRequest{Source: it.ID}, hCfg)
-		isVision := hCfg.IsVision || strings.Contains(strings.ToLower(it.PipelineTag), "image") || strings.Contains(strings.ToLower(it.PipelineTag), "vision")
+		pipeLow := strings.ToLower(it.PipelineTag)
 		items = append(items, hfSearchItem{
 			ID:                  it.ID,
 			Downloads:           it.Downloads,
 			Likes:               it.Likes,
 			PipelineTag:         it.PipelineTag,
-			Gated:               gated,
+			Gated:               parseHFGated(it.Gated),
 			Private:             it.Private,
 			IsMoE:               hCfg.IsMoE,
-			IsVision:            isVision,
+			IsVision:            hCfg.IsVision || strings.Contains(pipeLow, "image") || strings.Contains(pipeLow, "vision"),
 			EstimatedParamsB:    hCfg.EstimatedParamsB,
 			EstimatedWeightsGiB: hFP.WeightsGiB,
 			CachedInCluster:     cachedSet[strings.ToLower(it.ID)],
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	return items
+}
+
+func parseHFGated(v any) bool {
+	switch g := v.(type) {
+	case bool:
+		return g
+	case string:
+		return g != "" && g != "false"
+	default:
+		return false
+	}
 }
 
 func (s *Server) handleListCaches(w http.ResponseWriter, r *http.Request) {
@@ -486,25 +513,10 @@ func (s *Server) handlePatchCache(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if sizeStr := strings.TrimSpace(req.Size); sizeStr != "" {
-		newQty, err := resource.ParseQuantity(sizeStr)
-		if err != nil || newQty.Sign() <= 0 {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid storage size %q (use e.g. 500Gi or 1Ti)", sizeStr))
-			return
-		}
-		curStr := strings.TrimSpace(mc.Spec.Storage.Size)
-		if curStr == "" {
-			curStr = strings.TrimSpace(mc.Status.Capacity)
-		}
-		if curStr != "" {
-			if curQty, cerr := resource.ParseQuantity(curStr); cerr == nil && newQty.Cmp(curQty) < 0 {
-				writeErr(w, http.StatusBadRequest, fmt.Sprintf("Kubernetes PVCs can only be expanded, not shrunk (current: %s, requested: %s)", curQty.String(), newQty.String()))
-				return
-			}
-		}
-		mc.Spec.Storage.Size = sizeStr
+	if err := applyCacheSizePatch(&mc, req.Size); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
-
 	if req.ReclaimPolicy != nil && !mc.Status.Adopted && mc.Spec.Storage.ExistingPVC == "" {
 		if strings.EqualFold(strings.TrimSpace(*req.ReclaimPolicy), string(v1alpha1.CacheReclaimDelete)) {
 			mc.Spec.Storage.ReclaimPolicy = v1alpha1.CacheReclaimDelete
@@ -512,35 +524,72 @@ func (s *Server) handlePatchCache(w http.ResponseWriter, r *http.Request) {
 			mc.Spec.Storage.ReclaimPolicy = v1alpha1.CacheReclaimRetain
 		}
 	}
+	if err := s.applyCacheHFTokenPatch(r, ns, &mc, req); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	applyCacheContentsAndPrewarmPatch(&mc, req)
 
+	if err := s.Client.Update(r.Context(), &mc); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, mc)
+}
+
+func applyCacheSizePatch(mc *v1alpha1.ModelCache, rawSize string) error {
+	sizeStr := strings.TrimSpace(rawSize)
+	if sizeStr == "" {
+		return nil
+	}
+	newQty, err := resource.ParseQuantity(sizeStr)
+	if err != nil || newQty.Sign() <= 0 {
+		return fmt.Errorf("invalid storage size %q (use e.g. 500Gi or 1Ti)", sizeStr)
+	}
+	curStr := strings.TrimSpace(mc.Spec.Storage.Size)
+	if curStr == "" {
+		curStr = strings.TrimSpace(mc.Status.Capacity)
+	}
+	if curStr != "" {
+		if curQty, cerr := resource.ParseQuantity(curStr); cerr == nil && newQty.Cmp(curQty) < 0 {
+			return fmt.Errorf("Kubernetes PVCs can only be expanded, not shrunk (current: %s, requested: %s)", curQty.String(), newQty.String())
+		}
+	}
+	mc.Spec.Storage.Size = sizeStr
+	return nil
+}
+
+func (s *Server) applyCacheHFTokenPatch(r *http.Request, ns string, mc *v1alpha1.ModelCache, req patchCacheRequest) error {
 	if req.ClearHFToken {
 		mc.Spec.HFTokenSecretRef = nil
-	} else if strings.TrimSpace(req.HFTokenRaw) != "" {
+		return nil
+	}
+	secKey := strings.TrimSpace(req.HFTokenSecretKey)
+	if secKey == "" {
+		secKey = "token"
+	}
+	if strings.TrimSpace(req.HFTokenRaw) != "" {
 		secName := strings.TrimSpace(req.HFTokenNewSecretName)
 		if secName == "" {
 			secName = mc.Name + "-hf-token"
 		}
-		secKey := strings.TrimSpace(req.HFTokenSecretKey)
-		if secKey == "" {
-			secKey = "token"
-		}
 		ref, err := s.ensureHFTokenSecret(r, ns, secName, secKey, req.HFTokenRaw)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("failed to save HF token Secret: %v", err))
-			return
+			return fmt.Errorf("failed to save HF token Secret: %w", err)
 		}
 		mc.Spec.HFTokenSecretRef = ref
-	} else if strings.TrimSpace(req.HFTokenSecretName) != "" {
-		secKey := strings.TrimSpace(req.HFTokenSecretKey)
-		if secKey == "" {
-			secKey = "token"
-		}
+		return nil
+	}
+	if strings.TrimSpace(req.HFTokenSecretName) != "" {
 		mc.Spec.HFTokenSecretRef = &v1alpha1.SecretKeyRef{
 			Name: strings.TrimSpace(req.HFTokenSecretName),
 			Key:  secKey,
 		}
 	}
+	return nil
+}
 
+func applyCacheContentsAndPrewarmPatch(mc *v1alpha1.ModelCache, req patchCacheRequest) {
 	if mc.Spec.Contents == nil {
 		mc.Spec.Contents = &v1alpha1.ModelCacheContentsSpec{}
 	}
@@ -568,12 +617,6 @@ func (s *Server) handlePatchCache(w http.ResponseWriter, r *http.Request) {
 			mc.Spec.Prewarm.TriggerNonce = fmt.Sprintf("%d", time.Now().Unix())
 		}
 	}
-
-	if err := s.Client.Update(r.Context(), &mc); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, mc)
 }
 
 type warmCacheRequest struct {

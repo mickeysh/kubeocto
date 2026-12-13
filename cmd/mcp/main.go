@@ -225,34 +225,22 @@ func toolCatalog() []mcpTool {
 	}
 }
 
-func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]any) (any, error) {
-	strArg := func(k, def string) string {
-		if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-		return def
+func strArg(args map[string]any, k, def string) string {
+	if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
 	}
+	return def
+}
 
+func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]any) (any, error) {
 	switch name {
 	case "get_fleet_status":
-		health, err := c.doJSON(ctx, http.MethodGet, "/api/v1/health", nil)
-		if err != nil {
-			return nil, err
-		}
-		srvs, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/servers", nil)
-		mdls, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/models", nil)
-		arts, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/artifacts/config", nil)
-		return map[string]any{
-			"health":    health,
-			"servers":   srvs,
-			"models":    mdls,
-			"artifacts": arts,
-		}, nil
+		return c.toolFleetStatus(ctx)
 	case "list_servers":
 		return c.doJSON(ctx, http.MethodGet, "/api/v1/servers", nil)
 	case "list_models":
 		path := "/api/v1/models"
-		if ns := strArg("namespace", ""); ns != "" {
+		if ns := strArg(args, "namespace", ""); ns != "" {
 			path += "?namespace=" + ns
 		}
 		return c.doJSON(ctx, http.MethodGet, path, nil)
@@ -262,11 +250,11 @@ func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]a
 		return c.doJSON(ctx, http.MethodGet, "/api/v1/benchmarks", nil)
 	case "run_benchmark":
 		payload := map[string]any{
-			"namespace": strArg("namespace", "default"),
-			"modelRef":  strArg("modelRef", ""),
-			"suite":     strArg("suite", "quick"),
-			"serverRef": strArg("serverRef", ""),
-			"tag":       strArg("tag", ""),
+			"namespace": strArg(args, "namespace", "default"),
+			"modelRef":  strArg(args, "modelRef", ""),
+			"suite":     strArg(args, "suite", "quick"),
+			"serverRef": strArg(args, "serverRef", ""),
+			"tag":       strArg(args, "tag", ""),
 		}
 		return c.doJSON(ctx, http.MethodPost, "/api/v1/benchmarks", payload)
 	case "list_optimizations":
@@ -276,66 +264,87 @@ func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]a
 	case "get_catalog_templates":
 		return c.doJSON(ctx, http.MethodGet, "/api/v1/catalog/templates", nil)
 	case "export_model_k8s":
-		q := url.Values{}
-		if v, ok := args["portable"].(bool); ok && v {
-			q.Set("portable", "true")
-		}
-		if v, ok := args["includeService"].(bool); ok && !v {
-			q.Set("service", "false")
-		}
-		if v, ok := args["includePVCs"].(bool); ok && !v {
-			q.Set("pvc", "false")
-		}
-		if v, ok := args["includeKVPVC"].(bool); ok && !v {
-			q.Set("kvPvc", "false")
-		}
-		if tns := strArg("targetNamespace", ""); tns != "" {
-			q.Set("targetNamespace", tns)
-		}
-		if rawYAML := strArg("yaml", ""); rawYAML != "" {
-			qs := ""
-			if enc := q.Encode(); enc != "" {
-				qs = "?" + enc
-			}
-			return c.doText(ctx, http.MethodPost, "/api/v1/models/export-k8s"+qs, "text/yaml", []byte(rawYAML))
-		}
-		// Multi-model export via models[] or all=true
-		var multiRefs []string
-		if rawList, ok := args["models"].([]any); ok {
-			for _, item := range rawList {
-				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-					multiRefs = append(multiRefs, strings.TrimSpace(s))
-				}
-			}
-		}
-		exportAll, _ := args["all"].(bool)
-		if len(multiRefs) > 0 || exportAll {
-			if len(multiRefs) > 0 {
-				q.Set("models", strings.Join(multiRefs, ","))
-			}
-			if ns := strArg("namespace", ""); ns != "" {
-				q.Set("namespace", ns)
-			}
-			qs := ""
-			if enc := q.Encode(); enc != "" {
-				qs = "?" + enc
-			}
-			return c.doText(ctx, http.MethodGet, "/api/v1/models/export-k8s"+qs, "", nil)
-		}
-		modelName := strArg("name", "")
-		if modelName == "" {
-			return nil, fmt.Errorf("specify 'name' (single model), 'models' / 'all: true' (multi-model), or 'yaml' (raw KubeOcto YAML)")
-		}
-		ns := strArg("namespace", "default")
-		qs := ""
-		if enc := q.Encode(); enc != "" {
-			qs = "?" + enc
-		}
-		path := fmt.Sprintf("/api/v1/models/%s/%s/export-k8s%s", url.PathEscape(ns), url.PathEscape(modelName), qs)
-		return c.doText(ctx, http.MethodGet, path, "", nil)
+		return c.toolExportModelK8s(ctx, args)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
+}
+
+func (c *mcpClient) toolFleetStatus(ctx context.Context) (any, error) {
+	health, err := c.doJSON(ctx, http.MethodGet, "/api/v1/health", nil)
+	if err != nil {
+		return nil, err
+	}
+	srvs, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/servers", nil)
+	mdls, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/models", nil)
+	arts, _ := c.doJSON(ctx, http.MethodGet, "/api/v1/artifacts/config", nil)
+	return map[string]any{"health": health, "servers": srvs, "models": mdls, "artifacts": arts}, nil
+}
+
+func (c *mcpClient) toolExportModelK8s(ctx context.Context, args map[string]any) (any, error) {
+	q := buildExportQueryParams(args)
+	if rawYAML := strArg(args, "yaml", ""); rawYAML != "" {
+		return c.doText(ctx, http.MethodPost, "/api/v1/models/export-k8s"+encodeQuery(q), "text/yaml", []byte(rawYAML))
+	}
+	multiRefs := extractStringSliceArg(args, "models")
+	exportAll, _ := args["all"].(bool)
+	if len(multiRefs) > 0 || exportAll {
+		if len(multiRefs) > 0 {
+			q.Set("models", strings.Join(multiRefs, ","))
+		}
+		if ns := strArg(args, "namespace", ""); ns != "" {
+			q.Set("namespace", ns)
+		}
+		return c.doText(ctx, http.MethodGet, "/api/v1/models/export-k8s"+encodeQuery(q), "", nil)
+	}
+	modelName := strArg(args, "name", "")
+	if modelName == "" {
+		return nil, fmt.Errorf("specify 'name' (single model), 'models' / 'all: true' (multi-model), or 'yaml' (raw KubeOcto YAML)")
+	}
+	ns := strArg(args, "namespace", "default")
+	path := fmt.Sprintf("/api/v1/models/%s/%s/export-k8s%s", url.PathEscape(ns), url.PathEscape(modelName), encodeQuery(q))
+	return c.doText(ctx, http.MethodGet, path, "", nil)
+}
+
+func buildExportQueryParams(args map[string]any) url.Values {
+	q := url.Values{}
+	if v, ok := args["portable"].(bool); ok && v {
+		q.Set("portable", "true")
+	}
+	if v, ok := args["includeService"].(bool); ok && !v {
+		q.Set("service", "false")
+	}
+	if v, ok := args["includePVCs"].(bool); ok && !v {
+		q.Set("pvc", "false")
+	}
+	if v, ok := args["includeKVPVC"].(bool); ok && !v {
+		q.Set("kvPvc", "false")
+	}
+	if tns := strArg(args, "targetNamespace", ""); tns != "" {
+		q.Set("targetNamespace", tns)
+	}
+	return q
+}
+
+func extractStringSliceArg(args map[string]any, key string) []string {
+	rawList, ok := args[key].([]any)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, item := range rawList {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	return out
+}
+
+func encodeQuery(q url.Values) string {
+	if enc := q.Encode(); enc != "" {
+		return "?" + enc
+	}
+	return ""
 }
 
 func (c *mcpClient) handleRPC(ctx context.Context, req rpcRequest) *rpcResponse {

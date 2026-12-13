@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -18,9 +19,36 @@ import (
 
 // RunLongContext runs a salted cold-prefill and multi-key exact retrieval benchmark at the requested context length.
 func RunLongContext(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkLongContextSpec, onProgress ProgressFunc) (*v1alpha1.BenchmarkLongContextResult, error) {
-	targetTokens := 131072
-	numKeys := 3
-	reservedOut := 512
+	targetTokens, numKeys, reservedOut := resolveLongContextParams(spec)
+	if onProgress != nil {
+		onProgress(fmt.Sprintf("Long-context cold prefill (%dK tokens, %d keys)", targetTokens/1024, numKeys), 0.1)
+	}
+
+	prompt, keys, estInputTokens := BuildSaltedLongContextPrompt(targetTokens, numKeys)
+	res := &v1alpha1.BenchmarkLongContextResult{
+		TargetTokens: targetTokens, InputTokens: estInputTokens, ReservedOutputTokens: reservedOut,
+		KeysTotal: len(keys), KeysExpected: keys,
+	}
+
+	resp, start, err := sendLongContextRequest(ctx, target, prompt, reservedOut)
+	if err != nil {
+		res.Error = err.Error()
+		return res, err
+	}
+	defer resp.Body.Close()
+
+	streamStats := consumeLongContextSSE(resp.Body)
+	if streamStats.firstTokenAt.IsZero() {
+		err = fmt.Errorf("empty long-context response")
+		res.Error = err.Error()
+		return res, err
+	}
+	populateLongContextMetrics(res, start, streamStats, keys)
+	return res, nil
+}
+
+func resolveLongContextParams(spec *v1alpha1.BenchmarkLongContextSpec) (int, int, int) {
+	targetTokens, numKeys, reservedOut := 131072, 3, 512
 	if spec != nil {
 		if spec.TargetTokens > 0 {
 			targetTokens = spec.TargetTokens
@@ -35,62 +63,54 @@ func RunLongContext(ctx context.Context, target TargetConfig, spec *v1alpha1.Ben
 	if numKeys > 10 {
 		numKeys = 10
 	}
-	if onProgress != nil {
-		onProgress(fmt.Sprintf("Long-context cold prefill (%dK tokens, %d keys)", targetTokens/1024, numKeys), 0.1)
-	}
+	return targetTokens, numKeys, reservedOut
+}
 
-	prompt, keys, estInputTokens := BuildSaltedLongContextPrompt(targetTokens, numKeys)
-	res := &v1alpha1.BenchmarkLongContextResult{
-		TargetTokens:         targetTokens,
-		InputTokens:          estInputTokens,
-		ReservedOutputTokens: reservedOut,
-		KeysTotal:            len(keys),
-		KeysExpected:         keys,
-	}
-
+func sendLongContextRequest(ctx context.Context, target TargetConfig, prompt string, reservedOut int) (*http.Response, time.Time, error) {
 	cli := &http.Client{Timeout: 15 * time.Minute}
-	payload := map[string]any{
+	bodyBytes, _ := json.Marshal(map[string]any{
 		"model":          target.ModelID,
 		"messages":       []map[string]string{{"role": "user", "content": prompt}},
 		"max_tokens":     reservedOut,
 		"temperature":    0.0,
 		"stream":         true,
 		"stream_options": map[string]bool{"include_usage": true},
-	}
-	bodyBytes, _ := json.Marshal(payload)
-
+	})
 	u := strings.TrimRight(target.BaseURL, "/") + "/v1/chat/completions"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(bodyBytes))
 	if err != nil {
-		res.Error = err.Error()
-		return res, err
+		return nil, time.Time{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if target.AuthToken != "" {
 		req.Header.Set("Authorization", "Bearer "+target.AuthToken)
 	}
-
 	start := time.Now()
 	resp, err := cli.Do(req)
 	if err != nil {
-		res.Error = err.Error()
-		return res, err
+		return nil, start, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		err = fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-		res.Error = err.Error()
-		return res, err
+		_ = resp.Body.Close()
+		return nil, start, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
+	return resp, start, nil
+}
 
-	scanner := bufio.NewScanner(resp.Body)
+type longContextStreamStats struct {
+	firstTokenAt   time.Time
+	fullOut        string
+	promptToks     int
+	completionToks int
+	chunkCount     int
+}
+
+func consumeLongContextSSE(body io.Reader) longContextStreamStats {
+	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
-	var firstTokenAt time.Time
+	var stats longContextStreamStats
 	var fullOut strings.Builder
-	var promptToks, completionToks, chunkCount int
-
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
@@ -112,67 +132,58 @@ func RunLongContext(ctx context.Context, target TargetConfig, spec *v1alpha1.Ben
 				CompletionTokens int `json:"completion_tokens"`
 			} `json:"usage"`
 		}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		if json.Unmarshal([]byte(data), &chunk) != nil {
 			continue
 		}
 		if chunk.Usage != nil {
 			if chunk.Usage.PromptTokens > 0 {
-				promptToks = chunk.Usage.PromptTokens
+				stats.promptToks = chunk.Usage.PromptTokens
 			}
 			if chunk.Usage.CompletionTokens > 0 {
-				completionToks = chunk.Usage.CompletionTokens
+				stats.completionToks = chunk.Usage.CompletionTokens
 			}
 		}
 		if len(chunk.Choices) > 0 {
-			txt := chunk.Choices[0].Delta.Content + chunk.Choices[0].Delta.ReasoningContent
-			if txt != "" {
-				if firstTokenAt.IsZero() {
-					firstTokenAt = time.Now()
+			if txt := chunk.Choices[0].Delta.Content + chunk.Choices[0].Delta.ReasoningContent; txt != "" {
+				if stats.firstTokenAt.IsZero() {
+					stats.firstTokenAt = time.Now()
 				}
-				chunkCount++
+				stats.chunkCount++
 				fullOut.WriteString(txt)
 			}
 		}
 	}
+	stats.fullOut = fullOut.String()
+	return stats
+}
 
+func populateLongContextMetrics(res *v1alpha1.BenchmarkLongContextResult, start time.Time, st longContextStreamStats, keys []string) {
 	totalSec := time.Since(start).Seconds()
-	if firstTokenAt.IsZero() {
-		err = fmt.Errorf("empty long-context response")
-		res.Error = err.Error()
-		return res, err
+	ttftSec := math.Max(st.firstTokenAt.Sub(start).Seconds(), 0.001)
+	if st.promptToks > 0 {
+		res.InputTokens = st.promptToks
 	}
-	ttftSec := firstTokenAt.Sub(start).Seconds()
-	if ttftSec <= 0 {
-		ttftSec = 0.001
-	}
-	if promptToks > 0 {
-		res.InputTokens = promptToks
-	}
+	completionToks := st.completionToks
 	if completionToks <= 0 {
-		if chunkCount > 0 {
-			completionToks = chunkCount
+		if st.chunkCount > 0 {
+			completionToks = st.chunkCount
 		} else {
-			completionToks = maxInt(1, fullOut.Len()/4)
+			completionToks = maxInt(1, len(st.fullOut)/4)
 		}
 	}
-
 	decodeSec := totalSec - ttftSec
 	if decodeSec <= 0.01 {
 		decodeSec = totalSec
 	}
-
 	res.TTFTSeconds = round2(ttftSec)
 	res.ColdPrefillTokPerSec = round1(float64(res.InputTokens) / ttftSec)
 	res.DecodeTokPerSec = round2(float64(completionToks) / decodeSec)
-
-	outText := fullOut.String()
 	for _, k := range keys {
-		if strings.Contains(outText, k) {
+		if strings.Contains(st.fullOut, k) {
 			res.KeysMatched = append(res.KeysMatched, k)
 		}
 	}
 	res.KeysFound = len(res.KeysMatched)
-	return res, nil
 }
 
 // BuildSaltedLongContextPrompt builds a cold-prefill prompt with a unique run salt and N exact random keys

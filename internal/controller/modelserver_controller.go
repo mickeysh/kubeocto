@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
+	"github.com/kubeocto/kubeocto/internal/omlx"
 )
 
 // ModelServerReconciler reconciles ModelServer resources (omlx and kubernetes hosts).
@@ -63,24 +64,8 @@ func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Requ
 		return r.setError(ctx, srv, "Unreachable", fmt.Sprintf("health check failed: %v", err))
 	}
 
-	if srv.Spec.Omlx.GlobalSettings != nil && len(srv.Spec.Omlx.GlobalSettings.Raw) > 0 {
-		cond := meta.FindStatusCondition(srv.Status.Conditions, "GlobalSettingsApplied")
-		if cond == nil || cond.ObservedGeneration != srv.Generation {
-			var gs map[string]any
-			if err := json.Unmarshal(srv.Spec.Omlx.GlobalSettings.Raw, &gs); err != nil {
-				return r.setError(ctx, srv, "InvalidGlobalSettings", err.Error())
-			}
-			if err := omlxCli.UpdateGlobalSettings(ctx, gs); err != nil {
-				return r.setError(ctx, srv, "GlobalSettingsError", err.Error())
-			}
-			meta.SetStatusCondition(&srv.Status.Conditions, metav1.Condition{
-				Type:               "GlobalSettingsApplied",
-				Status:             metav1.ConditionTrue,
-				ObservedGeneration: srv.Generation,
-				Reason:             "Applied",
-				Message:            "global settings applied to oMLX server",
-			})
-		}
+	if res, failed := r.syncOmlxGlobalSettings(ctx, srv, omlxCli); failed {
+		return res, nil
 	}
 
 	models, err := omlxCli.ListModels(ctx)
@@ -104,22 +89,7 @@ func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Requ
 
 	var unmanaged []string
 	if srv.Spec.Omlx.DiscoverModels {
-		var crList v1alpha1.ModelList
-		if err := r.List(ctx, &crList, client.InNamespace(srv.Namespace)); err == nil {
-			managed := make(map[string]struct{}, len(crList.Items))
-			for _, item := range crList.Items {
-				for _, ref := range item.Spec.ResolvedServerRefs() {
-					if ref == srv.Name {
-						managed[item.Spec.ModelID] = struct{}{}
-					}
-				}
-			}
-			for _, id := range modelIDs {
-				if _, ok := managed[id]; !ok {
-					unmanaged = append(unmanaged, id)
-				}
-			}
-		}
+		unmanaged = r.discoverUnmanagedOmlxModels(ctx, srv, modelIDs)
 	}
 
 	srv.Status.Ready = true
@@ -131,11 +101,8 @@ func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Requ
 	srv.Status.UnmanagedModels = unmanaged
 	srv.Status.Message = fmt.Sprintf("%d/%d models loaded", loadedCount, len(modelIDs))
 	meta.SetStatusCondition(&srv.Status.Conditions, metav1.Condition{
-		Type:               "Ready",
-		Status:             metav1.ConditionTrue,
-		ObservedGeneration: srv.Generation,
-		Reason:             "Connected",
-		Message:            srv.Status.Message,
+		Type: "Ready", Status: metav1.ConditionTrue,
+		ObservedGeneration: srv.Generation, Reason: "Connected", Message: srv.Status.Message,
 	})
 
 	if modelServerStatusChanged(origStatus, &srv.Status) {
@@ -147,6 +114,52 @@ func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Requ
 		}
 	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
+}
+
+func (r *ModelServerReconciler) syncOmlxGlobalSettings(ctx context.Context, srv *v1alpha1.ModelServer, omlxCli *omlx.Client) (ctrl.Result, bool) {
+	if srv.Spec.Omlx.GlobalSettings == nil || len(srv.Spec.Omlx.GlobalSettings.Raw) == 0 {
+		return ctrl.Result{}, false
+	}
+	cond := meta.FindStatusCondition(srv.Status.Conditions, "GlobalSettingsApplied")
+	if cond != nil && cond.ObservedGeneration == srv.Generation {
+		return ctrl.Result{}, false
+	}
+	var gs map[string]any
+	if err := json.Unmarshal(srv.Spec.Omlx.GlobalSettings.Raw, &gs); err != nil {
+		res, _ := r.setError(ctx, srv, "InvalidGlobalSettings", err.Error())
+		return res, true
+	}
+	if err := omlxCli.UpdateGlobalSettings(ctx, gs); err != nil {
+		res, _ := r.setError(ctx, srv, "GlobalSettingsError", err.Error())
+		return res, true
+	}
+	meta.SetStatusCondition(&srv.Status.Conditions, metav1.Condition{
+		Type: "GlobalSettingsApplied", Status: metav1.ConditionTrue,
+		ObservedGeneration: srv.Generation, Reason: "Applied", Message: "global settings applied to oMLX server",
+	})
+	return ctrl.Result{}, false
+}
+
+func (r *ModelServerReconciler) discoverUnmanagedOmlxModels(ctx context.Context, srv *v1alpha1.ModelServer, modelIDs []string) []string {
+	var crList v1alpha1.ModelList
+	if err := r.List(ctx, &crList, client.InNamespace(srv.Namespace)); err != nil {
+		return nil
+	}
+	managed := make(map[string]struct{}, len(crList.Items))
+	for _, item := range crList.Items {
+		for _, ref := range item.Spec.ResolvedServerRefs() {
+			if ref == srv.Name {
+				managed[item.Spec.ModelID] = struct{}{}
+			}
+		}
+	}
+	var unmanaged []string
+	for _, id := range modelIDs {
+		if _, ok := managed[id]; !ok {
+			unmanaged = append(unmanaged, id)
+		}
+	}
+	return unmanaged
 }
 
 func (r *ModelServerReconciler) reconcileKubernetes(ctx context.Context, srv *v1alpha1.ModelServer) (ctrl.Result, error) {

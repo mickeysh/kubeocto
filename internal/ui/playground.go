@@ -26,40 +26,45 @@ type playgroundChatRequest struct {
 }
 
 func (s *Server) resolveModelEndpointAndAuth(ctx context.Context, m *v1alpha1.Model, serverRef string) (baseURL, authToken, resolvedServer string, err error) {
-	refs := m.Spec.ResolvedServerRefs()
 	srvName := serverRef
-	if srvName == "" && len(refs) > 0 {
-		srvName = refs[0]
+	if srvName == "" {
+		if refs := m.Spec.ResolvedServerRefs(); len(refs) > 0 {
+			srvName = refs[0]
+		}
 	}
 	var srv v1alpha1.ModelServer
-	hasSrv := false
-	if srvName != "" {
-		if gErr := s.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: srvName}, &srv); gErr == nil {
-			hasSrv = true
-		}
-	}
+	hasSrv := srvName != "" && s.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: srvName}, &srv) == nil
 
-	if hasSrv && srv.Spec.Type == v1alpha1.ServerTypeOmlx && srv.Spec.Omlx != nil {
-		baseURL = srv.Spec.Omlx.Endpoint
-	} else {
-		for _, st := range m.Status.Servers {
-			if (srvName == "" || st.Server == srvName) && st.Address != "" {
-				if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
-					baseURL = st.Address
-				} else if m.Spec.Port > 0 {
-					baseURL = fmt.Sprintf("http://%s:%d", st.Address, m.Spec.Port)
-				}
-				break
-			}
-		}
-		if baseURL == "" && m.Status.ServiceEndpoint != "" {
-			baseURL = m.Status.ServiceEndpoint
-		}
-	}
+	baseURL = resolveModelBaseURL(m, &srv, hasSrv, srvName)
 	if baseURL == "" {
 		return "", "", srvName, fmt.Errorf("unable to resolve HTTP endpoint for %s/%s (ensure model is Ready)", m.Namespace, m.Name)
 	}
+	authToken, err = s.resolveModelAuthToken(ctx, m, &srv, hasSrv)
+	if err != nil {
+		return "", "", srvName, err
+	}
+	return strings.TrimRight(baseURL, "/"), authToken, srvName, nil
+}
 
+func resolveModelBaseURL(m *v1alpha1.Model, srv *v1alpha1.ModelServer, hasSrv bool, srvName string) string {
+	if hasSrv && srv.Spec.Type == v1alpha1.ServerTypeOmlx && srv.Spec.Omlx != nil {
+		return srv.Spec.Omlx.Endpoint
+	}
+	for _, st := range m.Status.Servers {
+		if (srvName == "" || st.Server == srvName) && st.Address != "" {
+			if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
+				return st.Address
+			}
+			if m.Spec.Port > 0 {
+				return fmt.Sprintf("http://%s:%d", st.Address, m.Spec.Port)
+			}
+			break
+		}
+	}
+	return m.Status.ServiceEndpoint
+}
+
+func (s *Server) resolveModelAuthToken(ctx context.Context, m *v1alpha1.Model, srv *v1alpha1.ModelServer, hasSrv bool) (string, error) {
 	var authRef *v1alpha1.SecretKeyRef
 	switch {
 	case m.Spec.SmokeTest != nil && m.Spec.SmokeTest.AuthSecretRef != nil:
@@ -67,18 +72,18 @@ func (s *Server) resolveModelEndpointAndAuth(ctx context.Context, m *v1alpha1.Mo
 	case hasSrv && srv.Spec.Omlx != nil && srv.Spec.Omlx.AuthSecretRef != nil:
 		authRef = srv.Spec.Omlx.AuthSecretRef
 	}
-	if authRef != nil && authRef.Name != "" {
-		var sec corev1.Secret
-		if gErr := s.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: authRef.Name}, &sec); gErr != nil {
-			return "", "", srvName, fmt.Errorf("failed to read auth Secret %s/%s: %w", m.Namespace, authRef.Name, gErr)
-		}
-		key := strings.TrimSpace(authRef.Key)
-		if key == "" {
-			key = "api_key"
-		}
-		authToken = strings.TrimSpace(string(sec.Data[key]))
+	if authRef == nil || authRef.Name == "" {
+		return "", nil
 	}
-	return strings.TrimRight(baseURL, "/"), authToken, srvName, nil
+	var sec corev1.Secret
+	if err := s.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: authRef.Name}, &sec); err != nil {
+		return "", fmt.Errorf("failed to read auth Secret %s/%s: %w", m.Namespace, authRef.Name, err)
+	}
+	key := strings.TrimSpace(authRef.Key)
+	if key == "" {
+		key = "api_key"
+	}
+	return strings.TrimSpace(string(sec.Data[key])), nil
 }
 
 // handleModelChat proxies streaming OpenAI /v1/chat/completions over SSE with server-measured TTFT & tok/s.
@@ -89,7 +94,6 @@ func (s *Server) handleModelChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-
 	var req playgroundChatRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid chat payload: "+err.Error())
@@ -99,44 +103,18 @@ func (s *Server) handleModelChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "messages must not be empty")
 		return
 	}
-
 	baseURL, authToken, _, err := s.resolveModelEndpointAndAuth(r.Context(), &m, req.ServerRef)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
 
-	maxTokens := req.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 1024
-	}
-	payload := map[string]any{
-		"model":          m.Spec.ModelID,
-		"messages":       req.Messages,
-		"max_tokens":     maxTokens,
-		"stream":         true,
-		"stream_options": map[string]any{"include_usage": true},
-	}
-	if req.Temperature != nil {
-		payload["temperature"] = *req.Temperature
-	}
-	if req.EnableThinking != nil {
-		payload["chat_template_kwargs"] = map[string]any{"enable_thinking": *req.EnableThinking}
-	}
-	rawBody, _ := json.Marshal(payload)
-
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-
-	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/chat/completions", bytes.NewReader(rawBody))
+	upReq, err := buildUpstreamChatRequest(ctx, baseURL, authToken, m.Spec.ModelID, req)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	upReq.Header.Set("Content-Type", "application/json")
-	upReq.Header.Set("Accept", "text/event-stream")
-	if authToken != "" {
-		upReq.Header.Set("Authorization", "Bearer "+authToken)
 	}
 
 	started := time.Now()
@@ -153,18 +131,91 @@ func (s *Server) handleModelChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	proxyChatSSEStream(w, resp.Body, started)
+}
+
+func buildUpstreamChatRequest(ctx context.Context, baseURL, authToken, modelID string, req playgroundChatRequest) (*http.Request, error) {
+	maxTokens := req.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 1024
+	}
+	payload := map[string]any{
+		"model":          modelID,
+		"messages":       req.Messages,
+		"max_tokens":     maxTokens,
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+	}
+	if req.Temperature != nil {
+		payload["temperature"] = *req.Temperature
+	}
+	if req.EnableThinking != nil {
+		payload["chat_template_kwargs"] = map[string]any{"enable_thinking": *req.EnableThinking}
+	}
+	rawBody, _ := json.Marshal(payload)
+	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/chat/completions", bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, err
+	}
+	upReq.Header.Set("Content-Type", "application/json")
+	upReq.Header.Set("Accept", "text/event-stream")
+	if authToken != "" {
+		upReq.Header.Set("Authorization", "Bearer "+authToken)
+	}
+	return upReq, nil
+}
+
+type sseStreamMetrics struct {
+	firstTokenAt          time.Time
+	chunkTokens           int
+	usageCompletionTokens int
+	usagePromptTokens     int
+}
+
+func (m *sseStreamMetrics) observeChunk(data string) {
+	var parsed struct {
+		Choices []struct {
+			Delta struct {
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				Reasoning        string `json:"reasoning"`
+			} `json:"delta"`
+		} `json:"choices"`
+		Usage *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal([]byte(data), &parsed) != nil {
+		return
+	}
+	if parsed.Usage != nil {
+		if parsed.Usage.CompletionTokens > 0 {
+			m.usageCompletionTokens = parsed.Usage.CompletionTokens
+		}
+		if parsed.Usage.PromptTokens > 0 {
+			m.usagePromptTokens = parsed.Usage.PromptTokens
+		}
+	}
+	for _, ch := range parsed.Choices {
+		if ch.Delta.Content != "" || ch.Delta.ReasoningContent != "" || ch.Delta.Reasoning != "" {
+			if m.firstTokenAt.IsZero() {
+				m.firstTokenAt = time.Now()
+			}
+			m.chunkTokens++
+		}
+	}
+}
+
+func proxyChatSSEStream(w http.ResponseWriter, body io.Reader, started time.Time) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	flusher, _ := w.(http.Flusher)
 
-	var firstTokenAt time.Time
-	var chunkTokens int
-	var usageCompletionTokens int
-	var usagePromptTokens int
-
-	scanner := bufio.NewScanner(resp.Body)
+	var stats sseStreamMetrics
+	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -178,68 +229,36 @@ func (s *Server) handleModelChat(w http.ResponseWriter, r *http.Request) {
 		if data == "[DONE]" {
 			break
 		}
-
-		// Inspect chunk for TTFT & usage metrics while forwarding raw OpenAI SSE chunk.
-		var parsed struct {
-			Choices []struct {
-				Delta struct {
-					Content          string `json:"content"`
-					ReasoningContent string `json:"reasoning_content"`
-					Reasoning        string `json:"reasoning"`
-				} `json:"delta"`
-			} `json:"choices"`
-			Usage *struct {
-				PromptTokens     int `json:"prompt_tokens"`
-				CompletionTokens int `json:"completion_tokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal([]byte(data), &parsed) == nil {
-			if parsed.Usage != nil {
-				if parsed.Usage.CompletionTokens > 0 {
-					usageCompletionTokens = parsed.Usage.CompletionTokens
-				}
-				if parsed.Usage.PromptTokens > 0 {
-					usagePromptTokens = parsed.Usage.PromptTokens
-				}
-			}
-			for _, ch := range parsed.Choices {
-				if ch.Delta.Content != "" || ch.Delta.ReasoningContent != "" || ch.Delta.Reasoning != "" {
-					if firstTokenAt.IsZero() {
-						firstTokenAt = time.Now()
-					}
-					chunkTokens++
-				}
-			}
-		}
-
+		stats.observeChunk(data)
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 		if flusher != nil {
 			flusher.Flush()
 		}
 	}
 
+	writeSSEMetricsEvent(w, flusher, started, stats)
+}
+
+func writeSSEMetricsEvent(w http.ResponseWriter, flusher http.Flusher, started time.Time, stats sseStreamMetrics) {
 	totalDur := time.Since(started)
 	ttftMs := int64(0)
-	if !firstTokenAt.IsZero() {
-		ttftMs = firstTokenAt.Sub(started).Milliseconds()
-	}
-	completionTokens := usageCompletionTokens
-	if completionTokens == 0 {
-		completionTokens = chunkTokens
-	}
 	genDur := totalDur
-	if !firstTokenAt.IsZero() {
-		genDur = time.Since(firstTokenAt)
+	if !stats.firstTokenAt.IsZero() {
+		ttftMs = stats.firstTokenAt.Sub(started).Milliseconds()
+		genDur = time.Since(stats.firstTokenAt)
+	}
+	completionTokens := stats.usageCompletionTokens
+	if completionTokens == 0 {
+		completionTokens = stats.chunkTokens
 	}
 	tokPerSec := 0.0
 	if completionTokens > 0 && genDur.Seconds() > 0.001 {
 		tokPerSec = float64(completionTokens) / genDur.Seconds()
 	}
-
 	metricsJSON, _ := json.Marshal(map[string]any{
 		"ttftMs":           ttftMs,
 		"totalMs":          totalDur.Milliseconds(),
-		"promptTokens":     usagePromptTokens,
+		"promptTokens":     stats.usagePromptTokens,
 		"completionTokens": completionTokens,
 		"tokPerSec":        tokPerSec,
 	})
