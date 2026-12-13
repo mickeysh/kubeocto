@@ -49,93 +49,106 @@ func DefaultExportOptions() ExportOptions {
 	}
 }
 
+func resolveCachePVCName(mc *v1alpha1.ModelCache) string {
+	if mc.Status.PVCName != "" {
+		return mc.Status.PVCName
+	}
+	if mc.Spec.Storage.ExistingPVC != "" {
+		return mc.Spec.Storage.ExistingPVC
+	}
+	return mc.Name
+}
+
+func upsertPVCVolume(podSpec *corev1.PodSpec, volName, pvcName string) {
+	src := &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}
+	for i := range podSpec.Volumes {
+		if podSpec.Volumes[i].Name == volName {
+			podSpec.Volumes[i].PersistentVolumeClaim = src
+			return
+		}
+	}
+	podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
+		Name:         volName,
+		VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: src},
+	})
+}
+
+func upsertVolumeMount(c *corev1.Container, volName, mountPath string) {
+	for i := range c.VolumeMounts {
+		if c.VolumeMounts[i].Name == volName {
+			c.VolumeMounts[i].MountPath = mountPath
+			return
+		}
+	}
+	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: volName, MountPath: mountPath})
+}
+
+func upsertEnvVar(c *corev1.Container, ev corev1.EnvVar) {
+	for i := range c.Env {
+		if c.Env[i].Name == ev.Name {
+			c.Env[i] = ev
+			return
+		}
+	}
+	c.Env = append(c.Env, ev)
+}
+
+func warnMultiNodeRWOCache(mc *v1alpha1.ModelCache, serverCount int) string {
+	if serverCount <= 1 {
+		return ""
+	}
+	modes := mc.Status.AccessModes
+	if len(modes) == 0 {
+		modes = mc.Spec.Storage.AccessModes
+	}
+	if len(modes) == 0 {
+		return ""
+	}
+	for _, m := range modes {
+		if m == string(corev1.ReadWriteMany) || m == "RWX" {
+			return ""
+		}
+	}
+	return fmt.Sprintf("ModelCache %q uses ReadWriteOnce (RWO) but Model spans %d servers; use ReadWriteMany (RWX) to avoid multi-node scheduling deadlocks", mc.Name, serverCount)
+}
+
 // InjectCacheIntoPodSpec mounts a ModelCache PVC and injects HF/kernel env vars + optional HF_TOKEN secretKeyRef
 // onto the primary container of a Model PodSpec. Returns a warning message if an RWO cache is used across >1 servers.
 func InjectCacheIntoPodSpec(podSpec *corev1.PodSpec, ref *v1alpha1.CacheRefSpec, mc *v1alpha1.ModelCache, serverCount int) string {
 	if podSpec == nil || ref == nil || mc == nil || len(podSpec.Containers) == 0 {
 		return ""
 	}
-	pvcName := mc.Status.PVCName
-	if pvcName == "" {
-		if mc.Spec.Storage.ExistingPVC != "" {
-			pvcName = mc.Spec.Storage.ExistingPVC
-		} else {
-			pvcName = mc.Name
-		}
-	}
 	mountPath := strings.TrimSpace(ref.MountPath)
 	if mountPath == "" {
 		mountPath = "/cache"
 	}
-
 	const volName = "kubeocto-cache"
-	hasVol := false
-	for i := range podSpec.Volumes {
-		if podSpec.Volumes[i].Name == volName {
-			podSpec.Volumes[i].PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}
-			hasVol = true
-			break
-		}
-	}
-	if !hasVol {
-		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-			Name: volName,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName},
-			},
-		})
-	}
-
+	upsertPVCVolume(podSpec, volName, resolveCachePVCName(mc))
 	c := &podSpec.Containers[0]
-	hasMount := false
-	for i := range c.VolumeMounts {
-		if c.VolumeMounts[i].Name == volName {
-			c.VolumeMounts[i].MountPath = mountPath
-			hasMount = true
-			break
-		}
-	}
-	if !hasMount {
-		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
-			Name:      volName,
-			MountPath: mountPath,
-		})
-	}
-
-	setEnv := func(ev corev1.EnvVar) {
-		for i := range c.Env {
-			if c.Env[i].Name == ev.Name {
-				c.Env[i] = ev
-				return
-			}
-		}
-		c.Env = append(c.Env, ev)
-	}
+	upsertVolumeMount(c, volName, mountPath)
 
 	hfHome := path.Join(mountPath, "huggingface")
-	setEnv(corev1.EnvVar{Name: "HF_HOME", Value: hfHome})
-	setEnv(corev1.EnvVar{Name: "HF_HUB_CACHE", Value: path.Join(hfHome, "hub")})
-	setEnv(corev1.EnvVar{Name: "HUGGINGFACE_HUB_CACHE", Value: path.Join(hfHome, "hub")})
-	setEnv(corev1.EnvVar{Name: "HF_DATASETS_CACHE", Value: path.Join(hfHome, "datasets")})
-	setEnv(corev1.EnvVar{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"})
+	upsertEnvVar(c, corev1.EnvVar{Name: "HF_HOME", Value: hfHome})
+	upsertEnvVar(c, corev1.EnvVar{Name: "HF_HUB_CACHE", Value: path.Join(hfHome, "hub")})
+	upsertEnvVar(c, corev1.EnvVar{Name: "HUGGINGFACE_HUB_CACHE", Value: path.Join(hfHome, "hub")})
+	upsertEnvVar(c, corev1.EnvVar{Name: "HF_DATASETS_CACHE", Value: path.Join(hfHome, "datasets")})
+	upsertEnvVar(c, corev1.EnvVar{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"})
 
-	mountKernels := ref.MountKernels == nil || *ref.MountKernels
-	if mountKernels {
+	if ref.MountKernels == nil || *ref.MountKernels {
 		kRoot := path.Join(mountPath, "kernels")
-		setEnv(corev1.EnvVar{Name: "TRITON_CACHE_DIR", Value: path.Join(kRoot, "triton")})
-		setEnv(corev1.EnvVar{Name: "VLLM_CACHE_ROOT", Value: path.Join(kRoot, "vllm")})
-		setEnv(corev1.EnvVar{Name: "FLASHINFER_WORKSPACE_BASE", Value: path.Join(kRoot, "flashinfer")})
-		setEnv(corev1.EnvVar{Name: "TORCHINDUCTOR_CACHE_DIR", Value: path.Join(kRoot, "torchinductor")})
-		setEnv(corev1.EnvVar{Name: "CUDA_CACHE_PATH", Value: path.Join(kRoot, "cuda")})
+		upsertEnvVar(c, corev1.EnvVar{Name: "TRITON_CACHE_DIR", Value: path.Join(kRoot, "triton")})
+		upsertEnvVar(c, corev1.EnvVar{Name: "VLLM_CACHE_ROOT", Value: path.Join(kRoot, "vllm")})
+		upsertEnvVar(c, corev1.EnvVar{Name: "FLASHINFER_WORKSPACE_BASE", Value: path.Join(kRoot, "flashinfer")})
+		upsertEnvVar(c, corev1.EnvVar{Name: "TORCHINDUCTOR_CACHE_DIR", Value: path.Join(kRoot, "torchinductor")})
+		upsertEnvVar(c, corev1.EnvVar{Name: "CUDA_CACHE_PATH", Value: path.Join(kRoot, "cuda")})
 	}
 
-	injectToken := ref.InjectHFToken == nil || *ref.InjectHFToken
-	if injectToken && mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
+	if (ref.InjectHFToken == nil || *ref.InjectHFToken) && mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
 		key := mc.Spec.HFTokenSecretRef.Key
 		if key == "" {
 			key = "token"
 		}
-		setEnv(corev1.EnvVar{
+		upsertEnvVar(c, corev1.EnvVar{
 			Name: "HF_TOKEN",
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
@@ -145,24 +158,7 @@ func InjectCacheIntoPodSpec(podSpec *corev1.PodSpec, ref *v1alpha1.CacheRefSpec,
 			},
 		})
 	}
-
-	if serverCount > 1 {
-		hasRWX := false
-		modes := mc.Status.AccessModes
-		if len(modes) == 0 {
-			modes = mc.Spec.Storage.AccessModes
-		}
-		for _, m := range modes {
-			if m == string(corev1.ReadWriteMany) || m == "RWX" {
-				hasRWX = true
-				break
-			}
-		}
-		if len(modes) > 0 && !hasRWX {
-			return fmt.Sprintf("ModelCache %q uses ReadWriteOnce (RWO) but Model spans %d servers; use ReadWriteMany (RWX) to avoid multi-node scheduling deadlocks", mc.Name, serverCount)
-		}
-	}
-	return ""
+	return warnMultiNodeRWOCache(mc, serverCount)
 }
 
 // InjectKVOffloadIntoPodSpec mounts a per-server node-local NVMe/disk PVC and injects LMCache env vars
@@ -176,86 +172,50 @@ func InjectKVOffloadIntoPodSpec(podSpec *corev1.PodSpec, kv *v1alpha1.KVOffloadS
 		mountPath = "/kv-cache"
 	}
 	const volName = "kubeocto-kv-offload"
-	hasVol := false
-	for i := range podSpec.Volumes {
-		if podSpec.Volumes[i].Name == volName {
-			podSpec.Volumes[i].PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}
-			hasVol = true
-			break
-		}
-	}
-	if !hasVol {
-		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-			Name: volName,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName},
-			},
-		})
-	}
-
+	upsertPVCVolume(podSpec, volName, pvcName)
 	c := &podSpec.Containers[0]
-	hasMount := false
-	for i := range c.VolumeMounts {
-		if c.VolumeMounts[i].Name == volName {
-			c.VolumeMounts[i].MountPath = mountPath
-			hasMount = true
-			break
-		}
-	}
-	if !hasMount {
-		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
-			Name:      volName,
-			MountPath: mountPath,
-		})
-	}
+	upsertVolumeMount(c, volName, mountPath)
 
+	backend := resolveKVOffloadBackend(kv)
+	switch backend {
+	case "lmcache-mp":
+		injectLMCacheMPArgs(c, kv)
+	case "lmcache":
+		injectLMCacheLocalDiskEnv(c, kv, mountPath)
+	}
+}
+
+func resolveKVOffloadBackend(kv *v1alpha1.KVOffloadSpec) string {
 	backend := strings.ToLower(strings.TrimSpace(kv.Backend))
-	if backend == "" {
-		if strings.TrimSpace(kv.MPServerURL) != "" {
-			backend = "lmcache-mp"
-		} else {
-			backend = "lmcache"
-		}
+	if backend != "" {
+		return backend
 	}
-	if backend == "lmcache-mp" {
-		hasKVT := false
-		for _, a := range c.Args {
-			if a == "--kv-transfer-config" || strings.HasPrefix(a, "--kv-transfer-config=") {
-				hasKVT = true
-				break
-			}
-		}
-		if !hasKVT {
-			cfg := map[string]any{
-				"kv_connector":             "LMCacheMPConnector",
-				"kv_connector_module_path": "lmcache.integration.vllm.lmcache_mp_connector",
-				"kv_role":                  "kv_both",
-			}
-			if mpURL := strings.TrimSpace(kv.MPServerURL); mpURL != "" {
-				cfg["kv_connector_extra_config"] = map[string]string{
-					"lmcache.mp.server": mpURL,
-				}
-			}
-			if raw, err := json.Marshal(cfg); err == nil {
-				c.Args = append(c.Args, "--kv-transfer-config", string(raw))
-			}
-		}
-		return
+	if strings.TrimSpace(kv.MPServerURL) != "" {
+		return "lmcache-mp"
 	}
-	if backend != "lmcache" {
-		return
-	}
+	return "lmcache"
+}
 
-	setEnv := func(ev corev1.EnvVar) {
-		for i := range c.Env {
-			if c.Env[i].Name == ev.Name {
-				c.Env[i] = ev
-				return
-			}
+func injectLMCacheMPArgs(c *corev1.Container, kv *v1alpha1.KVOffloadSpec) {
+	for _, a := range c.Args {
+		if a == "--kv-transfer-config" || strings.HasPrefix(a, "--kv-transfer-config=") {
+			return
 		}
-		c.Env = append(c.Env, ev)
 	}
+	cfg := map[string]any{
+		"kv_connector":             "LMCacheMPConnector",
+		"kv_connector_module_path": "lmcache.integration.vllm.lmcache_mp_connector",
+		"kv_role":                  "kv_both",
+	}
+	if mpURL := strings.TrimSpace(kv.MPServerURL); mpURL != "" {
+		cfg["kv_connector_extra_config"] = map[string]string{"lmcache.mp.server": mpURL}
+	}
+	if raw, err := json.Marshal(cfg); err == nil {
+		c.Args = append(c.Args, "--kv-transfer-config", string(raw))
+	}
+}
 
+func injectLMCacheLocalDiskEnv(c *corev1.Container, kv *v1alpha1.KVOffloadSpec, mountPath string) {
 	cpuGB := int32(4)
 	if kv.CPUBufferGB != nil && *kv.CPUBufferGB >= 0 {
 		cpuGB = *kv.CPUBufferGB
@@ -264,36 +224,39 @@ func InjectKVOffloadIntoPodSpec(podSpec *corev1.PodSpec, kv *v1alpha1.KVOffloadS
 	if chunkSize <= 0 {
 		chunkSize = 256
 	}
-	maxDiskGB := kv.MaxDiskGB
-	if maxDiskGB <= 0 {
-		sizeStr := strings.TrimSpace(kv.Size)
-		if sizeStr == "" {
-			sizeStr = "100Gi"
-		}
-		if qty, err := resource.ParseQuantity(sizeStr); err == nil {
-			gib := qty.Value() / (1024 * 1024 * 1024)
-			if gib > 0 {
-				maxDiskGB = int32(gib * 80 / 100)
-			}
-		}
-		if maxDiskGB <= 0 {
-			maxDiskGB = 80
-		}
-	}
+	maxDiskGB := resolveKVMaxDiskGB(kv)
 
 	diskURI := "file://" + strings.TrimRight(mountPath, "/") + "/"
-	setEnv(corev1.EnvVar{Name: "LMCACHE_USE_EXPERIMENTAL", Value: "True"})
-	setEnv(corev1.EnvVar{Name: "LMCACHE_LOCAL_DISK", Value: diskURI})
-	setEnv(corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_DISK_SIZE", Value: fmt.Sprintf("%d", maxDiskGB)})
+	upsertEnvVar(c, corev1.EnvVar{Name: "LMCACHE_USE_EXPERIMENTAL", Value: "True"})
+	upsertEnvVar(c, corev1.EnvVar{Name: "LMCACHE_LOCAL_DISK", Value: diskURI})
+	upsertEnvVar(c, corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_DISK_SIZE", Value: fmt.Sprintf("%d", maxDiskGB)})
 	localCPU := "False"
 	if cpuGB > 0 {
 		localCPU = "True"
 	}
-	setEnv(corev1.EnvVar{Name: "LMCACHE_LOCAL_CPU", Value: localCPU})
+	upsertEnvVar(c, corev1.EnvVar{Name: "LMCACHE_LOCAL_CPU", Value: localCPU})
 	if cpuGB > 0 {
-		setEnv(corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_CPU_SIZE", Value: fmt.Sprintf("%d", cpuGB)})
+		upsertEnvVar(c, corev1.EnvVar{Name: "LMCACHE_MAX_LOCAL_CPU_SIZE", Value: fmt.Sprintf("%d", cpuGB)})
 	}
-	setEnv(corev1.EnvVar{Name: "LMCACHE_CHUNK_SIZE", Value: fmt.Sprintf("%d", chunkSize)})
+	upsertEnvVar(c, corev1.EnvVar{Name: "LMCACHE_CHUNK_SIZE", Value: fmt.Sprintf("%d", chunkSize)})
+}
+
+func resolveKVMaxDiskGB(kv *v1alpha1.KVOffloadSpec) int32 {
+	if kv.MaxDiskGB > 0 {
+		return kv.MaxDiskGB
+	}
+	sizeStr := strings.TrimSpace(kv.Size)
+	if sizeStr == "" {
+		sizeStr = "100Gi"
+	}
+	if qty, err := resource.ParseQuantity(sizeStr); err == nil {
+		if gib := qty.Value() / (1024 * 1024 * 1024); gib > 0 {
+			if computed := int32(gib * 80 / 100); computed > 0 {
+				return computed
+			}
+		}
+	}
+	return 80
 }
 
 // ApplyProvenanceToPodSpec pins container image digest and Hugging Face revision when spec.provenance is set.
@@ -357,6 +320,67 @@ func ExportStandaloneYAML(model *v1alpha1.Model, servers map[string]*v1alpha1.Mo
 	return ExportModelsStandaloneYAML([]*v1alpha1.Model{model}, servers, caches, nil, opts)
 }
 
+type exportState struct {
+	servers            map[string]*v1alpha1.ModelServer
+	caches             map[string]*v1alpha1.ModelCache
+	pvcs               map[string]*corev1.PersistentVolumeClaim
+	opts               ExportOptions
+	pvcDocs            [][]byte
+	workloadDocs       [][]byte
+	seenPVCs           map[string]bool
+	exportedModelNames []string
+}
+
+type exportTarget struct {
+	depName    string
+	serverName string
+	server     *v1alpha1.ModelServer
+}
+
+func (e *exportState) lookupServer(ns, name string) *v1alpha1.ModelServer {
+	if e.servers == nil {
+		return nil
+	}
+	if s, ok := e.servers[ns+"/"+name]; ok && s != nil {
+		return s
+	}
+	return e.servers[name]
+}
+
+func (e *exportState) lookupCache(ns, name string) *v1alpha1.ModelCache {
+	if e.caches == nil {
+		return nil
+	}
+	if c, ok := e.caches[ns+"/"+name]; ok && c != nil {
+		return c
+	}
+	return e.caches[name]
+}
+
+func (e *exportState) lookupPVC(ns, name string) *corev1.PersistentVolumeClaim {
+	if e.pvcs == nil {
+		return nil
+	}
+	if p, ok := e.pvcs[ns+"/"+name]; ok && p != nil {
+		return p
+	}
+	return e.pvcs[name]
+}
+
+func (e *exportState) emitPVC(pvc corev1.PersistentVolumeClaim) error {
+	key := pvc.Namespace + "/" + pvc.Name
+	if e.seenPVCs[key] {
+		return nil
+	}
+	e.seenPVCs[key] = true
+	b, err := marshalCleanK8sObject(pvc)
+	if err != nil {
+		return err
+	}
+	e.pvcDocs = append(e.pvcDocs, b)
+	return nil
+}
+
 // ExportModelsStandaloneYAML renders one or more KubeOcto Model CRs (plus optional ModelServers,
 // ModelCaches, and live PersistentVolumeClaims) into a single clean multi-document Kubernetes YAML.
 // Shared PVCs referenced across multiple Models are automatically deduplicated.
@@ -370,228 +394,195 @@ func ExportModelsStandaloneYAML(
 	if len(models) == 0 {
 		return nil, fmt.Errorf("at least one model is required")
 	}
-
-	lookupServer := func(ns, name string) *v1alpha1.ModelServer {
-		if servers == nil {
-			return nil
-		}
-		if s, ok := servers[ns+"/"+name]; ok && s != nil {
-			return s
-		}
-		return servers[name]
+	st := &exportState{
+		servers:  servers,
+		caches:   caches,
+		pvcs:     pvcs,
+		opts:     opts,
+		seenPVCs: map[string]bool{},
 	}
-	lookupCache := func(ns, name string) *v1alpha1.ModelCache {
-		if caches == nil {
-			return nil
+	for _, model := range models {
+		if err := st.exportSingleModel(model, len(models) == 1); err != nil {
+			return nil, err
 		}
-		if c, ok := caches[ns+"/"+name]; ok && c != nil {
-			return c
-		}
-		return caches[name]
 	}
-	lookupPVC := func(ns, name string) *corev1.PersistentVolumeClaim {
-		if pvcs == nil {
-			return nil
-		}
-		if p, ok := pvcs[ns+"/"+name]; ok && p != nil {
-			return p
-		}
-		return pvcs[name]
+	if len(st.exportedModelNames) == 0 {
+		return nil, fmt.Errorf("no Kubernetes-backed models found to export")
 	}
+	return st.renderYAML(), nil
+}
 
-	var pvcDocs [][]byte
-	var workloadDocs [][]byte
-	seenPVCs := map[string]bool{}
-	var exportedModelNames []string
-
-	emitPVC := func(pvc corev1.PersistentVolumeClaim) error {
-		key := pvc.Namespace + "/" + pvc.Name
-		if seenPVCs[key] {
-			return nil
+func (e *exportState) exportSingleModel(model *v1alpha1.Model, singleModel bool) error {
+	if model == nil {
+		return nil
+	}
+	if model.Spec.Kubernetes == nil || len(model.Spec.Kubernetes.Template.Spec.Containers) == 0 {
+		if singleModel {
+			return fmt.Errorf("model %q has no spec.kubernetes pod template (engine=%q cannot be exported as a Kubernetes Deployment)", model.Name, model.Spec.Engine)
 		}
-		seenPVCs[key] = true
-		b, err := marshalCleanK8sObject(pvc)
-		if err != nil {
-			return err
-		}
-		pvcDocs = append(pvcDocs, b)
 		return nil
 	}
 
-	for _, model := range models {
-		if model == nil {
-			continue
-		}
-		if model.Spec.Kubernetes == nil || len(model.Spec.Kubernetes.Template.Spec.Containers) == 0 {
-			if len(models) == 1 {
-				return nil, fmt.Errorf("model %q has no spec.kubernetes pod template (engine=%q cannot be exported as a Kubernetes Deployment)", model.Name, model.Spec.Engine)
-			}
-			continue
-		}
-
-		origNS := model.Namespace
-		if origNS == "" {
-			origNS = "default"
-		}
-		ns := strings.TrimSpace(opts.Namespace)
-		if ns == "" {
-			ns = origNS
-		}
-
-		// Resolve ModelCache (if cacheRef is set).
-		var effectiveMC *v1alpha1.ModelCache
-		if model.Spec.CacheRef != nil && strings.TrimSpace(model.Spec.CacheRef.Name) != "" {
-			refName := strings.TrimSpace(model.Spec.CacheRef.Name)
-			effectiveMC = lookupCache(origNS, refName)
-			if effectiveMC == nil {
-				effectiveMC = &v1alpha1.ModelCache{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      refName,
-						Namespace: ns,
-					},
-				}
-			}
-		}
-
-		// Determine deployment targets (single portable deployment or one per Kubernetes serverRef).
-		type target struct {
-			depName    string
-			serverName string
-			server     *v1alpha1.ModelServer
-		}
-		var targets []target
-		if opts.Portable || len(model.Spec.ServerRefs) == 0 {
-			var firstSrv *v1alpha1.ModelServer
-			for _, ref := range model.Spec.ServerRefs {
-				if s := lookupServer(origNS, ref); s != nil && (s.Spec.Type == "" || s.Spec.Type == v1alpha1.ServerTypeKubernetes) {
-					firstSrv = s
-					break
-				}
-			}
-			targets = []target{{depName: model.Name, server: firstSrv}}
-		} else {
-			for _, ref := range model.Spec.ServerRefs {
-				srv := lookupServer(origNS, ref)
-				if srv != nil && srv.Spec.Type != "" && srv.Spec.Type != v1alpha1.ServerTypeKubernetes {
-					continue
-				}
-				depName := fmt.Sprintf("%s-%s", model.Name, ref)
-				if model.Spec.Kubernetes.DeploymentNames != nil {
-					if override, ok := model.Spec.Kubernetes.DeploymentNames[ref]; ok && strings.TrimSpace(override) != "" {
-						depName = strings.TrimSpace(override)
-					}
-				}
-				targets = append(targets, target{depName: depName, serverName: ref, server: srv})
-			}
-			if len(targets) == 0 {
-				if len(models) == 1 {
-					return nil, fmt.Errorf("model %q has no Kubernetes serverRefs to export", model.Name)
-				}
-				continue
-			}
-		}
-
-		// Emit connected PVCs (ModelCache PVC + any explicit template volume PVCs).
-		if opts.IncludePVCs {
-			if effectiveMC != nil && model.Spec.CacheRef != nil {
-				cachePVCName := effectiveMC.Status.PVCName
-				if cachePVCName == "" {
-					if effectiveMC.Spec.Storage.ExistingPVC != "" {
-						cachePVCName = effectiveMC.Spec.Storage.ExistingPVC
-					} else {
-						cachePVCName = effectiveMC.Name
-					}
-				}
-				if livePVC := lookupPVC(origNS, cachePVCName); livePVC != nil {
-					if err := emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
-						return nil, err
-					}
-				} else if synth, ok := buildStandaloneCachePVC(ns, cachePVCName, effectiveMC); ok {
-					if err := emitPVC(synth); err != nil {
-						return nil, err
-					}
-				}
-			}
-			for _, vol := range model.Spec.Kubernetes.Template.Spec.Volumes {
-				if vol.PersistentVolumeClaim != nil && strings.TrimSpace(vol.PersistentVolumeClaim.ClaimName) != "" {
-					claim := strings.TrimSpace(vol.PersistentVolumeClaim.ClaimName)
-					if livePVC := lookupPVC(origNS, claim); livePVC != nil {
-						if err := emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
-							return nil, err
-						}
-					}
-				}
-			}
-		}
-
-		replicas := int32(1)
-		if model.Spec.Replicas != nil {
-			replicas = *model.Spec.Replicas
-		}
-
-		multiServer := len(targets) > 1
-		var exportedDeps []appsv1.Deployment
-
-		for _, t := range targets {
-			kvPVCName := ""
-			if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
-				if t.serverName != "" {
-					kvPVCName = fmt.Sprintf("%s-%s-kv", model.Name, t.serverName)
-				} else {
-					kvPVCName = fmt.Sprintf("%s-kv", model.Name)
-				}
-				if opts.IncludePVCs && opts.IncludeKVOffloadPVC {
-					if livePVC := lookupPVC(origNS, kvPVCName); livePVC != nil {
-						if err := emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
-							return nil, err
-						}
-					} else {
-						pvc := buildStandaloneKVOffloadPVC(ns, kvPVCName, model.Name, model.Spec.KVOffload)
-						if err := emitPVC(pvc); err != nil {
-							return nil, err
-						}
-					}
-				}
-			}
-
-			dep := buildStandaloneDeployment(model, ns, t.depName, t.server, replicas, effectiveMC, len(targets), kvPVCName, opts.Portable, multiServer)
-			exportedDeps = append(exportedDeps, dep)
-			b, err := marshalCleanK8sObject(dep)
-			if err != nil {
-				return nil, err
-			}
-			workloadDocs = append(workloadDocs, b)
-		}
-
-		if opts.IncludeService {
-			svc := buildStandaloneService(model, ns, exportedDeps, multiServer)
-			b, err := marshalCleanK8sObject(svc)
-			if err != nil {
-				return nil, err
-			}
-			workloadDocs = append(workloadDocs, b)
-		}
-
-		exportedModelNames = append(exportedModelNames, ns+"/"+model.Name)
+	origNS := model.Namespace
+	if origNS == "" {
+		origNS = "default"
+	}
+	ns := strings.TrimSpace(e.opts.Namespace)
+	if ns == "" {
+		ns = origNS
 	}
 
-	if len(exportedModelNames) == 0 {
-		return nil, fmt.Errorf("no Kubernetes-backed models found to export")
+	effectiveMC := e.resolveEffectiveCache(model, origNS, ns)
+	targets := e.resolveExportTargets(model, origNS)
+	if len(targets) == 0 {
+		if singleModel {
+			return fmt.Errorf("model %q has no Kubernetes serverRefs to export", model.Name)
+		}
+		return nil
 	}
 
-	docs := make([][]byte, 0, len(pvcDocs)+len(workloadDocs))
-	docs = append(docs, pvcDocs...)
-	docs = append(docs, workloadDocs...)
+	if e.opts.IncludePVCs {
+		if err := e.emitModelPVCs(model, origNS, ns, effectiveMC); err != nil {
+			return err
+		}
+	}
+
+	replicas := int32(1)
+	if model.Spec.Replicas != nil {
+		replicas = *model.Spec.Replicas
+	}
+	multiServer := len(targets) > 1
+	exportedDeps, err := e.emitModelDeployments(model, origNS, ns, targets, replicas, effectiveMC, multiServer)
+	if err != nil {
+		return err
+	}
+
+	if e.opts.IncludeService {
+		svc := buildStandaloneService(model, ns, exportedDeps, multiServer)
+		b, err := marshalCleanK8sObject(svc)
+		if err != nil {
+			return err
+		}
+		e.workloadDocs = append(e.workloadDocs, b)
+	}
+	e.exportedModelNames = append(e.exportedModelNames, ns+"/"+model.Name)
+	return nil
+}
+
+func (e *exportState) resolveEffectiveCache(model *v1alpha1.Model, origNS, ns string) *v1alpha1.ModelCache {
+	if model.Spec.CacheRef == nil || strings.TrimSpace(model.Spec.CacheRef.Name) == "" {
+		return nil
+	}
+	refName := strings.TrimSpace(model.Spec.CacheRef.Name)
+	if mc := e.lookupCache(origNS, refName); mc != nil {
+		return mc
+	}
+	return &v1alpha1.ModelCache{ObjectMeta: metav1.ObjectMeta{Name: refName, Namespace: ns}}
+}
+
+func (e *exportState) resolveExportTargets(model *v1alpha1.Model, origNS string) []exportTarget {
+	if e.opts.Portable || len(model.Spec.ServerRefs) == 0 {
+		var firstSrv *v1alpha1.ModelServer
+		for _, ref := range model.Spec.ServerRefs {
+			if s := e.lookupServer(origNS, ref); s != nil && (s.Spec.Type == "" || s.Spec.Type == v1alpha1.ServerTypeKubernetes) {
+				firstSrv = s
+				break
+			}
+		}
+		return []exportTarget{{depName: model.Name, server: firstSrv}}
+	}
+	var targets []exportTarget
+	for _, ref := range model.Spec.ServerRefs {
+		srv := e.lookupServer(origNS, ref)
+		if srv != nil && srv.Spec.Type != "" && srv.Spec.Type != v1alpha1.ServerTypeKubernetes {
+			continue
+		}
+		depName := fmt.Sprintf("%s-%s", model.Name, ref)
+		if model.Spec.Kubernetes.DeploymentNames != nil {
+			if override, ok := model.Spec.Kubernetes.DeploymentNames[ref]; ok && strings.TrimSpace(override) != "" {
+				depName = strings.TrimSpace(override)
+			}
+		}
+		targets = append(targets, exportTarget{depName: depName, serverName: ref, server: srv})
+	}
+	return targets
+}
+
+func (e *exportState) emitModelPVCs(model *v1alpha1.Model, origNS, ns string, effectiveMC *v1alpha1.ModelCache) error {
+	if effectiveMC != nil && model.Spec.CacheRef != nil {
+		cachePVCName := resolveCachePVCName(effectiveMC)
+		if livePVC := e.lookupPVC(origNS, cachePVCName); livePVC != nil {
+			if err := e.emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
+				return err
+			}
+		} else if synth, ok := buildStandaloneCachePVC(ns, cachePVCName, effectiveMC); ok {
+			if err := e.emitPVC(synth); err != nil {
+				return err
+			}
+		}
+	}
+	for _, vol := range model.Spec.Kubernetes.Template.Spec.Volumes {
+		if vol.PersistentVolumeClaim == nil || strings.TrimSpace(vol.PersistentVolumeClaim.ClaimName) == "" {
+			continue
+		}
+		if livePVC := e.lookupPVC(origNS, strings.TrimSpace(vol.PersistentVolumeClaim.ClaimName)); livePVC != nil {
+			if err := e.emitPVC(sanitizeStandalonePVC(livePVC, ns)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *exportState) emitModelDeployments(model *v1alpha1.Model, origNS, ns string, targets []exportTarget, replicas int32, effectiveMC *v1alpha1.ModelCache, multiServer bool) ([]appsv1.Deployment, error) {
+	exportedDeps := make([]appsv1.Deployment, 0, len(targets))
+	for _, t := range targets {
+		kvPVCName, err := e.maybeEmitKVOffloadPVC(model, t, origNS, ns)
+		if err != nil {
+			return nil, err
+		}
+		dep := buildStandaloneDeployment(model, ns, t.depName, t.server, replicas, effectiveMC, len(targets), kvPVCName, e.opts.Portable, multiServer)
+		exportedDeps = append(exportedDeps, dep)
+		b, err := marshalCleanK8sObject(dep)
+		if err != nil {
+			return nil, err
+		}
+		e.workloadDocs = append(e.workloadDocs, b)
+	}
+	return exportedDeps, nil
+}
+
+func (e *exportState) maybeEmitKVOffloadPVC(model *v1alpha1.Model, t exportTarget, origNS, ns string) (string, error) {
+	if model.Spec.KVOffload == nil || !model.Spec.KVOffload.Enabled {
+		return "", nil
+	}
+	kvPVCName := fmt.Sprintf("%s-kv", model.Name)
+	if t.serverName != "" {
+		kvPVCName = fmt.Sprintf("%s-%s-kv", model.Name, t.serverName)
+	}
+	if !e.opts.IncludePVCs || !e.opts.IncludeKVOffloadPVC {
+		return kvPVCName, nil
+	}
+	if livePVC := e.lookupPVC(origNS, kvPVCName); livePVC != nil {
+		return kvPVCName, e.emitPVC(sanitizeStandalonePVC(livePVC, ns))
+	}
+	return kvPVCName, e.emitPVC(buildStandaloneKVOffloadPVC(ns, kvPVCName, model.Name, model.Spec.KVOffload))
+}
+
+func (e *exportState) renderYAML() []byte {
+	docs := make([][]byte, 0, len(e.pvcDocs)+len(e.workloadDocs))
+	docs = append(docs, e.pvcDocs...)
+	docs = append(docs, e.workloadDocs...)
 
 	var out bytes.Buffer
 	modeLabel := "cluster-pinned"
-	if opts.Portable {
+	if e.opts.Portable {
 		modeLabel = "portable"
 	}
-	if len(exportedModelNames) == 1 {
-		fmt.Fprintf(&out, "# Exported from KubeOcto Model %s (%s)\n", exportedModelNames[0], modeLabel)
+	if len(e.exportedModelNames) == 1 {
+		fmt.Fprintf(&out, "# Exported from KubeOcto Model %s (%s)\n", e.exportedModelNames[0], modeLabel)
 	} else {
-		fmt.Fprintf(&out, "# Exported from %d KubeOcto Models (%s): %s\n", len(exportedModelNames), modeLabel, strings.Join(exportedModelNames, ", "))
+		fmt.Fprintf(&out, "# Exported from %d KubeOcto Models (%s): %s\n", len(e.exportedModelNames), modeLabel, strings.Join(e.exportedModelNames, ", "))
 	}
 	out.WriteString("# Standalone Kubernetes manifests — apply with `kubectl apply -f` on any cluster (no KubeOcto required).\n")
 	for i, d := range docs {
@@ -600,7 +591,7 @@ func ExportModelsStandaloneYAML(
 		}
 		out.Write(d)
 	}
-	return out.Bytes(), nil
+	return out.Bytes()
 }
 
 // ParseAndExportYAML parses a single- or multi-document YAML containing one or more KubeOcto Models
@@ -686,32 +677,12 @@ func buildStandaloneDeployment(
 	portable bool,
 	multiServer bool,
 ) appsv1.Deployment {
-	labels := map[string]string{"app": depName}
-	var annotations map[string]string
-	if model.Spec.Kubernetes.DeploymentMetadata != nil {
-		for k, v := range model.Spec.Kubernetes.DeploymentMetadata.Labels {
-			labels[k] = v
-		}
-		if len(model.Spec.Kubernetes.DeploymentMetadata.Annotations) > 0 {
-			annotations = map[string]string{}
-			for k, v := range model.Spec.Kubernetes.DeploymentMetadata.Annotations {
-				if strings.HasPrefix(k, "kubeocto.io/") {
-					continue
-				}
-				annotations[k] = v
-			}
-			if len(annotations) == 0 {
-				annotations = nil
-			}
-		}
-	}
-
+	labels, annotations := extractStandaloneDeploymentMeta(model, depName)
 	strategy := appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	if model.Spec.Kubernetes.Strategy != nil {
 		strategy = *model.Spec.Kubernetes.Strategy.DeepCopy()
 	}
 
-	matchLabels := map[string]string{"app": depName}
 	tpl := *model.Spec.Kubernetes.Template.DeepCopy()
 	if mc != nil && model.Spec.CacheRef != nil {
 		_ = InjectCacheIntoPodSpec(&tpl.Spec, model.Spec.CacheRef, mc, serverCount)
@@ -729,46 +700,65 @@ func buildStandaloneDeployment(
 	if multiServer {
 		tpl.Labels["app.kubernetes.io/name"] = model.Name
 	}
-
-	if srv != nil && srv.Spec.Kubernetes != nil {
-		if !portable && strings.TrimSpace(srv.Spec.Kubernetes.NodeName) != "" {
-			if tpl.Spec.NodeSelector == nil {
-				tpl.Spec.NodeSelector = map[string]string{}
-			}
-			tpl.Spec.NodeSelector["kubernetes.io/hostname"] = srv.Spec.Kubernetes.NodeName
-		}
-		if tpl.Spec.RuntimeClassName == nil && srv.Spec.Kubernetes.RuntimeClassName != "" {
-			rc := srv.Spec.Kubernetes.RuntimeClassName
-			tpl.Spec.RuntimeClassName = &rc
-		}
-		if !tpl.Spec.HostNetwork && srv.Spec.Kubernetes.DefaultHostNetwork {
-			tpl.Spec.HostNetwork = true
-		}
-	}
-	if portable && tpl.Spec.NodeSelector != nil {
-		delete(tpl.Spec.NodeSelector, "kubernetes.io/hostname")
-		if len(tpl.Spec.NodeSelector) == 0 {
-			tpl.Spec.NodeSelector = nil
-		}
-	}
+	applyStandaloneServerScheduling(&tpl.Spec, srv, portable)
 
 	return appsv1.Deployment{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "apps/v1",
-			Kind:       "Deployment",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        depName,
-			Namespace:   ns,
-			Labels:      labels,
-			Annotations: annotations,
-		},
+		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+		ObjectMeta: metav1.ObjectMeta{Name: depName, Namespace: ns, Labels: labels, Annotations: annotations},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Strategy: strategy,
-			Selector: &metav1.LabelSelector{MatchLabels: matchLabels},
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": depName}},
 			Template: tpl,
 		},
+	}
+}
+
+func extractStandaloneDeploymentMeta(model *v1alpha1.Model, depName string) (map[string]string, map[string]string) {
+	labels := map[string]string{"app": depName}
+	metaSpec := model.Spec.Kubernetes.DeploymentMetadata
+	if metaSpec == nil {
+		return labels, nil
+	}
+	for k, v := range metaSpec.Labels {
+		labels[k] = v
+	}
+	if len(metaSpec.Annotations) == 0 {
+		return labels, nil
+	}
+	annotations := map[string]string{}
+	for k, v := range metaSpec.Annotations {
+		if !strings.HasPrefix(k, "kubeocto.io/") {
+			annotations[k] = v
+		}
+	}
+	if len(annotations) == 0 {
+		return labels, nil
+	}
+	return labels, annotations
+}
+
+func applyStandaloneServerScheduling(spec *corev1.PodSpec, srv *v1alpha1.ModelServer, portable bool) {
+	if srv != nil && srv.Spec.Kubernetes != nil {
+		if !portable && strings.TrimSpace(srv.Spec.Kubernetes.NodeName) != "" {
+			if spec.NodeSelector == nil {
+				spec.NodeSelector = map[string]string{}
+			}
+			spec.NodeSelector["kubernetes.io/hostname"] = srv.Spec.Kubernetes.NodeName
+		}
+		if spec.RuntimeClassName == nil && srv.Spec.Kubernetes.RuntimeClassName != "" {
+			rc := srv.Spec.Kubernetes.RuntimeClassName
+			spec.RuntimeClassName = &rc
+		}
+		if !spec.HostNetwork && srv.Spec.Kubernetes.DefaultHostNetwork {
+			spec.HostNetwork = true
+		}
+	}
+	if portable && spec.NodeSelector != nil {
+		delete(spec.NodeSelector, "kubernetes.io/hostname")
+		if len(spec.NodeSelector) == 0 {
+			spec.NodeSelector = nil
+		}
 	}
 }
 

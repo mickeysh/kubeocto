@@ -42,8 +42,6 @@ type ModelCacheReconciler struct {
 }
 
 func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	var mc v1alpha1.ModelCache
 	if err := r.Get(ctx, req.NamespacedName, &mc); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -53,9 +51,58 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	origStatus := mc.Status.DeepCopy()
 
-	// 1. Handle deletion & PVC reclaim policy (default: Retain)
+	if res, done, err := r.reconcileCacheFinalizer(ctx, &mc); done {
+		return res, err
+	}
+
+	pvc, adopted, err := r.ensurePVC(ctx, &mc)
+	if err != nil {
+		mc.Status.Phase = "Failed"
+		mc.Status.Ready = false
+		mc.Status.Message = err.Error()
+		if modelCacheStatusChanged(origStatus, &mc.Status) {
+			_ = r.Status().Update(ctx, &mc)
+		}
+		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	}
+
+	expandingTo := syncCachePVCStatus(&mc, pvc, adopted)
+	mc.Status.AttachedModels, mc.Status.AttachedBenchmarks = r.findAttachedWorkloads(ctx, mc.Namespace, mc.Name, pvc.Name)
+	pinnedNode, _ := ResolveCacheNodeScheduling(ctx, r.Client, &mc, pvc)
+	mc.Status.NodeName = pinnedNode
+
+	bound := pvc.Status.Phase == corev1.ClaimBound
+	wfc := !bound && IsWaitForFirstConsumer(ctx, r.Client, mc.Status.StorageClassName)
+	mc.Status.Ready = bound || wfc
+	if !bound && !wfc {
+		mc.Status.Phase = "Pending"
+		mc.Status.Message = fmt.Sprintf("Waiting for PVC %s to bind (current: %s)", pvc.Name, pvc.Status.Phase)
+		if modelCacheStatusChanged(origStatus, &mc.Status) {
+			_ = r.Status().Update(ctx, &mc)
+		}
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+
+	requeueAfter := r.reconcileCachePrewarm(ctx, &mc, pvc, wfc, pinnedNode)
+	if expandingTo != "" {
+		if !strings.Contains(mc.Status.Message, "expanding") {
+			mc.Status.Message = fmt.Sprintf("%s (expanding PVC to %s…)", mc.Status.Message, expandingTo)
+		}
+		requeueAfter = 5 * time.Second
+	}
+
+	if modelCacheStatusChanged(origStatus, &mc.Status) {
+		if err := r.Status().Update(ctx, &mc); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+func (r *ModelCacheReconciler) reconcileCacheFinalizer(ctx context.Context, mc *v1alpha1.ModelCache) (ctrl.Result, bool, error) {
+	logger := log.FromContext(ctx)
 	if !mc.DeletionTimestamp.IsZero() {
-		if controllerutil.ContainsFinalizer(&mc, modelCacheFinalizer) {
+		if controllerutil.ContainsFinalizer(mc, modelCacheFinalizer) {
 			reclaim := mc.Spec.Storage.ReclaimPolicy
 			if reclaim == "" {
 				reclaim = v1alpha1.CacheReclaimRetain
@@ -72,34 +119,25 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 					_ = r.Delete(ctx, &pvc)
 				}
 			}
-			controllerutil.RemoveFinalizer(&mc, modelCacheFinalizer)
-			if err := r.Update(ctx, &mc); err != nil {
-				return ctrl.Result{}, err
+			controllerutil.RemoveFinalizer(mc, modelCacheFinalizer)
+			if err := r.Update(ctx, mc); err != nil {
+				return ctrl.Result{}, true, err
 			}
 		}
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, true, nil
 	}
 
-	if !controllerutil.ContainsFinalizer(&mc, modelCacheFinalizer) {
-		controllerutil.AddFinalizer(&mc, modelCacheFinalizer)
-		if err := r.Update(ctx, &mc); err != nil {
-			return ctrl.Result{}, err
+	if !controllerutil.ContainsFinalizer(mc, modelCacheFinalizer) {
+		controllerutil.AddFinalizer(mc, modelCacheFinalizer)
+		if err := r.Update(ctx, mc); err != nil {
+			return ctrl.Result{}, true, err
 		}
-		return ctrl.Result{Requeue: true}, nil
+		return ctrl.Result{Requeue: true}, true, nil
 	}
+	return ctrl.Result{}, false, nil
+}
 
-	// 2. Reconcile PVC (adopt existing or allocate new)
-	pvc, adopted, err := r.ensurePVC(ctx, &mc)
-	if err != nil {
-		mc.Status.Phase = "Failed"
-		mc.Status.Ready = false
-		mc.Status.Message = err.Error()
-		if modelCacheStatusChanged(origStatus, &mc.Status) {
-			_ = r.Status().Update(ctx, &mc)
-		}
-		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
-	}
-
+func syncCachePVCStatus(mc *v1alpha1.ModelCache, pvc *corev1.PersistentVolumeClaim, adopted bool) string {
 	mc.Status.PVCName = pvc.Name
 	mc.Status.Adopted = adopted
 	if pvc.Spec.StorageClassName != nil {
@@ -112,6 +150,7 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		modes = append(modes, string(m))
 	}
 	mc.Status.AccessModes = modes
+
 	var expandingTo string
 	if capQty, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok {
 		mc.Status.Capacity = capQty.String()
@@ -129,115 +168,109 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		mc.Status.HFTokenConfigured = false
 		mc.Status.HFTokenSource = "Anonymous"
 	}
+	return expandingTo
+}
 
-	// 3. Track attached Models and ModelBenchmarks
-	mc.Status.AttachedModels, mc.Status.AttachedBenchmarks = r.findAttachedWorkloads(ctx, mc.Namespace, mc.Name, pvc.Name)
-
-	pinnedNode, _ := ResolveCacheNodeScheduling(ctx, r.Client, &mc, pvc)
-	mc.Status.NodeName = pinnedNode
-
-	bound := pvc.Status.Phase == corev1.ClaimBound
-	wfc := !bound && IsWaitForFirstConsumer(ctx, r.Client, mc.Status.StorageClassName)
-	mc.Status.Ready = bound || wfc
-	if !bound && !wfc {
-		mc.Status.Phase = "Pending"
-		mc.Status.Message = fmt.Sprintf("Waiting for PVC %s to bind (current: %s)", pvc.Name, pvc.Status.Phase)
-		if modelCacheStatusChanged(origStatus, &mc.Status) {
-			_ = r.Status().Update(ctx, &mc)
-		}
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-	}
-
-	// 4. Manage Pre-Warm Job lifecycle
-	requeueAfter := 30 * time.Second
+func (r *ModelCacheReconciler) reconcileCachePrewarm(ctx context.Context, mc *v1alpha1.ModelCache, pvc *corev1.PersistentVolumeClaim, wfc bool, pinnedNode string) time.Duration {
 	if mc.Status.LastWarmJobName != "" && mc.Status.LastWarmStatus == "Running" {
-		var job batchv1.Job
-		if err := r.Get(ctx, types.NamespacedName{Namespace: mc.Namespace, Name: mc.Status.LastWarmJobName}, &job); err != nil {
-			if apierrors.IsNotFound(err) {
-				mc.Status.LastWarmStatus = "Failed"
-				mc.Status.Phase = "Bound"
-				mc.Status.Message = "Pre-warm Job was deleted"
-			}
-		} else if job.Status.Succeeded > 0 {
-			now := metav1.Now()
-			mc.Status.LastWarmStatus = "Succeeded"
-			mc.Status.LastWarmTime = &now
-			mc.Status.Phase = "Ready"
-			mc.Status.Message = fmt.Sprintf("PVC %s bound and pre-warmed", pvc.Name)
-			if logs, lerr := r.readJobPodLogs(ctx, mc.Namespace, job.Name); lerr == nil {
-				if used, items, perr := ParseCacheWarmOutput(logs); perr == nil {
-					if used != "" {
-						mc.Status.UsedHuman = used
-					}
-					if items != nil {
-						mc.Status.CachedItems = items
-					}
-				}
-			}
-		} else if job.Status.Failed > 0 {
-			mc.Status.LastWarmStatus = "Failed"
+		return r.pollRunningPrewarmJob(ctx, mc, pvc)
+	}
+	if shouldWarm, nonce := shouldTriggerPrewarm(mc); shouldWarm {
+		jobName, jerr := r.launchPrewarmJob(ctx, mc, pvc)
+		if jerr != nil {
 			mc.Status.Phase = "Failed"
-			mc.Status.Message = fmt.Sprintf("Pre-warm Job %s failed — check Activity logs", job.Name)
-		} else {
-			mc.Status.Phase = "Warming"
-			mc.Status.Message = fmt.Sprintf("Pre-warming cache via Job/%s", job.Name)
-			requeueAfter = 10 * time.Second
+			mc.Status.LastWarmStatus = "Failed"
+			mc.Status.Message = fmt.Sprintf("Failed to create pre-warm Job: %v", jerr)
+			return 30 * time.Second
 		}
-	} else {
-		// Check if a new pre-warm Job should be triggered
-		shouldWarm := false
-		nonce := ""
-		if mc.Spec.Prewarm != nil {
-			nonce = strings.TrimSpace(mc.Spec.Prewarm.TriggerNonce)
-			if nonce != "" && nonce != mc.Status.LastWarmNonce {
-				shouldWarm = true
-			} else if mc.Spec.Prewarm.Auto && mc.Status.LastWarmJobName == "" && hasWarmContents(mc.Spec.Contents) {
-				shouldWarm = true
-			}
-		}
-		if shouldWarm {
-			jobName, jerr := r.launchPrewarmJob(ctx, &mc, pvc)
-			if jerr != nil {
-				mc.Status.Phase = "Failed"
-				mc.Status.LastWarmStatus = "Failed"
-				mc.Status.Message = fmt.Sprintf("Failed to create pre-warm Job: %v", jerr)
-			} else {
-				mc.Status.LastWarmJobName = jobName
-				mc.Status.LastWarmNonce = nonce
-				mc.Status.LastWarmStatus = "Running"
-				mc.Status.Phase = "Warming"
-				mc.Status.Message = fmt.Sprintf("Pre-warming cache via Job/%s", jobName)
-				requeueAfter = 10 * time.Second
-			}
-		} else if wfc {
-			mc.Status.Phase = "WaitingForConsumer"
-			if pinnedNode != "" {
-				mc.Status.Message = fmt.Sprintf("PVC %s ready to bind on %s upon first pod or pre-warm (%s)", pvc.Name, pinnedNode, mc.Status.Capacity)
-			} else {
-				mc.Status.Message = fmt.Sprintf("PVC %s waiting for first consumer (%s)", pvc.Name, mc.Status.Capacity)
-			}
-		} else if mc.Status.LastWarmStatus == "Succeeded" {
-			mc.Status.Phase = "Ready"
-			mc.Status.Message = fmt.Sprintf("PVC %s bound (%s)", pvc.Name, mc.Status.Capacity)
-		} else if mc.Status.LastWarmStatus != "Failed" {
+		mc.Status.LastWarmJobName = jobName
+		mc.Status.LastWarmNonce = nonce
+		mc.Status.LastWarmStatus = "Running"
+		mc.Status.Phase = "Warming"
+		mc.Status.Message = fmt.Sprintf("Pre-warming cache via Job/%s", jobName)
+		return 10 * time.Second
+	}
+	applyIdleCacheStatus(mc, pvc.Name, wfc, pinnedNode)
+	return 30 * time.Second
+}
+
+func (r *ModelCacheReconciler) pollRunningPrewarmJob(ctx context.Context, mc *v1alpha1.ModelCache, pvc *corev1.PersistentVolumeClaim) time.Duration {
+	var job batchv1.Job
+	if err := r.Get(ctx, types.NamespacedName{Namespace: mc.Namespace, Name: mc.Status.LastWarmJobName}, &job); err != nil {
+		if apierrors.IsNotFound(err) {
+			mc.Status.LastWarmStatus = "Failed"
 			mc.Status.Phase = "Bound"
-			mc.Status.Message = fmt.Sprintf("PVC %s bound (%s)", pvc.Name, mc.Status.Capacity)
+			mc.Status.Message = "Pre-warm Job was deleted"
 		}
+		return 30 * time.Second
 	}
+	if job.Status.Succeeded > 0 {
+		now := metav1.Now()
+		mc.Status.LastWarmStatus = "Succeeded"
+		mc.Status.LastWarmTime = &now
+		mc.Status.Phase = "Ready"
+		mc.Status.Message = fmt.Sprintf("PVC %s bound and pre-warmed", pvc.Name)
+		r.syncPrewarmJobSummary(ctx, mc, job.Name)
+		return 30 * time.Second
+	}
+	if job.Status.Failed > 0 {
+		mc.Status.LastWarmStatus = "Failed"
+		mc.Status.Phase = "Failed"
+		mc.Status.Message = fmt.Sprintf("Pre-warm Job %s failed — check Activity logs", job.Name)
+		return 30 * time.Second
+	}
+	mc.Status.Phase = "Warming"
+	mc.Status.Message = fmt.Sprintf("Pre-warming cache via Job/%s", job.Name)
+	return 10 * time.Second
+}
 
-	if expandingTo != "" {
-		if !strings.Contains(mc.Status.Message, "expanding") {
-			mc.Status.Message = fmt.Sprintf("%s (expanding PVC to %s…)", mc.Status.Message, expandingTo)
-		}
-		requeueAfter = 5 * time.Second
+func (r *ModelCacheReconciler) syncPrewarmJobSummary(ctx context.Context, mc *v1alpha1.ModelCache, jobName string) {
+	logs, err := r.readJobPodLogs(ctx, mc.Namespace, jobName)
+	if err != nil {
+		return
 	}
+	used, items, err := ParseCacheWarmOutput(logs)
+	if err != nil {
+		return
+	}
+	if used != "" {
+		mc.Status.UsedHuman = used
+	}
+	if items != nil {
+		mc.Status.CachedItems = items
+	}
+}
 
-	if modelCacheStatusChanged(origStatus, &mc.Status) {
-		if err := r.Status().Update(ctx, &mc); err != nil {
-			return ctrl.Result{}, err
-		}
+func shouldTriggerPrewarm(mc *v1alpha1.ModelCache) (bool, string) {
+	if mc.Spec.Prewarm == nil {
+		return false, ""
 	}
-	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+	nonce := strings.TrimSpace(mc.Spec.Prewarm.TriggerNonce)
+	if nonce != "" && nonce != mc.Status.LastWarmNonce {
+		return true, nonce
+	}
+	if mc.Spec.Prewarm.Auto && mc.Status.LastWarmJobName == "" && hasWarmContents(mc.Spec.Contents) {
+		return true, nonce
+	}
+	return false, nonce
+}
+
+func applyIdleCacheStatus(mc *v1alpha1.ModelCache, pvcName string, wfc bool, pinnedNode string) {
+	switch {
+	case wfc:
+		mc.Status.Phase = "WaitingForConsumer"
+		if pinnedNode != "" {
+			mc.Status.Message = fmt.Sprintf("PVC %s ready to bind on %s upon first pod or pre-warm (%s)", pvcName, pinnedNode, mc.Status.Capacity)
+		} else {
+			mc.Status.Message = fmt.Sprintf("PVC %s waiting for first consumer (%s)", pvcName, mc.Status.Capacity)
+		}
+	case mc.Status.LastWarmStatus == "Succeeded":
+		mc.Status.Phase = "Ready"
+		mc.Status.Message = fmt.Sprintf("PVC %s bound (%s)", pvcName, mc.Status.Capacity)
+	case mc.Status.LastWarmStatus != "Failed":
+		mc.Status.Phase = "Bound"
+		mc.Status.Message = fmt.Sprintf("PVC %s bound (%s)", pvcName, mc.Status.Capacity)
+	}
 }
 
 func (r *ModelCacheReconciler) ensurePVC(ctx context.Context, mc *v1alpha1.ModelCache) (*corev1.PersistentVolumeClaim, bool, error) {

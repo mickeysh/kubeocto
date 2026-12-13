@@ -37,7 +37,6 @@ func RunPreFlight(ctx context.Context, c client.Client, model *v1alpha1.Model) P
 		res.Summary = "ok"
 		return res
 	}
-	ns := model.Namespace
 	refs := model.Spec.ResolvedServerRefs()
 	if len(refs) == 0 {
 		res.Passed = false
@@ -50,294 +49,314 @@ func RunPreFlight(ctx context.Context, c client.Client, model *v1alpha1.Model) P
 		return res
 	}
 
+	k8sNodes := preflightCheckServers(ctx, c, model, refs, &res)
+	pvcNames := map[string]bool{}
+	secretNames := map[string]bool{}
+
+	preflightCheckCacheRef(ctx, c, model, k8sNodes, pvcNames, secretNames, &res)
+	preflightCheckKVOffloadSC(ctx, c, model, &res)
+	collectTemplateStorageRefs(model, pvcNames, secretNames)
+	preflightCheckPVCs(ctx, c, model.Namespace, pvcNames, k8sNodes, &res)
+	preflightCheckSecrets(ctx, c, model.Namespace, secretNames, &res)
+	summarizePreFlight(&res)
+	return res
+}
+
+func preflightCheckServers(ctx context.Context, c client.Client, model *v1alpha1.Model, refs []string, res *PreFlightResult) []*corev1.Node {
 	var k8sNodes []*corev1.Node
 	var tolerations []corev1.Toleration
 	if model.Spec.Kubernetes != nil {
 		tolerations = model.Spec.Kubernetes.Template.Spec.Tolerations
 	}
-
 	for _, ref := range refs {
 		var srv v1alpha1.ModelServer
-		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: ref}, &srv); err != nil {
+		if err := c.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: ref}, &srv); err != nil {
 			res.Passed = false
 			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "server:" + ref,
-				Status:  "fail",
-				Message: fmt.Sprintf("ModelServer %q not found in namespace %q", ref, ns),
+				Name: "server:" + ref, Status: "fail",
+				Message: fmt.Sprintf("ModelServer %q not found in namespace %q", ref, model.Namespace),
 			})
 			continue
 		}
 		if srv.Spec.Type != v1alpha1.ServerTypeKubernetes {
-			if !srv.Status.Ready {
-				res.Checks = append(res.Checks, PreFlightCheck{
-					Name:    "server:" + ref,
-					Status:  "warn",
-					Message: fmt.Sprintf("ModelServer %q is currently %s", ref, srv.Status.Phase),
-				})
-			} else {
-				res.Checks = append(res.Checks, PreFlightCheck{
-					Name:    "server:" + ref,
-					Status:  "pass",
-					Message: fmt.Sprintf("ModelServer %q is Ready", ref),
-				})
-			}
+			preflightCheckNonK8sServer(ref, &srv, res)
 			continue
 		}
-		if srv.Spec.Kubernetes == nil || srv.Spec.Kubernetes.NodeName == "" {
+		if node := preflightCheckK8sServerNode(ctx, c, ref, &srv, tolerations, res); node != nil {
+			k8sNodes = append(k8sNodes, node)
+		}
+	}
+	return k8sNodes
+}
+
+func preflightCheckNonK8sServer(ref string, srv *v1alpha1.ModelServer, res *PreFlightResult) {
+	if !srv.Status.Ready {
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "server:" + ref, Status: "warn",
+			Message: fmt.Sprintf("ModelServer %q is currently %s", ref, srv.Status.Phase),
+		})
+		return
+	}
+	res.Checks = append(res.Checks, PreFlightCheck{
+		Name: "server:" + ref, Status: "pass",
+		Message: fmt.Sprintf("ModelServer %q is Ready", ref),
+	})
+}
+
+func preflightCheckK8sServerNode(ctx context.Context, c client.Client, ref string, srv *v1alpha1.ModelServer, tolerations []corev1.Toleration, res *PreFlightResult) *corev1.Node {
+	if srv.Spec.Kubernetes == nil || srv.Spec.Kubernetes.NodeName == "" {
+		res.Passed = false
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "node:" + ref, Status: "fail",
+			Message: fmt.Sprintf("ModelServer %q has no kubernetes.nodeName configured", ref),
+		})
+		return nil
+	}
+	nodeName := srv.Spec.Kubernetes.NodeName
+	var node corev1.Node
+	if err := c.Get(ctx, types.NamespacedName{Name: nodeName}, &node); err != nil {
+		if apierrors.IsNotFound(err) && srv.Status.Ready {
+			res.Checks = append(res.Checks, PreFlightCheck{
+				Name: "node:" + nodeName, Status: "warn",
+				Message: fmt.Sprintf("ModelServer %q reports Ready (Node object %q not cached)", ref, nodeName),
+			})
+			return nil
+		}
+		res.Passed = false
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "node:" + nodeName, Status: "fail",
+			Message: fmt.Sprintf("Kubernetes Node %q not found: %v", nodeName, err),
+		})
+		return nil
+	}
+
+	switch {
+	case !isNodeReady(&node):
+		res.Passed = false
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "node-ready:" + nodeName, Status: "fail",
+			Message: fmt.Sprintf("Node %q is NotReady", nodeName),
+		})
+	case len(findUntoleratedTaints(node.Spec.Taints, tolerations)) > 0:
+		untolerated := findUntoleratedTaints(node.Spec.Taints, tolerations)
+		res.Passed = false
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "node-taints:" + nodeName, Status: "fail",
+			Message: fmt.Sprintf("Node %q has untolerated taint(s): %s", nodeName, strings.Join(untolerated, ", ")),
+		})
+	default:
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "node:" + nodeName, Status: "pass",
+			Message: fmt.Sprintf("Node %q is Ready and taints are tolerated", nodeName),
+		})
+	}
+	return &node
+}
+
+func preflightCheckCacheRef(ctx context.Context, c client.Client, model *v1alpha1.Model, k8sNodes []*corev1.Node, pvcNames, secretNames map[string]bool, res *PreFlightResult) {
+	if model.Spec.CacheRef == nil || strings.TrimSpace(model.Spec.CacheRef.Name) == "" {
+		return
+	}
+	cacheName := strings.TrimSpace(model.Spec.CacheRef.Name)
+	var mc v1alpha1.ModelCache
+	if err := c.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: cacheName}, &mc); err != nil {
+		res.Passed = false
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "cache:" + cacheName, Status: "fail",
+			Message: fmt.Sprintf("ModelCache %q not found in namespace %q", cacheName, model.Namespace),
+		})
+		return
+	}
+	pvcNames[resolveCachePVCName(&mc)] = true
+	if mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
+		secretNames[mc.Spec.HFTokenSecretRef.Name] = true
+	}
+	pinnedNode, _ := ResolveCacheNodeScheduling(ctx, c, &mc, nil)
+	if pinnedNode == "" {
+		pinnedNode = strings.TrimSpace(mc.Status.NodeName)
+	}
+	if pinnedNode == "" {
+		return
+	}
+	for _, node := range k8sNodes {
+		if node.Name != pinnedNode {
 			res.Passed = false
 			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "node:" + ref,
-				Status:  "fail",
-				Message: fmt.Sprintf("ModelServer %q has no kubernetes.nodeName configured", ref),
+				Name: "cache-node:" + cacheName, Status: "fail",
+				Message: fmt.Sprintf("ModelCache %q is pinned to node %q, which does not match target node %q", cacheName, pinnedNode, node.Name),
 			})
-			continue
 		}
-		nodeName := srv.Spec.Kubernetes.NodeName
-		var node corev1.Node
-		if err := c.Get(ctx, types.NamespacedName{Name: nodeName}, &node); err != nil {
-			if apierrors.IsNotFound(err) && srv.Status.Ready {
-				res.Checks = append(res.Checks, PreFlightCheck{
-					Name:    "node:" + nodeName,
-					Status:  "warn",
-					Message: fmt.Sprintf("ModelServer %q reports Ready (Node object %q not cached)", ref, nodeName),
-				})
+	}
+}
+
+func preflightCheckKVOffloadSC(ctx context.Context, c client.Client, model *v1alpha1.Model, res *PreFlightResult) {
+	if model.Spec.KVOffload == nil || !model.Spec.KVOffload.Enabled {
+		return
+	}
+	scName := strings.TrimSpace(model.Spec.KVOffload.StorageClassName)
+	if scName == "" {
+		return
+	}
+	var sc storagev1.StorageClass
+	if err := c.Get(ctx, types.NamespacedName{Name: scName}, &sc); err != nil {
+		res.Passed = false
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "kvoffload-sc:" + scName, Status: "fail",
+			Message: fmt.Sprintf("KVOffload StorageClass %q not found: %v", scName, err),
+		})
+		return
+	}
+	res.Checks = append(res.Checks, PreFlightCheck{
+		Name: "kvoffload-sc:" + scName, Status: "pass",
+		Message: fmt.Sprintf("KVOffload StorageClass %q ready (%s)", scName, sc.Provisioner),
+	})
+}
+
+func collectTemplateStorageRefs(model *v1alpha1.Model, pvcNames, secretNames map[string]bool) {
+	if model.Spec.Kubernetes == nil {
+		return
+	}
+	ps := model.Spec.Kubernetes.Template.Spec
+	for _, v := range ps.Volumes {
+		if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName != "" {
+			pvcNames[v.PersistentVolumeClaim.ClaimName] = true
+		}
+		if v.Secret != nil && v.Secret.SecretName != "" && (v.Secret.Optional == nil || !*v.Secret.Optional) {
+			secretNames[v.Secret.SecretName] = true
+		}
+	}
+	for _, ctr := range ps.Containers {
+		for _, ef := range ctr.EnvFrom {
+			if ef.SecretRef != nil && ef.SecretRef.Name != "" && (ef.SecretRef.Optional == nil || !*ef.SecretRef.Optional) {
+				secretNames[ef.SecretRef.Name] = true
+			}
+		}
+		for _, e := range ctr.Env {
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil || e.ValueFrom.SecretKeyRef.Name == "" {
 				continue
 			}
-			res.Passed = false
-			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "node:" + nodeName,
-				Status:  "fail",
-				Message: fmt.Sprintf("Kubernetes Node %q not found: %v", nodeName, err),
-			})
-			continue
-		}
-		k8sNodes = append(k8sNodes, &node)
-
-		if !isNodeReady(&node) {
-			res.Passed = false
-			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "node-ready:" + nodeName,
-				Status:  "fail",
-				Message: fmt.Sprintf("Node %q is NotReady", nodeName),
-			})
-		} else if untolerated := findUntoleratedTaints(node.Spec.Taints, tolerations); len(untolerated) > 0 {
-			res.Passed = false
-			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "node-taints:" + nodeName,
-				Status:  "fail",
-				Message: fmt.Sprintf("Node %q has untolerated taint(s): %s", nodeName, strings.Join(untolerated, ", ")),
-			})
-		} else {
-			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "node:" + nodeName,
-				Status:  "pass",
-				Message: fmt.Sprintf("Node %q is Ready and taints are tolerated", nodeName),
-			})
-		}
-	}
-
-	pvcNames := map[string]bool{}
-	secretNames := map[string]bool{}
-
-	if model.Spec.CacheRef != nil && strings.TrimSpace(model.Spec.CacheRef.Name) != "" {
-		cacheName := strings.TrimSpace(model.Spec.CacheRef.Name)
-		var mc v1alpha1.ModelCache
-		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: cacheName}, &mc); err != nil {
-			res.Passed = false
-			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "cache:" + cacheName,
-				Status:  "fail",
-				Message: fmt.Sprintf("ModelCache %q not found in namespace %q", cacheName, ns),
-			})
-		} else {
-			pvcName := mc.Status.PVCName
-			if pvcName == "" {
-				if mc.Spec.Storage.ExistingPVC != "" {
-					pvcName = mc.Spec.Storage.ExistingPVC
-				} else {
-					pvcName = mc.Name
-				}
-			}
-			pvcNames[pvcName] = true
-			if mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
-				secretNames[mc.Spec.HFTokenSecretRef.Name] = true
-			}
-			pinnedNode, _ := ResolveCacheNodeScheduling(ctx, c, &mc, nil)
-			if pinnedNode == "" {
-				pinnedNode = strings.TrimSpace(mc.Status.NodeName)
-			}
-			if pinnedNode != "" {
-				for _, node := range k8sNodes {
-					if node.Name != pinnedNode {
-						res.Passed = false
-						res.Checks = append(res.Checks, PreFlightCheck{
-							Name:    "cache-node:" + cacheName,
-							Status:  "fail",
-							Message: fmt.Sprintf("ModelCache %q is pinned to node %q, which does not match target node %q", cacheName, pinnedNode, node.Name),
-						})
-					}
-				}
+			if e.ValueFrom.SecretKeyRef.Optional == nil || !*e.ValueFrom.SecretKeyRef.Optional {
+				secretNames[e.ValueFrom.SecretKeyRef.Name] = true
 			}
 		}
 	}
+}
 
-	if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
-		scName := strings.TrimSpace(model.Spec.KVOffload.StorageClassName)
-		if scName != "" {
-			var sc storagev1.StorageClass
-			if err := c.Get(ctx, types.NamespacedName{Name: scName}, &sc); err != nil {
-				res.Passed = false
-				res.Checks = append(res.Checks, PreFlightCheck{
-					Name:    "kvoffload-sc:" + scName,
-					Status:  "fail",
-					Message: fmt.Sprintf("KVOffload StorageClass %q not found: %v", scName, err),
-				})
-			} else {
-				res.Checks = append(res.Checks, PreFlightCheck{
-					Name:    "kvoffload-sc:" + scName,
-					Status:  "pass",
-					Message: fmt.Sprintf("KVOffload StorageClass %q ready (%s)", scName, sc.Provisioner),
-				})
-			}
-		}
-	}
-
-	if model.Spec.Kubernetes != nil {
-		ps := model.Spec.Kubernetes.Template.Spec
-		for _, v := range ps.Volumes {
-			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName != "" {
-				pvcNames[v.PersistentVolumeClaim.ClaimName] = true
-			}
-			if v.Secret != nil && v.Secret.SecretName != "" && (v.Secret.Optional == nil || !*v.Secret.Optional) {
-				secretNames[v.Secret.SecretName] = true
-			}
-		}
-		for _, ctr := range ps.Containers {
-			for _, ef := range ctr.EnvFrom {
-				if ef.SecretRef != nil && ef.SecretRef.Name != "" && (ef.SecretRef.Optional == nil || !*ef.SecretRef.Optional) {
-					secretNames[ef.SecretRef.Name] = true
-				}
-			}
-			for _, e := range ctr.Env {
-				if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && e.ValueFrom.SecretKeyRef.Name != "" {
-					if e.ValueFrom.SecretKeyRef.Optional == nil || !*e.ValueFrom.SecretKeyRef.Optional {
-						secretNames[e.ValueFrom.SecretKeyRef.Name] = true
-					}
-				}
-			}
-		}
-	}
-
+func preflightCheckPVCs(ctx context.Context, c client.Client, ns string, pvcNames map[string]bool, k8sNodes []*corev1.Node, res *PreFlightResult) {
 	for pvcName := range pvcNames {
 		var pvc corev1.PersistentVolumeClaim
 		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: pvcName}, &pvc); err != nil {
 			res.Passed = false
 			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "pvc:" + pvcName,
-				Status:  "fail",
+				Name: "pvc:" + pvcName, Status: "fail",
 				Message: fmt.Sprintf("PVC %q not found in namespace %q", pvcName, ns),
 			})
 			continue
 		}
-		if pvc.Status.Phase != corev1.ClaimBound {
-			scName := ""
-			if pvc.Spec.StorageClassName != nil {
-				scName = strings.TrimSpace(*pvc.Spec.StorageClassName)
-			}
-			if pvc.Status.Phase == corev1.ClaimPending && IsWaitForFirstConsumer(ctx, c, scName) {
-				res.Checks = append(res.Checks, PreFlightCheck{
-					Name:    "pvc:" + pvcName,
-					Status:  "pass",
-					Message: fmt.Sprintf("PVC %q is Pending (WaitForFirstConsumer — will bind on first pod schedule)", pvcName),
-				})
-			} else {
-				res.Passed = false
-				res.Checks = append(res.Checks, PreFlightCheck{
-					Name:    "pvc:" + pvcName,
-					Status:  "fail",
-					Message: fmt.Sprintf("PVC %q is %s (expected Bound)", pvcName, pvc.Status.Phase),
-				})
-				continue
-			}
-		} else {
-			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "pvc:" + pvcName,
-				Status:  "pass",
-				Message: fmt.Sprintf("PVC %q is Bound", pvcName),
-			})
+		if !preflightCheckPVCPhase(ctx, c, pvcName, &pvc, res) {
+			continue
 		}
 		if len(k8sNodes) > 1 && !hasAccessMode(pvc.Spec.AccessModes, corev1.ReadWriteMany) && !hasAccessMode(pvc.Status.AccessModes, corev1.ReadWriteMany) {
 			res.Passed = false
 			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "pvc-rwx:" + pvcName,
-				Status:  "fail",
+				Name: "pvc-rwx:" + pvcName, Status: "fail",
 				Message: fmt.Sprintf("PVC %q does not have ReadWriteMany access mode required for %d servers", pvcName, len(k8sNodes)),
 			})
 			continue
 		}
-
-		if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" && len(k8sNodes) > 0 {
-			var sc storagev1.StorageClass
-			if err := c.Get(ctx, types.NamespacedName{Name: *pvc.Spec.StorageClassName}, &sc); err == nil && sc.Provisioner != "" {
-				if !strings.HasPrefix(sc.Provisioner, "kubernetes.io/") && sc.Provisioner != "rancher.io/local-path" {
-					for _, node := range k8sNodes {
-						var csiNode storagev1.CSINode
-						err := c.Get(ctx, types.NamespacedName{Name: node.Name}, &csiNode)
-						if apierrors.IsNotFound(err) {
-							res.Passed = false
-							res.Checks = append(res.Checks, PreFlightCheck{
-								Name:    "csi:" + node.Name,
-								Status:  "fail",
-								Message: fmt.Sprintf("CSINode %q not found; driver %q is not registered on this node", node.Name, sc.Provisioner),
-							})
-							continue
-						}
-						if err != nil {
-							res.Checks = append(res.Checks, PreFlightCheck{
-								Name:    "csi:" + node.Name,
-								Status:  "warn",
-								Message: fmt.Sprintf("unable to verify CSINode %q: %v", node.Name, err),
-							})
-							continue
-						}
-						if !csiNodeHasDriver(&csiNode, sc.Provisioner) {
-							res.Passed = false
-							res.Checks = append(res.Checks, PreFlightCheck{
-								Name:    "csi:" + node.Name,
-								Status:  "fail",
-								Message: fmt.Sprintf("CSI driver %q (StorageClass %q) is not registered on node %q", sc.Provisioner, sc.Name, node.Name),
-							})
-						} else {
-							res.Checks = append(res.Checks, PreFlightCheck{
-								Name:    "csi:" + node.Name,
-								Status:  "pass",
-								Message: fmt.Sprintf("CSI driver %q registered on node %q", sc.Provisioner, node.Name),
-							})
-						}
-					}
-				}
-			}
-		}
+		preflightCheckPVCCSIDrivers(ctx, c, &pvc, k8sNodes, res)
 	}
+}
 
+func preflightCheckPVCPhase(ctx context.Context, c client.Client, pvcName string, pvc *corev1.PersistentVolumeClaim, res *PreFlightResult) bool {
+	if pvc.Status.Phase == corev1.ClaimBound {
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "pvc:" + pvcName, Status: "pass", Message: fmt.Sprintf("PVC %q is Bound", pvcName),
+		})
+		return true
+	}
+	scName := ""
+	if pvc.Spec.StorageClassName != nil {
+		scName = strings.TrimSpace(*pvc.Spec.StorageClassName)
+	}
+	if pvc.Status.Phase == corev1.ClaimPending && IsWaitForFirstConsumer(ctx, c, scName) {
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "pvc:" + pvcName, Status: "pass",
+			Message: fmt.Sprintf("PVC %q is Pending (WaitForFirstConsumer — will bind on first pod schedule)", pvcName),
+		})
+		return true
+	}
+	res.Passed = false
+	res.Checks = append(res.Checks, PreFlightCheck{
+		Name: "pvc:" + pvcName, Status: "fail",
+		Message: fmt.Sprintf("PVC %q is %s (expected Bound)", pvcName, pvc.Status.Phase),
+	})
+	return false
+}
+
+func preflightCheckPVCCSIDrivers(ctx context.Context, c client.Client, pvc *corev1.PersistentVolumeClaim, k8sNodes []*corev1.Node, res *PreFlightResult) {
+	if pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName == "" || len(k8sNodes) == 0 {
+		return
+	}
+	var sc storagev1.StorageClass
+	if err := c.Get(ctx, types.NamespacedName{Name: *pvc.Spec.StorageClassName}, &sc); err != nil || sc.Provisioner == "" {
+		return
+	}
+	if strings.HasPrefix(sc.Provisioner, "kubernetes.io/") || sc.Provisioner == "rancher.io/local-path" {
+		return
+	}
+	for _, node := range k8sNodes {
+		var csiNode storagev1.CSINode
+		err := c.Get(ctx, types.NamespacedName{Name: node.Name}, &csiNode)
+		if apierrors.IsNotFound(err) {
+			res.Passed = false
+			res.Checks = append(res.Checks, PreFlightCheck{
+				Name: "csi:" + node.Name, Status: "fail",
+				Message: fmt.Sprintf("CSINode %q not found; driver %q is not registered on this node", node.Name, sc.Provisioner),
+			})
+			continue
+		}
+		if err != nil {
+			res.Checks = append(res.Checks, PreFlightCheck{
+				Name: "csi:" + node.Name, Status: "warn",
+				Message: fmt.Sprintf("unable to verify CSINode %q: %v", node.Name, err),
+			})
+			continue
+		}
+		if !csiNodeHasDriver(&csiNode, sc.Provisioner) {
+			res.Passed = false
+			res.Checks = append(res.Checks, PreFlightCheck{
+				Name: "csi:" + node.Name, Status: "fail",
+				Message: fmt.Sprintf("CSI driver %q (StorageClass %q) is not registered on node %q", sc.Provisioner, sc.Name, node.Name),
+			})
+			continue
+		}
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "csi:" + node.Name, Status: "pass",
+			Message: fmt.Sprintf("CSI driver %q registered on node %q", sc.Provisioner, node.Name),
+		})
+	}
+}
+
+func preflightCheckSecrets(ctx context.Context, c client.Client, ns string, secretNames map[string]bool, res *PreFlightResult) {
 	for secName := range secretNames {
 		var sec corev1.Secret
 		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: secName}, &sec); err != nil {
 			res.Passed = false
 			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "secret:" + secName,
-				Status:  "fail",
+				Name: "secret:" + secName, Status: "fail",
 				Message: fmt.Sprintf("Secret %q not found in namespace %q", secName, ns),
 			})
-		} else {
-			res.Checks = append(res.Checks, PreFlightCheck{
-				Name:    "secret:" + secName,
-				Status:  "pass",
-				Message: fmt.Sprintf("Secret %q present", secName),
-			})
+			continue
 		}
+		res.Checks = append(res.Checks, PreFlightCheck{
+			Name: "secret:" + secName, Status: "pass",
+			Message: fmt.Sprintf("Secret %q present", secName),
+		})
 	}
+}
 
+func summarizePreFlight(res *PreFlightResult) {
 	var failedMsgs []string
 	for _, ch := range res.Checks {
 		if ch.Status == "fail" {
@@ -346,10 +365,9 @@ func RunPreFlight(ctx context.Context, c client.Client, model *v1alpha1.Model) P
 	}
 	if len(failedMsgs) > 0 {
 		res.Summary = strings.Join(failedMsgs, "; ")
-	} else {
-		res.Summary = fmt.Sprintf("all %d pre-flight checks passed", len(res.Checks))
+		return
 	}
-	return res
+	res.Summary = fmt.Sprintf("all %d pre-flight checks passed", len(res.Checks))
 }
 
 // InspectPodWarnings scans pods for deployment `depName` and recent Warning Events to surface
