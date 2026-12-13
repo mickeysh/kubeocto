@@ -27,6 +27,40 @@ FORBIDDEN_RE = re.compile(
 )
 
 
+def _apply_cosi_bucket_info(cfg, bucket_info_path):
+    try:
+        with open(bucket_info_path, "r", encoding="utf-8") as f:
+            bi = json.load(f)
+    except Exception:
+        return
+    spec = bi.get("spec", {})
+    s3 = spec.get("secretS3") or {}
+    cfg["bucket"] = cfg["bucket"] or str(spec.get("bucketName", "")).strip()
+    cfg["endpoint"] = cfg["endpoint"] or str(s3.get("endpoint", "")).strip()
+    cfg["region"] = str(s3.get("region", "")).strip() or cfg["region"]
+    cfg["access_key"] = cfg["access_key"] or str(s3.get("accessKeyID", "")).strip()
+    cfg["secret_key"] = cfg["secret_key"] or str(s3.get("accessSecretKey", "")).strip()
+
+
+def _read_first_secret(*keys):
+    for k in keys:
+        p = os.path.join(SECRET_DIR, k)
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8") as f:
+                v = f.read().strip()
+                if v:
+                    return v
+    return ""
+
+
+def _apply_secret_files(cfg):
+    cfg["access_key"] = cfg["access_key"] or _read_first_secret("access_key", "accessKey", "accessKeyID", "AWS_ACCESS_KEY_ID")
+    cfg["secret_key"] = cfg["secret_key"] or _read_first_secret("secret_key", "secretKey", "accessSecretKey", "AWS_SECRET_ACCESS_KEY")
+    cfg["endpoint"] = cfg["endpoint"] or _read_first_secret("endpoint", "s3_endpoint", "S3_ENDPOINT")
+    cfg["bucket"] = cfg["bucket"] or _read_first_secret("bucket", "bucketName", "S3_BUCKET")
+    cfg["region"] = _read_first_secret("region", "AWS_REGION") or cfg["region"]
+
+
 def load_s3_config():
     """Load S3 config from mounted COSI BucketInfo Secret, standard S3 Secret files, or env vars."""
     cfg = {
@@ -39,38 +73,14 @@ def load_s3_config():
         "insecure": INSECURE_TLS,
     }
 
-    if os.path.isdir(SECRET_DIR):
-        bucket_info_path = os.path.join(SECRET_DIR, "BucketInfo")
-        if os.path.isfile(bucket_info_path):
-            try:
-                with open(bucket_info_path, "r", encoding="utf-8") as f:
-                    bi = json.load(f)
-                spec = bi.get("spec", {})
-                s3 = spec.get("secretS3") or {}
-                cfg["bucket"] = cfg["bucket"] or str(spec.get("bucketName", "")).strip()
-                cfg["endpoint"] = cfg["endpoint"] or str(s3.get("endpoint", "")).strip()
-                cfg["region"] = str(s3.get("region", "")).strip() or cfg["region"]
-                cfg["access_key"] = cfg["access_key"] or str(s3.get("accessKeyID", "")).strip()
-                cfg["secret_key"] = cfg["secret_key"] or str(s3.get("accessSecretKey", "")).strip()
-            except Exception:
-                pass
-        else:
-            def read_first(*keys):
-                for k in keys:
-                    p = os.path.join(SECRET_DIR, k)
-                    if os.path.isfile(p):
-                        with open(p, "r", encoding="utf-8") as f:
-                            v = f.read().strip()
-                            if v:
-                                return v
-                return ""
+    if not os.path.isdir(SECRET_DIR):
+        return cfg
 
-            cfg["access_key"] = cfg["access_key"] or read_first("access_key", "accessKey", "accessKeyID", "AWS_ACCESS_KEY_ID")
-            cfg["secret_key"] = cfg["secret_key"] or read_first("secret_key", "secretKey", "accessSecretKey", "AWS_SECRET_ACCESS_KEY")
-            cfg["endpoint"] = cfg["endpoint"] or read_first("endpoint", "s3_endpoint", "S3_ENDPOINT")
-            cfg["bucket"] = cfg["bucket"] or read_first("bucket", "bucketName", "S3_BUCKET")
-            cfg["region"] = read_first("region", "AWS_REGION") or cfg["region"]
-
+    bucket_info_path = os.path.join(SECRET_DIR, "BucketInfo")
+    if os.path.isfile(bucket_info_path):
+        _apply_cosi_bucket_info(cfg, bucket_info_path)
+    else:
+        _apply_secret_files(cfg)
     return cfg
 
 
@@ -230,6 +240,41 @@ def validate_sql(sql: str):
     return cleaned
 
 
+def _configure_duckdb_s3(con, cfg):
+    ext_dir = os.environ.get("DUCKDB_EXTENSION_DIRECTORY", "").strip()
+    if ext_dir:
+        ext_esc = ext_dir.replace("'", "''")
+        con.execute(f"SET extension_directory='{ext_esc}';")
+    con.execute("LOAD httpfs;")
+    if not (cfg["endpoint"] and cfg["bucket"]):
+        return
+    ep = cfg["endpoint"]
+    use_ssl = ep.startswith("https://")
+    parsed = urlparse(ep if "://" in ep else f"http://{ep}")
+    host_port = parsed.netloc or parsed.path
+    region = cfg["region"] or "us-east-1"
+    key_id = cfg["access_key"].replace("'", "''")
+    secret = cfg["secret_key"].replace("'", "''")
+    host_esc = host_port.replace("'", "''")
+    reg_esc = region.replace("'", "''")
+    con.execute(
+        f"CREATE SECRET kubeocto_s3 ("
+        f"TYPE S3, KEY_ID '{key_id}', SECRET '{secret}', "
+        f"REGION '{reg_esc}', ENDPOINT '{host_esc}', "
+        f"URL_STYLE 'path', USE_SSL {'true' if use_ssl else 'false'}"
+        f");"
+    )
+    if cfg.get("insecure"):
+        con.execute("SET s3_use_ssl=false;")
+
+
+def _serialize_rows(raw_rows):
+    return [
+        [v if (v is None or isinstance(v, (bool, int, float, str))) else str(v) for v in r]
+        for r in raw_rows
+    ]
+
+
 def execute_query(sql: str, limit: int = 500):
     cfg = load_s3_config()
     cleaned = validate_sql(sql)
@@ -242,43 +287,10 @@ def execute_query(sql: str, limit: int = 500):
     t0 = time.monotonic()
     con = duckdb.connect(":memory:")
     try:
-        ext_dir = os.environ.get("DUCKDB_EXTENSION_DIRECTORY", "").strip()
-        if ext_dir:
-            ext_esc = ext_dir.replace("'", "''")
-            con.execute(f"SET extension_directory='{ext_esc}';")
-        con.execute("LOAD httpfs;")
-        if cfg["endpoint"] and cfg["bucket"]:
-            ep = cfg["endpoint"]
-            use_ssl = ep.startswith("https://")
-            parsed = urlparse(ep if "://" in ep else f"http://{ep}")
-            host_port = parsed.netloc or parsed.path
-            region = cfg["region"] or "us-east-1"
-            key_id = cfg["access_key"].replace("'", "''")
-            secret = cfg["secret_key"].replace("'", "''")
-            host_esc = host_port.replace("'", "''")
-            reg_esc = region.replace("'", "''")
-            con.execute(
-                f"CREATE SECRET kubeocto_s3 ("
-                f"TYPE S3, KEY_ID '{key_id}', SECRET '{secret}', "
-                f"REGION '{reg_esc}', ENDPOINT '{host_esc}', "
-                f"URL_STYLE 'path', USE_SSL {'true' if use_ssl else 'false'}"
-                f");"
-            )
-            if cfg.get("insecure"):
-                con.execute("SET s3_use_ssl=false;")
-
+        _configure_duckdb_s3(con, cfg)
         cur = con.execute(cleaned)
         cols = [d[0] for d in (cur.description or [])]
-        raw_rows = cur.fetchmany(limit)
-        rows = []
-        for r in raw_rows:
-            row_out = []
-            for v in r:
-                if v is None or isinstance(v, (bool, int, float, str)):
-                    row_out.append(v)
-                else:
-                    row_out.append(str(v))
-            rows.append(row_out)
+        rows = _serialize_rows(cur.fetchmany(limit))
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
         return {
             "columns": cols,
