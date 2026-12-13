@@ -4,16 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,7 +20,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -41,6 +37,37 @@ type ModelBenchmarkReconciler struct {
 
 	activeRuns sync.Map // key: ns/name -> context.CancelFunc
 }
+
+type benchmarkSuitePlan struct {
+	suite          string
+	isLMEval       bool
+	isField        bool
+	runKVCache     bool
+	runWorkload    bool
+	isCustomRunner bool
+	runPerf        bool
+	runLongCtx     bool
+	runQual        bool
+}
+
+type benchmarkResolvedTarget struct {
+	mdl     v1alpha1.Model
+	srv     v1alpha1.ModelServer
+	srvName string
+	hw      *v1alpha1.BenchmarkHardwareSnapshot
+	target  benchmark.TargetConfig
+}
+
+type benchmarkResults struct {
+	perf      *v1alpha1.BenchmarkPerfResult
+	longCtx   *v1alpha1.BenchmarkLongContextResult
+	kvCache   *v1alpha1.BenchmarkKVCacheResult
+	workload  *v1alpha1.BenchmarkWorkloadResult
+	qual      *v1alpha1.BenchmarkQualityResult
+	artifacts *v1alpha1.BenchmarkArtifactsStatus
+}
+
+type progressUpdater func(pct int, step string, hw *v1alpha1.BenchmarkHardwareSnapshot, perf *v1alpha1.BenchmarkPerfResult, qual *v1alpha1.BenchmarkQualityResult)
 
 func (r *ModelBenchmarkReconciler) cancelActiveRun(key string) {
 	if v, ok := r.activeRuns.LoadAndDelete(key); ok {
@@ -82,7 +109,6 @@ func (r *ModelBenchmarkReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, nil
 	}
 
-	// Mark Running synchronously before launching the background goroutine.
 	now := metav1.Now()
 	bench.Status.Phase = "Running"
 	bench.Status.Progress = 2
@@ -112,6 +138,34 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 		return
 	}
 
+	runCtx, cancel := context.WithTimeout(baseCtx, resolveBenchmarkTimeout(&bench))
+	defer cancel()
+
+	updateProgress := func(pct int, step string, hw *v1alpha1.BenchmarkHardwareSnapshot, perf *v1alpha1.BenchmarkPerfResult, qual *v1alpha1.BenchmarkQualityResult) {
+		r.updateBenchmarkProgress(ctx, nn, baseCancel, pct, step, hw, perf, qual)
+	}
+
+	resolved, err := r.resolveBenchmarkTarget(runCtx, nn, &bench)
+	if err != nil {
+		r.failBenchmark(ctx, nn, err.Error())
+		return
+	}
+	updateProgress(5, "Starting benchmark suite", resolved.hw, nil, nil)
+
+	plan := buildBenchmarkSuitePlan(&bench)
+	runCtx, sampleCollector, wantTelemetry := r.attachTelemetryCollector(runCtx, &bench, resolved.hw, plan.suite)
+
+	var res benchmarkResults
+	if err := r.runBenchmarkStages(runCtx, nn, &bench, resolved, plan, &res, updateProgress); err != nil {
+		r.failBenchmark(ctx, nn, err.Error())
+		return
+	}
+
+	r.maybeOffloadBenchmarkArtifacts(runCtx, &bench, resolved.hw, &res, sampleCollector, wantTelemetry)
+	r.persistBenchmarkSuccess(ctx, nn, resolved.hw, &res)
+}
+
+func resolveBenchmarkTimeout(bench *v1alpha1.ModelBenchmark) time.Duration {
 	timeout := 15 * time.Minute
 	suiteLower := strings.ToLower(strings.TrimSpace(bench.Spec.Suite))
 	if suiteLower == "lm-eval" {
@@ -124,92 +178,141 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 			timeout = d
 		}
 	}
-	runCtx, cancel := context.WithTimeout(baseCtx, timeout)
-	defer cancel()
+	return timeout
+}
 
-	fail := func(msg string) {
-		var latest v1alpha1.ModelBenchmark
-		if err := r.Get(ctx, nn, &latest); err != nil {
-			return
-		}
-		done := metav1.Now()
-		latest.Status.Phase = "Failed"
-		latest.Status.CompletedAt = &done
-		latest.Status.Message = msg
-		if latest.Status.StartedAt != nil {
-			latest.Status.Duration = time.Since(latest.Status.StartedAt.Time).Round(time.Second).String()
-		}
-		_ = r.Status().Update(ctx, &latest)
-	}
-
-	updateProgress := func(pct int, step string, hw *v1alpha1.BenchmarkHardwareSnapshot, perf *v1alpha1.BenchmarkPerfResult, qual *v1alpha1.BenchmarkQualityResult) {
-		var latest v1alpha1.ModelBenchmark
-		if err := r.Get(ctx, nn, &latest); err != nil {
-			if apierrors.IsNotFound(err) {
-				baseCancel()
-			}
-			return
-		}
-		latest.Status.Phase = "Running"
-		latest.Status.Progress = pct
-		latest.Status.CurrentStep = step
-		if hw != nil {
-			latest.Status.Hardware = hw
-		}
-		if perf != nil {
-			latest.Status.Performance = perf
-		}
-		if qual != nil {
-			latest.Status.Quality = qual
-		}
-		_ = r.Status().Update(ctx, &latest)
-	}
-
-	// 1. Resolve Model & ModelServer
-	var mdl v1alpha1.Model
-	if err := r.Get(runCtx, types.NamespacedName{Namespace: nn.Namespace, Name: bench.Spec.ModelRef}, &mdl); err != nil {
-		fail(fmt.Sprintf("model %q not found: %v", bench.Spec.ModelRef, err))
+func (r *ModelBenchmarkReconciler) failBenchmark(ctx context.Context, nn types.NamespacedName, msg string) {
+	var latest v1alpha1.ModelBenchmark
+	if err := r.Get(ctx, nn, &latest); err != nil {
 		return
+	}
+	done := metav1.Now()
+	latest.Status.Phase = "Failed"
+	latest.Status.CompletedAt = &done
+	latest.Status.Message = msg
+	if latest.Status.StartedAt != nil {
+		latest.Status.Duration = time.Since(latest.Status.StartedAt.Time).Round(time.Second).String()
+	}
+	_ = r.Status().Update(ctx, &latest)
+}
+
+func (r *ModelBenchmarkReconciler) updateBenchmarkProgress(ctx context.Context, nn types.NamespacedName, baseCancel context.CancelFunc, pct int, step string, hw *v1alpha1.BenchmarkHardwareSnapshot, perf *v1alpha1.BenchmarkPerfResult, qual *v1alpha1.BenchmarkQualityResult) {
+	var latest v1alpha1.ModelBenchmark
+	if err := r.Get(ctx, nn, &latest); err != nil {
+		if apierrors.IsNotFound(err) {
+			baseCancel()
+		}
+		return
+	}
+	latest.Status.Phase = "Running"
+	latest.Status.Progress = pct
+	latest.Status.CurrentStep = step
+	if hw != nil {
+		latest.Status.Hardware = hw
+	}
+	if perf != nil {
+		latest.Status.Performance = perf
+	}
+	if qual != nil {
+		latest.Status.Quality = qual
+	}
+	_ = r.Status().Update(ctx, &latest)
+}
+
+func (r *ModelBenchmarkReconciler) persistBenchmarkSuccess(ctx context.Context, nn types.NamespacedName, hw *v1alpha1.BenchmarkHardwareSnapshot, res *benchmarkResults) {
+	var latest v1alpha1.ModelBenchmark
+	if err := r.Get(ctx, nn, &latest); err != nil {
+		return
+	}
+	done := metav1.Now()
+	latest.Status.Phase = "Succeeded"
+	latest.Status.Progress = 100
+	latest.Status.CurrentStep = "Completed"
+	latest.Status.Hardware = hw
+	latest.Status.Performance = res.perf
+	latest.Status.LongContext = res.longCtx
+	latest.Status.KVCache = res.kvCache
+	latest.Status.Workload = res.workload
+	latest.Status.Artifacts = res.artifacts
+	latest.Status.Quality = res.qual
+	latest.Status.CompletedAt = &done
+	if latest.Status.StartedAt != nil {
+		latest.Status.Duration = time.Since(latest.Status.StartedAt.Time).Round(time.Second).String()
+	}
+	latest.Status.Message = "benchmark completed successfully"
+	_ = r.Status().Update(ctx, &latest)
+}
+
+func (r *ModelBenchmarkReconciler) resolveBenchmarkTarget(ctx context.Context, nn types.NamespacedName, bench *v1alpha1.ModelBenchmark) (*benchmarkResolvedTarget, error) {
+	var mdl v1alpha1.Model
+	if err := r.Get(ctx, types.NamespacedName{Namespace: nn.Namespace, Name: bench.Spec.ModelRef}, &mdl); err != nil {
+		return nil, fmt.Errorf("model %q not found: %w", bench.Spec.ModelRef, err)
 	}
 
 	srvName := bench.Spec.ServerRef
 	if srvName == "" {
-		refs := mdl.Spec.ResolvedServerRefs()
-		if len(refs) > 0 {
+		if refs := mdl.Spec.ResolvedServerRefs(); len(refs) > 0 {
 			srvName = refs[0]
 		}
 	}
 	var srv v1alpha1.ModelServer
 	if srvName != "" {
-		_ = r.Get(runCtx, types.NamespacedName{Namespace: nn.Namespace, Name: srvName}, &srv)
+		_ = r.Get(ctx, types.NamespacedName{Namespace: nn.Namespace, Name: srvName}, &srv)
 	}
 
-	// 2. Resolve endpoint URL
-	baseURL := ""
-	if srv.Spec.Type == v1alpha1.ServerTypeOmlx && srv.Spec.Omlx != nil {
-		baseURL = srv.Spec.Omlx.Endpoint
-	} else {
-		for _, st := range mdl.Status.Servers {
-			if (srvName == "" || st.Server == srvName) && st.Address != "" {
-				if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
-					baseURL = st.Address
-				} else if mdl.Spec.Port > 0 {
-					baseURL = fmt.Sprintf("http://%s:%d", st.Address, mdl.Spec.Port)
-				}
-				break
-			}
-		}
-		if baseURL == "" && mdl.Status.ServiceEndpoint != "" {
-			baseURL = mdl.Status.ServiceEndpoint
-		}
-	}
+	baseURL := resolveBenchmarkEndpoint(&mdl, &srv, srvName)
 	if baseURL == "" {
-		fail("unable to resolve HTTP endpoint for model (ensure model is Ready)")
-		return
+		return nil, fmt.Errorf("unable to resolve HTTP endpoint for model (ensure model is Ready)")
 	}
 
-	// 3. Auto-reuse auth token (spec.authSecretRef -> Model.smokeTest -> ModelServer.omlx)
-	var authToken string
+	authToken, authSource := r.resolveBenchmarkAuth(ctx, nn.Namespace, bench, &mdl, &srv)
+	memGiB := parseMemoryGiB(mdl.Status.Size)
+	hw := &v1alpha1.BenchmarkHardwareSnapshot{
+		Server:        srvName,
+		ServerType:    string(srv.Spec.Type),
+		Engine:        mdl.Spec.Engine,
+		ModelID:       mdl.Spec.ModelID,
+		HardwareLabel: r.detectHardwareLabel(ctx, &srv, &mdl),
+		MemoryGiB:     memGiB,
+		Endpoint:      baseURL,
+		AuthSource:    authSource,
+		ConfigLabel:   detectModelConfigLabel(&mdl),
+		ModelSpecHash: mdl.Status.ObservedSpecHash,
+	}
+
+	return &benchmarkResolvedTarget{
+		mdl:     mdl,
+		srv:     srv,
+		srvName: srvName,
+		hw:      hw,
+		target: benchmark.TargetConfig{
+			BaseURL:   baseURL,
+			ModelID:   mdl.Spec.ModelID,
+			AuthToken: authToken,
+			MemoryGiB: memGiB,
+		},
+	}, nil
+}
+
+func resolveBenchmarkEndpoint(mdl *v1alpha1.Model, srv *v1alpha1.ModelServer, srvName string) string {
+	if srv.Spec.Type == v1alpha1.ServerTypeOmlx && srv.Spec.Omlx != nil {
+		return srv.Spec.Omlx.Endpoint
+	}
+	for _, st := range mdl.Status.Servers {
+		if (srvName == "" || st.Server == srvName) && st.Address != "" {
+			if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
+				return st.Address
+			}
+			if mdl.Spec.Port > 0 {
+				return fmt.Sprintf("http://%s:%d", st.Address, mdl.Spec.Port)
+			}
+			break
+		}
+	}
+	return mdl.Status.ServiceEndpoint
+}
+
+func (r *ModelBenchmarkReconciler) resolveBenchmarkAuth(ctx context.Context, ns string, bench *v1alpha1.ModelBenchmark, mdl *v1alpha1.Model, srv *v1alpha1.ModelServer) (string, string) {
 	authSource := "None (open endpoint)"
 	var authRef *v1alpha1.SecretKeyRef
 	switch {
@@ -223,517 +326,332 @@ func (r *ModelBenchmarkReconciler) executeBenchmark(nn types.NamespacedName, bas
 		authRef = srv.Spec.Omlx.AuthSecretRef
 		authSource = fmt.Sprintf("ModelServer/%s (%s)", srv.Name, authRef.Name)
 	}
-	if authRef != nil {
-		var sec corev1.Secret
-		if err := r.Get(runCtx, types.NamespacedName{Namespace: nn.Namespace, Name: authRef.Name}, &sec); err == nil {
-			authToken = strings.TrimSpace(string(sec.Data[authRef.Key]))
-		}
+	if authRef == nil {
+		return "", authSource
 	}
-
-	// 4. Hardware snapshot
-	memGiB := parseMemoryGiB(mdl.Status.Size)
-	hwLabel := r.detectHardwareLabel(runCtx, &srv, &mdl)
-	hw := &v1alpha1.BenchmarkHardwareSnapshot{
-		Server:        srvName,
-		ServerType:    string(srv.Spec.Type),
-		Engine:        mdl.Spec.Engine,
-		ModelID:       mdl.Spec.ModelID,
-		HardwareLabel: hwLabel,
-		MemoryGiB:     memGiB,
-		Endpoint:      baseURL,
-		AuthSource:    authSource,
-		ConfigLabel:   detectModelConfigLabel(&mdl),
-		ModelSpecHash: mdl.Status.ObservedSpecHash,
+	var sec corev1.Secret
+	if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: authRef.Name}, &sec); err != nil {
+		return "", authSource
 	}
-	updateProgress(5, "Starting benchmark suite", hw, nil, nil)
+	return strings.TrimSpace(string(sec.Data[authRef.Key])), authSource
+}
 
+func buildBenchmarkSuitePlan(bench *v1alpha1.ModelBenchmark) benchmarkSuitePlan {
 	suite := strings.ToLower(strings.TrimSpace(bench.Spec.Suite))
 	if suite == "" {
 		suite = "standard"
 	}
-
 	isLMEval := suite == "lm-eval"
 	isField := suite == "field-report" || suite == "full-qualification"
-	runKVCache := suite == "kv-cache" || (bench.Spec.KVCache != nil && bench.Spec.KVCache.Enabled)
-	runWorkload := suite == "workload" || (bench.Spec.Workload != nil && strings.TrimSpace(bench.Spec.Workload.Profile) != "")
-	isCustomRunner := suite == "custom-runner" || (bench.Spec.Runner != nil && strings.TrimSpace(bench.Spec.Runner.Image) != "")
 	runPerf := suite == "standard" || suite == "deep" || suite == "perf" || suite == "quick" || isField
 	if isLMEval && (bench.Spec.LMEval == nil || bench.Spec.LMEval.IncludePerf == nil || *bench.Spec.LMEval.IncludePerf) {
 		runPerf = true
 	}
-	runLongCtx := (bench.Spec.LongContext != nil && bench.Spec.LongContext.Enabled) || (isField && bench.Spec.LongContext == nil)
-	runQual := suite == "standard" || suite == "deep" || suite == "quality" || suite == "quick" || suite == "full-qualification"
-
-	target := benchmark.TargetConfig{
-		BaseURL:   baseURL,
-		ModelID:   mdl.Spec.ModelID,
-		AuthToken: authToken,
-		MemoryGiB: memGiB,
+	return benchmarkSuitePlan{
+		suite:          suite,
+		isLMEval:       isLMEval,
+		isField:        isField,
+		runKVCache:     suite == "kv-cache" || (bench.Spec.KVCache != nil && bench.Spec.KVCache.Enabled),
+		runWorkload:    suite == "workload" || (bench.Spec.Workload != nil && strings.TrimSpace(bench.Spec.Workload.Profile) != ""),
+		isCustomRunner: suite == "custom-runner" || (bench.Spec.Runner != nil && strings.TrimSpace(bench.Spec.Runner.Image) != ""),
+		runPerf:        runPerf,
+		runLongCtx:     (bench.Spec.LongContext != nil && bench.Spec.LongContext.Enabled) || (isField && bench.Spec.LongContext == nil),
+		runQual:        suite == "standard" || suite == "deep" || suite == "quality" || suite == "quick" || suite == "full-qualification",
 	}
+}
 
-	// Attach per-request telemetry collector when S3/COSI telemetry offload is enabled (default or per-benchmark).
+func (r *ModelBenchmarkReconciler) attachTelemetryCollector(ctx context.Context, bench *v1alpha1.ModelBenchmark, hw *v1alpha1.BenchmarkHardwareSnapshot, suite string) (context.Context, *benchmark.SampleCollector, bool) {
 	wantTelemetry := r.DefaultS3.Enabled() && r.DefaultS3.SaveTelemetry
 	if bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil && bench.Spec.Runner.ArtifactUpload.SaveTelemetry != nil {
 		wantTelemetry = *bench.Spec.Runner.ArtifactUpload.SaveTelemetry
 	}
-	var sampleCollector *benchmark.SampleCollector
-	if wantTelemetry {
-		serverName, engineName := "", ""
-		if hw != nil {
-			serverName = hw.Server
-			engineName = hw.Engine
-		}
-		sampleCollector = benchmark.NewSampleCollector(artifacts.RequestSample{
-			Benchmark: bench.Name,
-			Namespace: bench.Namespace,
-			Model:     bench.Spec.ModelRef,
-			Server:    serverName,
-			Engine:    engineName,
-			Suite:     suite,
-		})
-		runCtx = benchmark.WithSampleCollector(runCtx, sampleCollector)
+	if !wantTelemetry {
+		return ctx, nil, false
 	}
-
-	var perfRes *v1alpha1.BenchmarkPerfResult
-	var longCtxRes *v1alpha1.BenchmarkLongContextResult
-	var qualRes *v1alpha1.BenchmarkQualityResult
-
-	// 5. Execute Performance Sweep
-	if runPerf {
-		perfSpec := bench.Spec.Performance
-		if suite == "quick" && perfSpec == nil {
-			perfSpec = &v1alpha1.BenchmarkPerfSpec{
-				Concurrency:      []int{1, 4},
-				PromptTokens:     256,
-				OutputTokens:     128,
-				RequestsPerLevel: 2,
-				WarmupRequests:   1,
-			}
-		} else if isField {
-			if perfSpec == nil {
-				perfSpec = &v1alpha1.BenchmarkPerfSpec{
-					Concurrency:        []int{1, 4, 8},
-					PromptTokens:       512,
-					OutputTokens:       256,
-					RequestsPerLevel:   8,
-					WarmupRequests:     1,
-					DomainSplitC1:      true,
-					IncludeReasoningC1: true,
-				}
-			} else if !perfSpec.DomainSplitC1 {
-				cp := *perfSpec.DeepCopy()
-				cp.DomainSplitC1 = true
-				perfSpec = &cp
-			}
-		}
-		maxPct := 45
-		if !runQual && !isLMEval && !runLongCtx {
-			maxPct = 95
-		} else if runLongCtx && !runQual && !isLMEval {
-			maxPct = 60
-		}
-		var err error
-		perfRes, err = benchmark.RunPerf(runCtx, target, perfSpec, func(step string, frac float64) {
-			pct := 5 + int(frac*float64(maxPct-5))
-			updateProgress(pct, step, hw, nil, nil)
-		})
-		if err != nil {
-			fail(fmt.Sprintf("performance benchmark failed: %v", err))
-			return
-		}
-		updateProgress(maxPct, "Performance sweep complete", hw, perfRes, nil)
+	serverName, engineName := "", ""
+	if hw != nil {
+		serverName = hw.Server
+		engineName = hw.Engine
 	}
-
-	// 5b. Execute Long-Context Cold-Prefill & Multi-Key Retrieval
-	if runLongCtx {
-		lcSpec, clamped := resolveLongContextSpec(bench.Spec.LongContext, &mdl)
-		if clamped {
-			log.FromContext(runCtx).Info("clamped longContext.targetTokens to model --max-model-len",
-				"benchmark", nn.String(),
-				"model", mdl.Name,
-				"requestedTokens", bench.Spec.LongContext.TargetTokens,
-				"clampedTokens", lcSpec.TargetTokens,
-				"maxModelLen", detectModelMaxModelLen(&mdl),
-			)
-		}
-		basePct := 5
-		if runPerf {
-			basePct = 45
-		}
-		endPct := 95
-		if runQual || isLMEval {
-			endPct = 65
-		}
-		var err error
-		longCtxRes, err = benchmark.RunLongContext(runCtx, target, lcSpec, func(step string, frac float64) {
-			pct := basePct + int(frac*float64(endPct-basePct))
-			updateProgress(pct, step, hw, perfRes, nil)
-		})
-		if err != nil {
-			// Record error inside LongContext result without discarding completed Perf results.
-			if longCtxRes == nil {
-				longCtxRes = &v1alpha1.BenchmarkLongContextResult{Error: err.Error()}
-			}
-		}
-	}
-
-	// 6a. Execute Built-in Deterministic Quality Evaluation
-	if runQual {
-		var qualSpec v1alpha1.BenchmarkQualitySpec
-		if bench.Spec.Quality != nil {
-			qualSpec = *bench.Spec.Quality.DeepCopy()
-		}
-		if qualSpec.Depth == "" {
-			switch suite {
-			case "quick":
-				qualSpec.Depth = "quick"
-			case "deep", "full-qualification":
-				qualSpec.Depth = "deep"
-			default:
-				qualSpec.Depth = "standard"
-			}
-		}
-		basePct := 5
-		if runPerf {
-			basePct = 45
-		}
-		var err error
-		qualRes, err = benchmark.RunQuality(runCtx, target, &qualSpec, func(step string, frac float64) {
-			pct := basePct + int(frac*float64(95-basePct))
-			updateProgress(pct, step, hw, perfRes, nil)
-		})
-		if err != nil {
-			fail(fmt.Sprintf("quality evaluation failed: %v", err))
-			return
-		}
-	}
-
-	// 6b. Execute Official EleutherAI lm-evaluation-harness Kubernetes Job
-	if isLMEval {
-		basePct := 5
-		if runPerf {
-			basePct = 45
-		}
-		var err error
-		qualRes, err = r.runLMEvalJob(runCtx, &bench, target, func(step string, frac float64) {
-			pct := basePct + int(frac*float64(95-basePct))
-			updateProgress(pct, step, hw, perfRes, nil)
-		})
-		if err != nil {
-			fail(fmt.Sprintf("lm-eval job failed: %v", err))
-			return
-		}
-	}
-
-	// 6c. KV-Cache Tier Benchmark (v0.3.4+, with optional pod-restart eviction & /metrics source verification)
-	var kvCacheRes *v1alpha1.BenchmarkKVCacheResult
-	if runKVCache && !isCustomRunner {
-		var evictFn benchmark.KVCacheEvictFunc
-		if srv.Spec.Type == v1alpha1.ServerTypeKubernetes {
-			depName := ""
-			for _, st := range mdl.Status.Servers {
-				if (srvName == "" || st.Server == srvName) && st.DeploymentName != "" {
-					depName = st.DeploymentName
-					break
-				}
-			}
-			if depName == "" && srvName != "" {
-				depName = deploymentNameFor(&mdl, srvName)
-			}
-			if depName != "" {
-				evictFn = func(evCtx context.Context) error {
-					return r.restartModelPodAndWaitReady(evCtx, nn.Namespace, depName, target.BaseURL, target.AuthToken)
-				}
-			}
-		}
-		var err error
-		kvCacheRes, err = benchmark.RunKVCacheWithEvict(runCtx, target, bench.Spec.KVCache, evictFn, func(step string, frac float64) {
-			updateProgress(10+int(frac*80), step, hw, perfRes, nil)
-		})
-		if err != nil {
-			fail(fmt.Sprintf("kv-cache benchmark failed: %v", err))
-			return
-		}
-	}
-
-	// 6d. Realistic Workload Simulation & SLO Goodput (v0.3.4)
-	var workloadRes *v1alpha1.BenchmarkWorkloadResult
-	if runWorkload && !isCustomRunner {
-		var customPrompts []string
-		if bench.Spec.Workload != nil && strings.TrimSpace(bench.Spec.Workload.CustomDatasetConfigMap) != "" {
-			var cm corev1.ConfigMap
-			if err := r.Get(runCtx, types.NamespacedName{Namespace: nn.Namespace, Name: strings.TrimSpace(bench.Spec.Workload.CustomDatasetConfigMap)}, &cm); err == nil {
-				if raw := cm.Data["prompts.jsonl"]; raw != "" {
-					customPrompts = benchmark.ParseCustomJSONLPrompts(raw)
-				}
-			}
-		}
-		var err error
-		workloadRes, err = benchmark.RunWorkload(runCtx, target, bench.Spec.Workload, customPrompts, func(step string, frac float64) {
-			updateProgress(10+int(frac*80), step, hw, perfRes, nil)
-		})
-		if err != nil {
-			fail(fmt.Sprintf("workload benchmark failed: %v", err))
-			return
-		}
-	}
-
-	// 6e. Pluggable External Benchmark Runner Job (v0.3.4)
-	var artifactsStatus *v1alpha1.BenchmarkArtifactsStatus
-	if isCustomRunner {
-		runnerRes, err := r.runPluggableRunnerJob(runCtx, &bench, target, func(step string, frac float64) {
-			updateProgress(10+int(frac*85), step, hw, perfRes, nil)
-		})
-		if err != nil {
-			fail(fmt.Sprintf("pluggable runner job failed: %v", err))
-			return
-		}
-		if runnerRes != nil {
-			if runnerRes.Performance != nil {
-				perfRes = runnerRes.Performance
-			}
-			if runnerRes.KVCache != nil {
-				kvCacheRes = runnerRes.KVCache
-			}
-			if runnerRes.Workload != nil {
-				workloadRes = runnerRes.Workload
-			}
-			if runnerRes.Quality != nil {
-				qualRes = runnerRes.Quality
-			}
-			if runnerRes.Artifacts != nil {
-				artifactsStatus = runnerRes.Artifacts
-			}
-		}
-	}
-
-	// 6f. Optional S3 / COSI Artifact Offload (v0.3.4 / v0.3.5 / v0.3.6 per-request telemetry)
-	wantUpload := (bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil) || (r.DefaultS3.Enabled() && (r.DefaultS3.AutoUpload || r.DefaultS3.SaveTelemetry))
-	if wantUpload {
-		var samples []artifacts.RequestSample
-		if sampleCollector != nil {
-			samples = sampleCollector.Samples()
-		}
-		rawURI, reportURI, telemetryURI := r.uploadBenchmarkArtifacts(runCtx, &bench, hw, perfRes, longCtxRes, kvCacheRes, workloadRes, qualRes, samples, wantTelemetry)
-		if rawURI != "" || reportURI != "" || telemetryURI != "" {
-			if artifactsStatus == nil {
-				artifactsStatus = &v1alpha1.BenchmarkArtifactsStatus{}
-			}
-			if rawURI != "" {
-				artifactsStatus.RawResultsURI = rawURI
-			}
-			if reportURI != "" {
-				artifactsStatus.ReportURI = reportURI
-			}
-			if telemetryURI != "" {
-				artifactsStatus.TelemetryURI = telemetryURI
-			}
-		}
-	}
-
-	// 7. Persist Succeeded status
-	var latest v1alpha1.ModelBenchmark
-	if err := r.Get(ctx, nn, &latest); err != nil {
-		return
-	}
-	done := metav1.Now()
-	latest.Status.Phase = "Succeeded"
-	latest.Status.Progress = 100
-	latest.Status.CurrentStep = "Completed"
-	latest.Status.Hardware = hw
-	latest.Status.Performance = perfRes
-	latest.Status.LongContext = longCtxRes
-	latest.Status.KVCache = kvCacheRes
-	latest.Status.Workload = workloadRes
-	latest.Status.Artifacts = artifactsStatus
-	latest.Status.Quality = qualRes
-	latest.Status.CompletedAt = &done
-	if latest.Status.StartedAt != nil {
-		latest.Status.Duration = time.Since(latest.Status.StartedAt.Time).Round(time.Second).String()
-	}
-	latest.Status.Message = "benchmark completed successfully"
-	_ = r.Status().Update(ctx, &latest)
+	collector := benchmark.NewSampleCollector(artifacts.RequestSample{
+		Benchmark: bench.Name,
+		Namespace: bench.Namespace,
+		Model:     bench.Spec.ModelRef,
+		Server:    serverName,
+		Engine:    engineName,
+		Suite:     suite,
+	})
+	return benchmark.WithSampleCollector(ctx, collector), collector, true
 }
 
-func (r *ModelBenchmarkReconciler) runPluggableRunnerJob(ctx context.Context, bench *v1alpha1.ModelBenchmark, target benchmark.TargetConfig, onProgress benchmark.ProgressFunc) (*benchmark.RunnerOutputResult, error) {
-	input := benchmark.RunnerInputSpec{
-		BenchmarkName: bench.Name,
-		Namespace:     bench.Namespace,
-		Endpoint:      target.BaseURL,
-		ModelID:       target.ModelID,
-		Suite:         bench.Spec.Suite,
-		KVCache:       bench.Spec.KVCache,
-		Workload:      bench.Spec.Workload,
+func (r *ModelBenchmarkReconciler) runBenchmarkStages(
+	ctx context.Context,
+	nn types.NamespacedName,
+	bench *v1alpha1.ModelBenchmark,
+	resolved *benchmarkResolvedTarget,
+	plan benchmarkSuitePlan,
+	res *benchmarkResults,
+	updateProgress progressUpdater,
+) error {
+	if plan.runPerf {
+		if err := r.runPerfStage(ctx, bench, resolved, plan, res, updateProgress); err != nil {
+			return err
+		}
 	}
-	job, err := benchmark.BuildPluggableRunnerJob(bench, input, target.AuthToken)
+	if plan.runLongCtx {
+		r.runLongContextStage(ctx, nn, bench, resolved, plan, res, updateProgress)
+	}
+	if plan.runQual {
+		if err := r.runQualityStage(ctx, bench, resolved, plan, res, updateProgress); err != nil {
+			return err
+		}
+	}
+	if plan.isLMEval {
+		if err := r.runLMEvalStage(ctx, bench, resolved, plan, res, updateProgress); err != nil {
+			return err
+		}
+	}
+	if plan.runKVCache && !plan.isCustomRunner {
+		if err := r.runKVCacheStage(ctx, nn, bench, resolved, res, updateProgress); err != nil {
+			return err
+		}
+	}
+	if plan.runWorkload && !plan.isCustomRunner {
+		if err := r.runWorkloadStage(ctx, nn, bench, resolved, res, updateProgress); err != nil {
+			return err
+		}
+	}
+	if plan.isCustomRunner {
+		if err := r.runCustomRunnerStage(ctx, bench, resolved, res, updateProgress); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *ModelBenchmarkReconciler) runPerfStage(ctx context.Context, bench *v1alpha1.ModelBenchmark, resolved *benchmarkResolvedTarget, plan benchmarkSuitePlan, res *benchmarkResults, updateProgress progressUpdater) error {
+	perfSpec := effectivePerfSpec(bench.Spec.Performance, plan.suite, plan.isField)
+	maxPct := 45
+	if !plan.runQual && !plan.isLMEval && !plan.runLongCtx {
+		maxPct = 95
+	} else if plan.runLongCtx && !plan.runQual && !plan.isLMEval {
+		maxPct = 60
+	}
+	perfRes, err := benchmark.RunPerf(ctx, resolved.target, perfSpec, func(step string, frac float64) {
+		updateProgress(5+int(frac*float64(maxPct-5)), step, resolved.hw, nil, nil)
+	})
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("performance benchmark failed: %w", err)
 	}
-	if r.Scheme != nil {
-		_ = controllerutil.SetControllerReference(bench, job, r.Scheme)
+	res.perf = perfRes
+	updateProgress(maxPct, "Performance sweep complete", resolved.hw, perfRes, nil)
+	return nil
+}
+
+func effectivePerfSpec(spec *v1alpha1.BenchmarkPerfSpec, suite string, isField bool) *v1alpha1.BenchmarkPerfSpec {
+	if suite == "quick" && spec == nil {
+		return &v1alpha1.BenchmarkPerfSpec{
+			Concurrency: []int{1, 4}, PromptTokens: 256, OutputTokens: 128, RequestsPerLevel: 2, WarmupRequests: 1,
+		}
 	}
-	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
-		return nil, err
+	if !isField {
+		return spec
 	}
-	if onProgress != nil {
-		onProgress("Running external benchmark runner Job "+job.Name, 0.25)
+	if spec == nil {
+		return &v1alpha1.BenchmarkPerfSpec{
+			Concurrency: []int{1, 4, 8}, PromptTokens: 512, OutputTokens: 256,
+			RequestsPerLevel: 8, WarmupRequests: 1, DomainSplitC1: true, IncludeReasoningC1: true,
+		}
 	}
-	ticker := time.NewTicker(4 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-ticker.C:
-			var cur batchv1.Job
-			if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Name}, &cur); err != nil {
-				continue
-			}
-			if cur.Status.Succeeded > 0 {
-				if r.KubeClient == nil {
-					return nil, nil
-				}
-				var pods corev1.PodList
-				_ = r.List(ctx, &pods, client.InNamespace(job.Namespace), client.MatchingLabels{"job-name": job.Name})
-				if len(pods.Items) == 0 {
-					return nil, nil
-				}
-				stream, err := r.KubeClient.CoreV1().Pods(job.Namespace).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).Stream(ctx)
-				if err != nil {
-					return nil, nil
-				}
-				defer stream.Close()
-				raw, _ := io.ReadAll(io.LimitReader(stream, 4<<20))
-				res, _ := benchmark.ParseRunnerOutput(string(raw))
-				return res, nil
-			}
-			if cur.Status.Failed > 0 {
-				return nil, fmt.Errorf("runner job %s failed", job.Name)
+	if !spec.DomainSplitC1 {
+		cp := *spec.DeepCopy()
+		cp.DomainSplitC1 = true
+		return &cp
+	}
+	return spec
+}
+
+func (r *ModelBenchmarkReconciler) runLongContextStage(ctx context.Context, nn types.NamespacedName, bench *v1alpha1.ModelBenchmark, resolved *benchmarkResolvedTarget, plan benchmarkSuitePlan, res *benchmarkResults, updateProgress progressUpdater) {
+	lcSpec, clamped := resolveLongContextSpec(bench.Spec.LongContext, &resolved.mdl)
+	if clamped {
+		log.FromContext(ctx).Info("clamped longContext.targetTokens to model --max-model-len",
+			"benchmark", nn.String(), "model", resolved.mdl.Name,
+			"requestedTokens", bench.Spec.LongContext.TargetTokens,
+			"clampedTokens", lcSpec.TargetTokens,
+			"maxModelLen", detectModelMaxModelLen(&resolved.mdl),
+		)
+	}
+	basePct, endPct := 5, 95
+	if plan.runPerf {
+		basePct = 45
+	}
+	if plan.runQual || plan.isLMEval {
+		endPct = 65
+	}
+	lcRes, err := benchmark.RunLongContext(ctx, resolved.target, lcSpec, func(step string, frac float64) {
+		updateProgress(basePct+int(frac*float64(endPct-basePct)), step, resolved.hw, res.perf, nil)
+	})
+	if err != nil && lcRes == nil {
+		lcRes = &v1alpha1.BenchmarkLongContextResult{Error: err.Error()}
+	}
+	res.longCtx = lcRes
+}
+
+func (r *ModelBenchmarkReconciler) runQualityStage(ctx context.Context, bench *v1alpha1.ModelBenchmark, resolved *benchmarkResolvedTarget, plan benchmarkSuitePlan, res *benchmarkResults, updateProgress progressUpdater) error {
+	var qualSpec v1alpha1.BenchmarkQualitySpec
+	if bench.Spec.Quality != nil {
+		qualSpec = *bench.Spec.Quality.DeepCopy()
+	}
+	if qualSpec.Depth == "" {
+		switch plan.suite {
+		case "quick":
+			qualSpec.Depth = "quick"
+		case "deep", "full-qualification":
+			qualSpec.Depth = "deep"
+		default:
+			qualSpec.Depth = "standard"
+		}
+	}
+	basePct := 5
+	if plan.runPerf {
+		basePct = 45
+	}
+	qualRes, err := benchmark.RunQuality(ctx, resolved.target, &qualSpec, func(step string, frac float64) {
+		updateProgress(basePct+int(frac*float64(95-basePct)), step, resolved.hw, res.perf, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("quality evaluation failed: %w", err)
+	}
+	res.qual = qualRes
+	return nil
+}
+
+func (r *ModelBenchmarkReconciler) runLMEvalStage(ctx context.Context, bench *v1alpha1.ModelBenchmark, resolved *benchmarkResolvedTarget, plan benchmarkSuitePlan, res *benchmarkResults, updateProgress progressUpdater) error {
+	basePct := 5
+	if plan.runPerf {
+		basePct = 45
+	}
+	qualRes, err := r.runLMEvalJob(ctx, bench, resolved.target, func(step string, frac float64) {
+		updateProgress(basePct+int(frac*float64(95-basePct)), step, resolved.hw, res.perf, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("lm-eval job failed: %w", err)
+	}
+	res.qual = qualRes
+	return nil
+}
+
+func (r *ModelBenchmarkReconciler) runKVCacheStage(ctx context.Context, nn types.NamespacedName, bench *v1alpha1.ModelBenchmark, resolved *benchmarkResolvedTarget, res *benchmarkResults, updateProgress progressUpdater) error {
+	var evictFn benchmark.KVCacheEvictFunc
+	if resolved.srv.Spec.Type == v1alpha1.ServerTypeKubernetes {
+		if depName := resolveBenchmarkDeploymentName(&resolved.mdl, resolved.srvName); depName != "" {
+			evictFn = func(evCtx context.Context) error {
+				return r.restartModelPodAndWaitReady(evCtx, nn.Namespace, depName, resolved.target.BaseURL, resolved.target.AuthToken)
 			}
 		}
 	}
+	kvRes, err := benchmark.RunKVCacheWithEvict(ctx, resolved.target, bench.Spec.KVCache, evictFn, func(step string, frac float64) {
+		updateProgress(10+int(frac*80), step, resolved.hw, res.perf, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("kv-cache benchmark failed: %w", err)
+	}
+	res.kvCache = kvRes
+	return nil
 }
 
-func (r *ModelBenchmarkReconciler) uploadBenchmarkArtifacts(
+func resolveBenchmarkDeploymentName(mdl *v1alpha1.Model, srvName string) string {
+	for _, st := range mdl.Status.Servers {
+		if (srvName == "" || st.Server == srvName) && st.DeploymentName != "" {
+			return st.DeploymentName
+		}
+	}
+	if srvName != "" {
+		return deploymentNameFor(mdl, srvName)
+	}
+	return ""
+}
+
+func (r *ModelBenchmarkReconciler) runWorkloadStage(ctx context.Context, nn types.NamespacedName, bench *v1alpha1.ModelBenchmark, resolved *benchmarkResolvedTarget, res *benchmarkResults, updateProgress progressUpdater) error {
+	var customPrompts []string
+	if bench.Spec.Workload != nil && strings.TrimSpace(bench.Spec.Workload.CustomDatasetConfigMap) != "" {
+		var cm corev1.ConfigMap
+		if err := r.Get(ctx, types.NamespacedName{Namespace: nn.Namespace, Name: strings.TrimSpace(bench.Spec.Workload.CustomDatasetConfigMap)}, &cm); err == nil {
+			if raw := cm.Data["prompts.jsonl"]; raw != "" {
+				customPrompts = benchmark.ParseCustomJSONLPrompts(raw)
+			}
+		}
+	}
+	wlRes, err := benchmark.RunWorkload(ctx, resolved.target, bench.Spec.Workload, customPrompts, func(step string, frac float64) {
+		updateProgress(10+int(frac*80), step, resolved.hw, res.perf, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("workload benchmark failed: %w", err)
+	}
+	res.workload = wlRes
+	return nil
+}
+
+func (r *ModelBenchmarkReconciler) runCustomRunnerStage(ctx context.Context, bench *v1alpha1.ModelBenchmark, resolved *benchmarkResolvedTarget, res *benchmarkResults, updateProgress progressUpdater) error {
+	runnerRes, err := r.runPluggableRunnerJob(ctx, bench, resolved.target, func(step string, frac float64) {
+		updateProgress(10+int(frac*85), step, resolved.hw, res.perf, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("pluggable runner job failed: %w", err)
+	}
+	if runnerRes == nil {
+		return nil
+	}
+	if runnerRes.Performance != nil {
+		res.perf = runnerRes.Performance
+	}
+	if runnerRes.KVCache != nil {
+		res.kvCache = runnerRes.KVCache
+	}
+	if runnerRes.Workload != nil {
+		res.workload = runnerRes.Workload
+	}
+	if runnerRes.Quality != nil {
+		res.qual = runnerRes.Quality
+	}
+	if runnerRes.Artifacts != nil {
+		res.artifacts = runnerRes.Artifacts
+	}
+	return nil
+}
+
+func (r *ModelBenchmarkReconciler) maybeOffloadBenchmarkArtifacts(
 	ctx context.Context,
 	bench *v1alpha1.ModelBenchmark,
 	hw *v1alpha1.BenchmarkHardwareSnapshot,
-	perf *v1alpha1.BenchmarkPerfResult,
-	lc *v1alpha1.BenchmarkLongContextResult,
-	kv *v1alpha1.BenchmarkKVCacheResult,
-	wl *v1alpha1.BenchmarkWorkloadResult,
-	qual *v1alpha1.BenchmarkQualityResult,
-	samples []artifacts.RequestSample,
+	res *benchmarkResults,
+	sampleCollector *benchmark.SampleCollector,
 	wantTelemetry bool,
-) (string, string, string) {
-	logger := log.FromContext(ctx).WithValues("benchmark", bench.Namespace+"/"+bench.Name)
-	cfg := artifacts.S3Config{
-		Endpoint:           r.DefaultS3.Endpoint,
-		Bucket:             r.DefaultS3.Bucket,
-		Prefix:             r.DefaultS3.Prefix,
-		Region:             r.DefaultS3.Region,
-		InsecureSkipVerify: r.DefaultS3.InsecureSkipVerify,
+) {
+	wantUpload := (bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil) || (r.DefaultS3.Enabled() && (r.DefaultS3.AutoUpload || r.DefaultS3.SaveTelemetry))
+	if !wantUpload {
+		return
 	}
-	secretName := r.DefaultS3.SecretName
-	secretNS := r.DefaultS3.SecretNamespace
-	if secretNS == "" {
-		secretNS = "kubeocto-system"
+	var samples []artifacts.RequestSample
+	if sampleCollector != nil {
+		samples = sampleCollector.Samples()
 	}
-	telemetryFormat := r.DefaultS3.ResolvedTelemetryFormat()
-
-	if bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil {
-		up := bench.Spec.Runner.ArtifactUpload
-		if up.Endpoint != "" {
-			cfg.Endpoint = up.Endpoint
-		}
-		if up.Bucket != "" {
-			cfg.Bucket = up.Bucket
-		}
-		if up.Prefix != "" {
-			cfg.Prefix = up.Prefix
-		}
-		if up.Region != "" {
-			cfg.Region = up.Region
-		}
-		if up.TelemetryFormat != "" {
-			telemetryFormat = artifacts.NormalizeTelemetryFormat(up.TelemetryFormat)
-		}
-		if up.CredentialsSecretRef != nil && up.CredentialsSecretRef.Name != "" {
-			secretName = up.CredentialsSecretRef.Name
-			secretNS = bench.Namespace
-		}
+	rawURI, reportURI, telemetryURI := r.uploadBenchmarkArtifacts(ctx, bench, hw, res.perf, res.longCtx, res.kvCache, res.workload, res.qual, samples, wantTelemetry)
+	if rawURI == "" && reportURI == "" && telemetryURI == "" {
+		return
 	}
-
-	if secretName != "" {
-		var sec corev1.Secret
-		if err := r.Get(ctx, types.NamespacedName{Namespace: secretNS, Name: secretName}, &sec); err == nil {
-			cfg = artifacts.ParseSecretToS3Config(sec.Data, cfg)
-		} else {
-			logger.Error(err, "failed to read S3/COSI credentials secret", "secret", secretNS+"/"+secretName)
-		}
+	if res.artifacts == nil {
+		res.artifacts = &v1alpha1.BenchmarkArtifactsStatus{}
 	}
-
-	if cfg.Endpoint == "" || cfg.Bucket == "" {
-		return "", "", ""
+	if rawURI != "" {
+		res.artifacts.RawResultsURI = rawURI
 	}
-
-	var rawURI, reportURI, telemetryURI string
-	wantReports := (bench.Spec.Runner != nil && bench.Spec.Runner.ArtifactUpload != nil) || r.DefaultS3.AutoUpload
-	if wantReports {
-		payload, err := json.MarshalIndent(map[string]any{
-			"benchmark":   bench.Name,
-			"namespace":   bench.Namespace,
-			"model":       bench.Spec.ModelRef,
-			"suite":       bench.Spec.Suite,
-			"hardware":    hw,
-			"performance": perf,
-			"longContext": lc,
-			"kvCache":     kv,
-			"workload":    wl,
-			"quality":     qual,
-		}, "", "  ")
-		if err == nil {
-			rawURI, err = artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/results.json", bench.Namespace, bench.Name), "application/json", payload)
-			if err != nil {
-				logger.Error(err, "failed to upload benchmark results.json to S3", "bucket", cfg.Bucket)
-				rawURI = ""
-			}
-		}
-
-		// Render and upload self-contained HTML report alongside results.json.
-		reportBench := bench.DeepCopy()
-		reportBench.Status.Phase = "Succeeded"
-		reportBench.Status.Hardware = hw
-		reportBench.Status.Performance = perf
-		reportBench.Status.LongContext = lc
-		reportBench.Status.KVCache = kv
-		reportBench.Status.Workload = wl
-		reportBench.Status.Quality = qual
-		if reportBench.Status.StartedAt != nil {
-			reportBench.Status.Duration = time.Since(reportBench.Status.StartedAt.Time).Round(time.Second).String()
-		}
-		htmlBytes := artifacts.RenderHTMLReport(reportBench)
-		reportURI, err = artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/report.html", bench.Namespace, bench.Name), "text/html; charset=utf-8", htmlBytes)
-		if err != nil {
-			logger.Error(err, "failed to upload benchmark report.html to S3", "bucket", cfg.Bucket)
-			reportURI = ""
-		}
+	if reportURI != "" {
+		res.artifacts.ReportURI = reportURI
 	}
-
-	// Upload per-request telemetry (Parquet by default, or JSONL) when enabled and samples were captured.
-	if wantTelemetry && len(samples) > 0 {
-		data, filename, mime, err := artifacts.EncodeTelemetry(samples, telemetryFormat)
-		if err != nil {
-			logger.Error(err, "failed to encode per-request telemetry", "format", telemetryFormat)
-		} else {
-			telemetryURI, err = artifacts.PutObject(ctx, cfg, fmt.Sprintf("%s/%s/%s", bench.Namespace, bench.Name, filename), mime, data)
-			if err != nil {
-				logger.Error(err, "failed to upload per-request telemetry to S3", "bucket", cfg.Bucket, "file", filename)
-				telemetryURI = ""
-			}
-		}
+	if telemetryURI != "" {
+		res.artifacts.TelemetryURI = telemetryURI
 	}
-	return rawURI, reportURI, telemetryURI
 }
 
 func detectModelConfigLabel(mdl *v1alpha1.Model) string {
@@ -741,35 +659,54 @@ func detectModelConfigLabel(mdl *v1alpha1.Model) string {
 		return ""
 	}
 	var parts []string
-	if mdl.Spec.Kubernetes != nil && len(mdl.Spec.Kubernetes.Template.Spec.Containers) > 0 {
-		args := mdl.Spec.Kubernetes.Template.Spec.Containers[0].Args
-		for i, a := range args {
-			if a == "--speculative-config" && i+1 < len(args) {
-				var sc map[string]any
-				if json.Unmarshal([]byte(args[i+1]), &sc) == nil {
-					method := strings.ToUpper(fmt.Sprint(sc["method"]))
-					if n, ok := sc["num_speculative_tokens"].(float64); ok && n > 0 {
-						parts = append(parts, fmt.Sprintf("%s-%d", method, int(n)))
-					} else if method != "" && method != "<NIL>" {
-						parts = append(parts, method)
-					}
-				}
-			}
-		}
+	if specLabel := detectSpeculativeLabel(mdl); specLabel != "" {
+		parts = append(parts, specLabel)
 	}
 	if maxLen := detectModelMaxModelLen(mdl); maxLen >= 1024 {
 		parts = append(parts, fmt.Sprintf("%dK", maxLen/1024))
 	}
+	if quant := detectQuantLabel(mdl); quant != "" {
+		parts = append(parts, quant)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func detectSpeculativeLabel(mdl *v1alpha1.Model) string {
+	if mdl.Spec.Kubernetes == nil || len(mdl.Spec.Kubernetes.Template.Spec.Containers) == 0 {
+		return ""
+	}
+	args := mdl.Spec.Kubernetes.Template.Spec.Containers[0].Args
+	var labels []string
+	for i, a := range args {
+		if a != "--speculative-config" || i+1 >= len(args) {
+			continue
+		}
+		var sc map[string]any
+		if json.Unmarshal([]byte(args[i+1]), &sc) != nil {
+			continue
+		}
+		method := strings.ToUpper(fmt.Sprint(sc["method"]))
+		if n, ok := sc["num_speculative_tokens"].(float64); ok && n > 0 {
+			labels = append(labels, fmt.Sprintf("%s-%d", method, int(n)))
+		} else if method != "" && method != "<NIL>" {
+			labels = append(labels, method)
+		}
+	}
+	return strings.Join(labels, " · ")
+}
+
+func detectQuantLabel(mdl *v1alpha1.Model) string {
 	repo := strings.ToUpper(v1alpha1.DetectHFRepo(mdl) + " " + mdl.Spec.ModelID)
 	switch {
 	case strings.Contains(repo, "NVFP4"):
-		parts = append(parts, "NVFP4")
+		return "NVFP4"
 	case strings.Contains(repo, "FP8"):
-		parts = append(parts, "FP8")
+		return "FP8"
 	case strings.Contains(repo, "4BIT") || strings.Contains(repo, "W4A16"):
-		parts = append(parts, "4-bit")
+		return "4-bit"
+	default:
+		return ""
 	}
-	return strings.Join(parts, " · ")
 }
 
 // detectModelMaxModelLen parses --max-model-len from the model's container Command/Args.
@@ -900,325 +837,6 @@ func parseMemoryGiB(sizeStr string) float64 {
 		return math.Round((v/1024.0)*100) / 100
 	}
 	return math.Round(v*10) / 10
-}
-
-func (r *ModelBenchmarkReconciler) runLMEvalJob(ctx context.Context, bench *v1alpha1.ModelBenchmark, target benchmark.TargetConfig, onProgress benchmark.ProgressFunc) (*v1alpha1.BenchmarkQualityResult, error) {
-	if r.KubeClient == nil {
-		return nil, fmt.Errorf("kubernetes clientset unavailable for reading lm-eval Job logs")
-	}
-
-	cfg := v1alpha1.BenchmarkLMEvalSpec{}
-	if bench.Spec.LMEval != nil {
-		cfg = *bench.Spec.LMEval
-	}
-	tasks := cfg.Tasks
-	if len(tasks) == 0 {
-		tasks = []string{"gsm8k", "ifeval"}
-	}
-	// Map common short names to lm-eval's exact generative task IDs for local-chat-completions.
-	aliasMap := map[string]string{
-		"gpqa_diamond": "gpqa_diamond_cot_zeroshot",
-		"bbh":          "bbh_cot_zeroshot",
-		"mmlu_pro":     "mmlu_flan_cot_zeroshot",
-	}
-	normalized := make([]string, 0, len(tasks))
-	for _, t := range tasks {
-		t = strings.TrimSpace(t)
-		if t == "" {
-			continue
-		}
-		if mapped, ok := aliasMap[t]; ok {
-			t = mapped
-		}
-		normalized = append(normalized, t)
-	}
-	tasks = normalized
-	limit := cfg.Limit
-	if limit == 0 && bench.Spec.LMEval == nil {
-		limit = 50
-	}
-	img := cfg.Image
-	if img == "" {
-		img = "python:3.11-slim"
-	}
-
-	jobName := "lmeval-" + strings.ReplaceAll(bench.Name, ".", "-")
-	if len(jobName) > 63 {
-		jobName = strings.TrimRight(jobName[:63], "-")
-	}
-
-	chatURL := strings.TrimRight(target.BaseURL, "/") + "/v1/chat/completions"
-	modelArgs := fmt.Sprintf("model=%s,base_url=%s,num_concurrent=8,max_retries=3,tokenized_requests=False", target.ModelID, chatURL)
-	limitFlag := ""
-	if limit > 0 {
-		limitFlag = fmt.Sprintf("--limit %d", limit)
-	}
-	fewshotFlag := ""
-	if cfg.NumFewshot != nil {
-		fewshotFlag = fmt.Sprintf("--num_fewshot %d", *cfg.NumFewshot)
-	}
-
-	maxGenToks := cfg.MaxGenToks
-	if maxGenToks <= 0 {
-		maxGenToks = 4096
-	}
-
-	script := fmt.Sprintf(`set -euo pipefail
-if ! command -v lm_eval >/dev/null 2>&1; then
-  if [ -d /cache/pip/wheels ] && ls /cache/pip/wheels/*.whl >/dev/null 2>&1; then
-    pip install --no-cache-dir --no-index --find-links /cache/pip/wheels -q "lm-eval[api,ifeval,math]" || pip install --no-cache-dir -q "lm-eval[api,ifeval,math]"
-  else
-    pip install --no-cache-dir -q "lm-eval[api,ifeval,math]"
-  fi
-fi
-mkdir -p /tmp/out
-lm_eval --model local-chat-completions \
-  --tasks "%s" \
-  --model_args "%s" \
-  --gen_kwargs "max_gen_toks=%d,until=<|endoftext|>" \
-  --apply_chat_template %s %s \
-  --output_path /tmp/out
-RES_FILE=$(find /tmp/out -name "results_*.json" | head -n 1)
-if [ -z "$RES_FILE" ]; then
-  echo "No lm-eval results json produced" >&2
-  exit 1
-fi
-echo "%s"
-cat "$RES_FILE"
-echo ""
-echo "%s"
-`, strings.Join(tasks, ","), modelArgs, maxGenToks, limitFlag, fewshotFlag, benchmark.LMEvalJSONStart, benchmark.LMEvalJSONEnd)
-
-	apiKey := target.AuthToken
-	if apiKey == "" {
-		apiKey = "EMPTY"
-	}
-	cachePVC := cfg.CachePVC
-	cacheMountPath := "/cache/huggingface"
-	hfTokenRef := cfg.HFTokenSecretRef
-	if bench.Spec.CacheRef != nil && bench.Spec.CacheRef.Name != "" {
-		var mc v1alpha1.ModelCache
-		if err := r.Get(ctx, types.NamespacedName{Namespace: bench.Namespace, Name: bench.Spec.CacheRef.Name}, &mc); err == nil {
-			if mc.Status.PVCName != "" {
-				cachePVC = mc.Status.PVCName
-			} else if mc.Spec.Storage.ExistingPVC != "" {
-				cachePVC = mc.Spec.Storage.ExistingPVC
-			} else {
-				cachePVC = mc.Name
-			}
-			cacheMountPath = "/cache"
-			injectTok := bench.Spec.CacheRef.InjectHFToken == nil || *bench.Spec.CacheRef.InjectHFToken
-			if hfTokenRef == nil && injectTok && mc.Spec.HFTokenSecretRef != nil && mc.Spec.HFTokenSecretRef.Name != "" {
-				hfTokenRef = mc.Spec.HFTokenSecretRef
-			}
-		}
-	}
-
-	envVars := []corev1.EnvVar{
-		{Name: "OPENAI_API_KEY", Value: apiKey},
-		{Name: "HF_HOME", Value: "/cache/huggingface"},
-		{Name: "HF_DATASETS_CACHE", Value: "/cache/huggingface/datasets"},
-		{Name: "HF_XET_HIGH_PERFORMANCE", Value: "1"},
-		{Name: "PIP_CACHE_DIR", Value: "/cache/pip"},
-	}
-	if hfTokenRef != nil && hfTokenRef.Name != "" {
-		key := hfTokenRef.Key
-		if key == "" {
-			key = "token"
-		}
-		envVars = append(envVars, corev1.EnvVar{
-			Name: "HF_TOKEN",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: hfTokenRef.Name},
-					Key:                  key,
-				},
-			},
-		})
-	}
-
-	var volumes []corev1.Volume
-	var mounts []corev1.VolumeMount
-	if cachePVC != "" {
-		volumes = append(volumes, corev1.Volume{
-			Name:         "hf-cache",
-			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: cachePVC}},
-		})
-		mounts = append(mounts, corev1.VolumeMount{Name: "hf-cache", MountPath: cacheMountPath})
-	}
-
-	backoff := int32(0)
-	ttl := int32(3600)
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      jobName,
-			Namespace: bench.Namespace,
-			Labels: map[string]string{
-				"app.kubernetes.io/managed-by": "kubeocto",
-				"kubeocto.io/benchmark":        bench.Name,
-				"kubeocto.io/job-kind":         "lm-eval",
-				"kubeocto.io/owner-kind":       "ModelBenchmark",
-				"kubeocto.io/owner-name":       bench.Name,
-			},
-		},
-		Spec: batchv1.JobSpec{
-			BackoffLimit:            &backoff,
-			TTLSecondsAfterFinished: &ttl,
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: map[string]string{"kubeocto.io/benchmark": bench.Name, "job-name": jobName},
-				},
-				Spec: corev1.PodSpec{
-					RestartPolicy: corev1.RestartPolicyNever,
-					Volumes:       volumes,
-					Containers: []corev1.Container{{
-						Name:         "lm-eval",
-						Image:        img,
-						Command:      []string{"bash", "-c", script},
-						Env:          envVars,
-						VolumeMounts: mounts,
-					}},
-				},
-			},
-		},
-	}
-	_ = controllerutil.SetControllerReference(bench, job, r.Scheme)
-
-	if onProgress != nil {
-		onProgress(fmt.Sprintf("Creating lm-eval Job (%s)", strings.Join(tasks, ", ")), 0.1)
-	}
-	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
-		return nil, fmt.Errorf("create lm-eval Job: %w", err)
-	}
-
-	// Poll Job until Succeeded or Failed
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	stepCount := 0
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-ticker.C:
-			stepCount++
-			var cur batchv1.Job
-			if err := r.Get(ctx, types.NamespacedName{Namespace: bench.Namespace, Name: jobName}, &cur); err != nil {
-				continue
-			}
-			if cur.Status.Succeeded > 0 {
-				if onProgress != nil {
-					onProgress("Parsing official lm-eval results", 0.95)
-				}
-				logs, err := r.readJobPodLogs(ctx, bench.Namespace, jobName)
-				if err != nil {
-					return nil, err
-				}
-				return benchmark.ParseLMEvalOutput(logs)
-			}
-			if cur.Status.Failed > 0 {
-				logs, _ := r.readJobPodLogs(ctx, bench.Namespace, jobName)
-				if len(logs) > 600 {
-					logs = logs[len(logs)-600:]
-				}
-				return nil, fmt.Errorf("lm-eval Job failed: %s", strings.TrimSpace(logs))
-			}
-			if onProgress != nil {
-				frac := math.Min(0.85, 0.15+float64(stepCount)*0.03)
-				onProgress(fmt.Sprintf("Running lm-eval Job (%s)…", strings.Join(tasks, ", ")), frac)
-			}
-		}
-	}
-}
-
-func (r *ModelBenchmarkReconciler) readJobPodLogs(ctx context.Context, ns, jobName string) (string, error) {
-	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabels{"job-name": jobName}); err != nil {
-		return "", err
-	}
-	if len(pods.Items) == 0 {
-		return "", fmt.Errorf("no pods found for lm-eval Job %s", jobName)
-	}
-	stream, err := r.KubeClient.CoreV1().Pods(ns).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).Stream(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer stream.Close()
-	b, err := io.ReadAll(io.LimitReader(stream, 4<<20))
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
-// restartModelPodAndWaitReady deletes the active pod(s) of a managed model Deployment
-// to guarantee a full wipe of GPU HBM, CPU RAM, and Linux OS page cache (when mem-guard is used),
-// then waits for the replacement pod to become Ready and pass /health.
-func (r *ModelBenchmarkReconciler) restartModelPodAndWaitReady(ctx context.Context, ns, depName, baseURL, authToken string) error {
-	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabels{"app": depName}); err != nil {
-		return fmt.Errorf("list pods for deployment %s: %w", depName, err)
-	}
-	oldUIDs := make(map[types.UID]struct{}, len(pods.Items))
-	for i := range pods.Items {
-		p := &pods.Items[i]
-		oldUIDs[p.UID] = struct{}{}
-		if err := r.Delete(ctx, p); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete pod %s: %w", p.Name, err)
-		}
-	}
-
-	httpCli := &http.Client{Timeout: 5 * time.Second}
-	healthURL := strings.TrimRight(baseURL, "/") + "/health"
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("timed out waiting for restarted pod of %s: %w", depName, ctx.Err())
-		case <-ticker.C:
-			var cur corev1.PodList
-			if err := r.List(ctx, &cur, client.InNamespace(ns), client.MatchingLabels{"app": depName}); err != nil {
-				continue
-			}
-			newReady := false
-			for i := range cur.Items {
-				p := &cur.Items[i]
-				if _, isOld := oldUIDs[p.UID]; isOld {
-					continue
-				}
-				if p.DeletionTimestamp != nil || p.Status.Phase != corev1.PodRunning {
-					continue
-				}
-				for _, c := range p.Status.Conditions {
-					if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
-						newReady = true
-						break
-					}
-				}
-				if newReady {
-					break
-				}
-			}
-			if !newReady {
-				continue
-			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
-			if err != nil {
-				continue
-			}
-			if authToken != "" {
-				req.Header.Set("Authorization", "Bearer "+authToken)
-			}
-			resp, err := httpCli.Do(req)
-			if err == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-					return nil
-				}
-			}
-		}
-	}
 }
 
 func (r *ModelBenchmarkReconciler) SetupWithManager(mgr ctrl.Manager) error {
