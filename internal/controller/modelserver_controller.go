@@ -13,8 +13,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 )
@@ -44,6 +46,7 @@ func (r *ModelServerReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Request, srv *v1alpha1.ModelServer) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	origStatus := srv.Status.DeepCopy()
 	requeue := parseSyncInterval(srv.Spec.SyncInterval)
 
 	if srv.Spec.Omlx == nil || srv.Spec.Omlx.Endpoint == "" {
@@ -119,7 +122,6 @@ func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Requ
 		}
 	}
 
-	now := metav1.Now()
 	srv.Status.Ready = true
 	srv.Status.Phase = "Connected"
 	srv.Status.Address = srv.Spec.Omlx.Endpoint
@@ -128,7 +130,6 @@ func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Requ
 	srv.Status.Models = modelIDs
 	srv.Status.UnmanagedModels = unmanaged
 	srv.Status.Message = fmt.Sprintf("%d/%d models loaded", loadedCount, len(modelIDs))
-	srv.Status.LastSyncTime = &now
 	meta.SetStatusCondition(&srv.Status.Conditions, metav1.Condition{
 		Type:               "Ready",
 		Status:             metav1.ConditionTrue,
@@ -137,15 +138,20 @@ func (r *ModelServerReconciler) reconcileOmlx(ctx context.Context, req ctrl.Requ
 		Message:            srv.Status.Message,
 	})
 
-	if err := r.Status().Update(ctx, srv); err != nil {
-		logger.Error(err, "failed to update ModelServer status")
-		return ctrl.Result{}, err
+	if modelServerStatusChanged(origStatus, &srv.Status) {
+		now := metav1.Now()
+		srv.Status.LastSyncTime = &now
+		if err := r.Status().Update(ctx, srv); err != nil {
+			logger.Error(err, "failed to update ModelServer status")
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
 func (r *ModelServerReconciler) reconcileKubernetes(ctx context.Context, srv *v1alpha1.ModelServer) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	origStatus := srv.Status.DeepCopy()
 	requeue := parseSyncInterval(srv.Spec.SyncInterval)
 
 	if srv.Spec.Kubernetes == nil || srv.Spec.Kubernetes.NodeName == "" {
@@ -195,7 +201,6 @@ func (r *ModelServerReconciler) reconcileKubernetes(ctx context.Context, srv *v1
 	sort.Strings(modelNames)
 	sort.Strings(unmanaged)
 
-	now := metav1.Now()
 	phase := "Ready"
 	if !nodeReady {
 		phase = "NotReady"
@@ -210,7 +215,6 @@ func (r *ModelServerReconciler) reconcileKubernetes(ctx context.Context, srv *v1
 	srv.Status.UnmanagedModels = unmanaged
 	srv.Status.Memory = memStr
 	srv.Status.Message = fmt.Sprintf("node %s %s (%d/%d deployments available)", node.Name, phase, loadedCount, len(modelNames))
-	srv.Status.LastSyncTime = &now
 
 	condStatus := metav1.ConditionFalse
 	if nodeReady {
@@ -224,14 +228,19 @@ func (r *ModelServerReconciler) reconcileKubernetes(ctx context.Context, srv *v1
 		Message:            srv.Status.Message,
 	})
 
-	if err := r.Status().Update(ctx, srv); err != nil {
-		logger.Error(err, "failed to update ModelServer status")
-		return ctrl.Result{}, err
+	if modelServerStatusChanged(origStatus, &srv.Status) {
+		now := metav1.Now()
+		srv.Status.LastSyncTime = &now
+		if err := r.Status().Update(ctx, srv); err != nil {
+			logger.Error(err, "failed to update ModelServer status")
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
 func (r *ModelServerReconciler) setError(ctx context.Context, srv *v1alpha1.ModelServer, reason, msg string) (ctrl.Result, error) {
+	origStatus := srv.Status.DeepCopy()
 	srv.Status.Ready = false
 	srv.Status.Phase = "Error"
 	srv.Status.Message = msg
@@ -242,7 +251,11 @@ func (r *ModelServerReconciler) setError(ctx context.Context, srv *v1alpha1.Mode
 		Reason:             reason,
 		Message:            msg,
 	})
-	_ = r.Status().Update(ctx, srv)
+	if modelServerStatusChanged(origStatus, &srv.Status) {
+		now := metav1.Now()
+		srv.Status.LastSyncTime = &now
+		_ = r.Status().Update(ctx, srv)
+	}
 	return ctrl.Result{RequeueAfter: defaultSyncInterval}, nil
 }
 
@@ -257,6 +270,6 @@ func nodeInternalIP(n *corev1.Node) string {
 
 func (r *ModelServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.ModelServer{}).
+		For(&v1alpha1.ModelServer{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Complete(r)
 }

@@ -21,9 +21,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/artifacts"
@@ -1221,6 +1223,6 @@ func (r *ModelBenchmarkReconciler) restartModelPodAndWaitReady(ctx context.Conte
 
 func (r *ModelBenchmarkReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.ModelBenchmark{}).
+		For(&v1alpha1.ModelBenchmark{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Complete(r)
 }

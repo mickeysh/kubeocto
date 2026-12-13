@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,10 +16,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
@@ -37,6 +40,7 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err := r.Get(ctx, req.NamespacedName, &ep); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	origStatus := ep.DeepCopy().Status
 
 	adapter := strings.ToLower(strings.TrimSpace(ep.Spec.Adapter))
 	if adapter == "" {
@@ -126,7 +130,6 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 	}
 
-	now := metav1.Now()
 	phase := "Pending"
 	if len(resolved) > 0 && healthyCount == len(resolved) {
 		phase = "Ready"
@@ -145,11 +148,14 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	ep.Status.GeneratedConfigMap = genCM
 	ep.Status.GeneratedHTTPRoute = genRoute
 	ep.Status.LiteLLMYAML = litellmYAML
-	ep.Status.LastSyncedAt = &now
 	ep.Status.Message = msg
 
-	if err := r.Status().Update(ctx, &ep); err != nil {
-		return ctrl.Result{}, err
+	if modelEndpointStatusChanged(&origStatus, &ep.Status) {
+		now := metav1.Now()
+		ep.Status.LastSyncedAt = &now
+		if err := r.Status().Update(ctx, &ep); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
@@ -341,13 +347,16 @@ func (r *ModelEndpointReconciler) reconcileHTTPRoute(ctx context.Context, ep *v1
 	if err != nil {
 		return err
 	}
+	if equality.Semantic.DeepEqual(existing.Object["spec"], spec) {
+		return nil
+	}
 	existing.Object["spec"] = spec
 	return r.Update(ctx, existing)
 }
 
 func (r *ModelEndpointReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.ModelEndpoint{}).
+		For(&v1alpha1.ModelEndpoint{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&corev1.ConfigMap{}).
 		Watches(&v1alpha1.Model{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 			var list v1alpha1.ModelEndpointList
@@ -364,6 +373,6 @@ func (r *ModelEndpointReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				}
 			}
 			return reqs
-		})).
+		}), builder.WithPredicates(modelEndpointModelWatchPredicate())).
 		Complete(r)
 }

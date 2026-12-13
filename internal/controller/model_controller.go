@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -101,6 +102,7 @@ func (r *ModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v1alpha1.Model, servers []v1alpha1.ModelServer) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	origStatus := model.Status.DeepCopy()
 
 	if !model.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(model, modelFinalizer) {
@@ -584,7 +586,6 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	model.Status.ServiceEndpoint = svcEndpoint
 
 	// Aggregate ModelStatus.
-	now := metav1.Now()
 	model.Status.Servers = statuses
 	serverNames := make([]string, 0, len(servers))
 	for _, s := range servers {
@@ -609,7 +610,6 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	model.Status.SmokeStatus = firstSmokeStatus
 	model.Status.Loaded = anyLoaded
 	model.Status.Ready = allReady
-	model.Status.LastSyncTime = &now
 
 	switch {
 	case anyRolledBack:
@@ -673,8 +673,12 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 		Message:            model.Status.Message,
 	})
 
-	if err := r.Status().Update(ctx, model); err != nil {
-		return ctrl.Result{}, err
+	if modelStatusChanged(origStatus, &model.Status) {
+		now := metav1.Now()
+		model.Status.LastSyncTime = &now
+		if err := r.Status().Update(ctx, model); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
@@ -1298,7 +1302,7 @@ type omlxStatusUpdate struct {
 }
 
 func (r *ModelReconciler) updateOmlxStatus(ctx context.Context, model *v1alpha1.Model, srv *v1alpha1.ModelServer, u omlxStatusUpdate, requeue time.Duration) (ctrl.Result, error) {
-	now := metav1.Now()
+	origStatus := model.Status.DeepCopy()
 	model.Status.Phase = u.phase
 	model.Status.Ready = u.ready
 	model.Status.Loaded = u.loaded
@@ -1329,7 +1333,6 @@ func (r *ModelReconciler) updateOmlxStatus(ctx context.Context, model *v1alpha1.
 		Message:     u.message,
 	}}
 	model.Status.Message = u.message
-	model.Status.LastSyncTime = &now
 
 	condStatus := metav1.ConditionFalse
 	if u.ready {
@@ -1343,18 +1346,21 @@ func (r *ModelReconciler) updateOmlxStatus(ctx context.Context, model *v1alpha1.
 		Message:            u.message,
 	})
 
-	if err := r.Status().Update(ctx, model); err != nil {
-		return ctrl.Result{}, err
+	if modelStatusChanged(origStatus, &model.Status) {
+		now := metav1.Now()
+		model.Status.LastSyncTime = &now
+		if err := r.Status().Update(ctx, model); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
 func (r *ModelReconciler) setError(ctx context.Context, model *v1alpha1.Model, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
-	now := metav1.Now()
+	origStatus := model.Status.DeepCopy()
 	model.Status.Phase = "Error"
 	model.Status.Ready = false
 	model.Status.Message = strings.TrimSpace(msg)
-	model.Status.LastSyncTime = &now
 	meta.SetStatusCondition(&model.Status.Conditions, metav1.Condition{
 		Type:               "Ready",
 		Status:             metav1.ConditionFalse,
@@ -1362,7 +1368,11 @@ func (r *ModelReconciler) setError(ctx context.Context, model *v1alpha1.Model, r
 		Reason:             reason,
 		Message:            msg,
 	})
-	_ = r.Status().Update(ctx, model)
+	if modelStatusChanged(origStatus, &model.Status) {
+		now := metav1.Now()
+		model.Status.LastSyncTime = &now
+		_ = r.Status().Update(ctx, model)
+	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
@@ -1570,7 +1580,7 @@ func (r *ModelReconciler) reconcileKubernetesService(ctx context.Context, model 
 
 func (r *ModelReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.Model{}).
+		For(&v1alpha1.Model{}, builder.WithPredicates(modelPredicates())).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Complete(r)

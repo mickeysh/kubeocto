@@ -18,9 +18,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/domain"
@@ -49,6 +51,7 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 		return ctrl.Result{}, err
 	}
+	origStatus := mc.Status.DeepCopy()
 
 	// 1. Handle deletion & PVC reclaim policy (default: Retain)
 	if !mc.DeletionTimestamp.IsZero() {
@@ -91,7 +94,9 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		mc.Status.Phase = "Failed"
 		mc.Status.Ready = false
 		mc.Status.Message = err.Error()
-		_ = r.Status().Update(ctx, &mc)
+		if modelCacheStatusChanged(origStatus, &mc.Status) {
+			_ = r.Status().Update(ctx, &mc)
+		}
 		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 	}
 
@@ -137,7 +142,9 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if !bound && !wfc {
 		mc.Status.Phase = "Pending"
 		mc.Status.Message = fmt.Sprintf("Waiting for PVC %s to bind (current: %s)", pvc.Name, pvc.Status.Phase)
-		_ = r.Status().Update(ctx, &mc)
+		if modelCacheStatusChanged(origStatus, &mc.Status) {
+			_ = r.Status().Update(ctx, &mc)
+		}
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
@@ -225,8 +232,10 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		requeueAfter = 5 * time.Second
 	}
 
-	if err := r.Status().Update(ctx, &mc); err != nil {
-		return ctrl.Result{}, err
+	if modelCacheStatusChanged(origStatus, &mc.Status) {
+		if err := r.Status().Update(ctx, &mc); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
@@ -624,7 +633,7 @@ func InjectKVOffloadIntoPodSpec(podSpec *corev1.PodSpec, kv *v1alpha1.KVOffloadS
 
 func (r *ModelCacheReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.ModelCache{}).
+		For(&v1alpha1.ModelCache{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&batchv1.Job{}).
 		Complete(r)
 }
