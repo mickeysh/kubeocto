@@ -188,6 +188,16 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                     deleteFromDiskOnDelete: {type: boolean, default: false}
                     unloadOnDelete: {type: boolean, default: false}
+                tensorfold:
+                  type: object
+                  properties:
+                    context: {type: integer}
+                    parallel: {type: integer}
+                    maxTokens: {type: integer}
+                    confidential: {type: boolean, default: false}
+                    extraArgs:
+                      type: array
+                      items: {type: string}
                 revisionHistoryLimit:
                   type: integer
                 kubernetes:

@@ -248,6 +248,9 @@ func computeServerMemory(srv *v1alpha1.ModelServer, key string, nodesByName map[
 		sm.FreeGiB = round1(math.Max(0, total-used))
 	}
 	sm.Source = "omlx-status"
+	if srv.Spec.Type == v1alpha1.ServerTypeTensorFold {
+		sm.Source = "tensorfold-status"
+	}
 	return sm
 }
 
@@ -281,10 +284,17 @@ func (c *Collector) collectSingleModelSample(ctx context.Context, m *v1alpha1.Mo
 	var kvN, runSum, waitSum int
 	var hasGen bool
 	for _, st := range m.Status.Servers {
-		if !st.Ready || st.Address == "" || m.Spec.Port <= 0 {
+		if !st.Ready || st.Address == "" {
 			continue
 		}
-		url := fmt.Sprintf("http://%s:%d%s", st.Address, m.Spec.Port, caps.MetricsPath)
+		var url string
+		if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
+			url = strings.TrimRight(st.Address, "/") + caps.MetricsPath
+		} else if m.Spec.Port > 0 {
+			url = fmt.Sprintf("http://%s:%d%s", st.Address, m.Spec.Port, caps.MetricsPath)
+		} else {
+			continue
+		}
 		vm, ok := c.scrapeDriverMetrics(ctx, url, drv)
 		if !ok {
 			continue

@@ -20,6 +20,7 @@ import (
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/omlx"
+	"github.com/kubeocto/kubeocto/internal/tensorfold"
 )
 
 // ModelServerReconciler reconciles ModelServer resources (omlx and kubernetes hosts).
@@ -40,6 +41,8 @@ func (r *ModelServerReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return r.reconcileOmlx(ctx, req, &srv)
 	case v1alpha1.ServerTypeKubernetes:
 		return r.reconcileKubernetes(ctx, &srv)
+	case v1alpha1.ServerTypeTensorFold:
+		return r.reconcileTensorFold(ctx, &srv)
 	default:
 		return r.setError(ctx, &srv, "UnsupportedType", fmt.Sprintf("unsupported server type %q", srv.Spec.Type))
 	}
@@ -239,6 +242,74 @@ func (r *ModelServerReconciler) reconcileKubernetes(ctx context.Context, srv *v1
 		ObservedGeneration: srv.Generation,
 		Reason:             phase,
 		Message:            srv.Status.Message,
+	})
+
+	if modelServerStatusChanged(origStatus, &srv.Status) {
+		now := metav1.Now()
+		srv.Status.LastSyncTime = &now
+		if err := r.Status().Update(ctx, srv); err != nil {
+			logger.Error(err, "failed to update ModelServer status")
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: requeue}, nil
+}
+
+func (r *ModelServerReconciler) reconcileTensorFold(ctx context.Context, srv *v1alpha1.ModelServer) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	origStatus := srv.Status.DeepCopy()
+	requeue := parseSyncInterval(srv.Spec.SyncInterval)
+
+	if srv.Spec.TensorFold == nil || srv.Spec.TensorFold.Endpoint == "" {
+		return r.setError(ctx, srv, "InvalidSpec", "spec.tensorfold.endpoint is required")
+	}
+
+	apiKey, err := readSecretKey(ctx, r.Client, srv.Namespace, srv.Spec.TensorFold.AuthSecretRef)
+	if err != nil {
+		return r.setError(ctx, srv, "AuthSecretError", err.Error())
+	}
+
+	tfCli := tensorfold.NewClient(srv.Spec.TensorFold.Endpoint, apiKey)
+	healthInfo, err := tfCli.Health(ctx)
+	if err != nil {
+		return r.setError(ctx, srv, "Unreachable", fmt.Sprintf("health check failed: %v", err))
+	}
+
+	models, err := tfCli.ListModels(ctx)
+	if err != nil {
+		return r.setError(ctx, srv, "ListModelsFailed", err.Error())
+	}
+
+	modelIDs := make([]string, 0, len(models))
+	for _, m := range models {
+		if m.ID != "" {
+			modelIDs = append(modelIDs, m.ID)
+		}
+	}
+	sort.Strings(modelIDs)
+
+	var unmanaged []string
+	if srv.Spec.TensorFold.DiscoverModels {
+		unmanaged = r.discoverUnmanagedOmlxModels(ctx, srv, modelIDs)
+	}
+
+	srv.Status.Ready = true
+	srv.Status.Phase = "Connected"
+	srv.Status.Address = srv.Spec.TensorFold.Endpoint
+	if healthInfo.Version != "" {
+		srv.Status.ServerVersion = healthInfo.Version
+	}
+	if mem := healthInfo.DisplayMemory(); mem != "" {
+		srv.Status.Memory = mem
+	}
+	srv.Status.LoadedModels = len(modelIDs)
+	srv.Status.TotalModels = len(modelIDs)
+	srv.Status.Models = modelIDs
+	srv.Status.UnmanagedModels = unmanaged
+	srv.Status.Message = fmt.Sprintf("%d model(s) served via TensorFold", len(modelIDs))
+	meta.SetStatusCondition(&srv.Status.Conditions, metav1.Condition{
+		Type: "Ready", Status: metav1.ConditionTrue,
+		ObservedGeneration: srv.Generation, Reason: "Connected", Message: srv.Status.Message,
 	})
 
 	if modelServerStatusChanged(origStatus, &srv.Status) {

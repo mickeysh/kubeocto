@@ -160,7 +160,7 @@ func toolCatalog() []mcpTool {
 				"required": []string{"source"},
 				"properties": map[string]any{
 					"source":            map[string]any{"type": "string", "description": "Hugging Face repo ID (e.g. Qwen/Qwen4-35B-A3B-FP8)."},
-					"engine":            map[string]any{"type": "string", "description": "Target engine: auto | vllm | sglang | nim | omlx."},
+					"engine":            map[string]any{"type": "string", "description": "Target engine: auto | vllm | sglang | tensorfold | nim | omlx."},
 					"quantization":      map[string]any{"type": "string", "description": "Optional quantization override: auto | bf16 | fp8 | int4."},
 					"maxModelLen":       map[string]any{"type": "integer", "description": "Target context length (default 8192)."},
 					"targetConcurrency": map[string]any{"type": "integer", "description": "Target concurrent sequences (default 4)."},

@@ -75,6 +75,8 @@ func (r *ModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return r.reconcileOmlxModel(ctx, &model, &servers[0])
 	case v1alpha1.ServerTypeKubernetes:
 		return r.reconcileKubernetesModel(ctx, &model, servers)
+	case v1alpha1.ServerTypeTensorFold:
+		return r.reconcileTensorFoldModel(ctx, &model, &servers[0])
 	default:
 		logger.Info("unsupported server type", "type", serverType)
 		return r.setError(ctx, &model, "UnsupportedServerType", fmt.Sprintf("unsupported server type %q", serverType), defaultSyncInterval)

@@ -14,6 +14,7 @@ import (
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
 	"github.com/kubeocto/kubeocto/internal/omlx"
+	"github.com/kubeocto/kubeocto/internal/tensorfold"
 )
 
 func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +99,23 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 			RuntimeClassName:   req.RuntimeClassName,
 			DefaultHostNetwork: req.DefaultHostNetwork,
 		}
+	case v1alpha1.ServerTypeTensorFold:
+		if req.Endpoint == "" {
+			writeErr(w, http.StatusBadRequest, "endpoint is required for tensorfold server")
+			return
+		}
+		cfg := &v1alpha1.TensorFoldServerConfig{
+			Endpoint:       req.Endpoint,
+			DiscoverModels: req.DiscoverModels,
+		}
+		if req.AuthSecretName != "" {
+			key := req.AuthSecretKey
+			if key == "" {
+				key = "api_key"
+			}
+			cfg.AuthSecretRef = &v1alpha1.SecretKeyRef{Name: req.AuthSecretName, Key: key}
+		}
+		srv.Spec.TensorFold = cfg
 	default:
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("unsupported server type %q", req.Type))
 		return
@@ -141,6 +159,34 @@ func (s *Server) handleTestServer(w http.ResponseWriter, r *http.Request) {
 		msg := fmt.Sprintf("Connected to %s", req.Endpoint)
 		if models, err := cli.ListModels(ctx); err == nil {
 			msg = fmt.Sprintf("Connected to %s (%d models found)", req.Endpoint, len(models))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+		return
+	}
+	if req.Type == string(v1alpha1.ServerTypeTensorFold) {
+		if req.Endpoint == "" {
+			writeErr(w, http.StatusBadRequest, "endpoint is required")
+			return
+		}
+		apiKey := ""
+		if req.AuthSecretName != "" && req.Namespace != "" {
+			var sec corev1.Secret
+			if err := s.Client.Get(ctx, types.NamespacedName{Namespace: req.Namespace, Name: req.AuthSecretName}, &sec); err == nil {
+				key := req.AuthSecretKey
+				if key == "" {
+					key = "api_key"
+				}
+				apiKey = string(sec.Data[key])
+			}
+		}
+		cli := tensorfold.NewClient(req.Endpoint, apiKey)
+		if _, err := cli.Health(ctx); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": fmt.Sprintf("Health check failed: %v", err)})
+			return
+		}
+		msg := fmt.Sprintf("Connected to TensorFold at %s", req.Endpoint)
+		if models, err := cli.ListModels(ctx); err == nil {
+			msg = fmt.Sprintf("Connected to TensorFold at %s (%d model(s) served)", req.Endpoint, len(models))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
 		return
@@ -198,6 +244,9 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 				srv.Spec.Omlx.GlobalSettings = &apiextensionsv1.JSON{Raw: raw}
 			}
 		}
+	}
+	if srv.Spec.TensorFold != nil && req.DiscoverModels != nil {
+		srv.Spec.TensorFold.DiscoverModels = *req.DiscoverModels
 	}
 	if err := s.Client.Update(r.Context(), &srv); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

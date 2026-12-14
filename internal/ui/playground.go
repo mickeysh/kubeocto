@@ -50,6 +50,9 @@ func resolveModelBaseURL(m *v1alpha1.Model, srv *v1alpha1.ModelServer, hasSrv bo
 	if hasSrv && srv.Spec.Type == v1alpha1.ServerTypeOmlx && srv.Spec.Omlx != nil {
 		return srv.Spec.Omlx.Endpoint
 	}
+	if hasSrv && srv.Spec.Type == v1alpha1.ServerTypeTensorFold && srv.Spec.TensorFold != nil {
+		return srv.Spec.TensorFold.Endpoint
+	}
 	for _, st := range m.Status.Servers {
 		if (srvName == "" || st.Server == srvName) && st.Address != "" {
 			if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
@@ -71,6 +74,8 @@ func (s *Server) resolveModelAuthToken(ctx context.Context, m *v1alpha1.Model, s
 		authRef = m.Spec.SmokeTest.AuthSecretRef
 	case hasSrv && srv.Spec.Omlx != nil && srv.Spec.Omlx.AuthSecretRef != nil:
 		authRef = srv.Spec.Omlx.AuthSecretRef
+	case hasSrv && srv.Spec.TensorFold != nil && srv.Spec.TensorFold.AuthSecretRef != nil:
+		authRef = srv.Spec.TensorFold.AuthSecretRef
 	}
 	if authRef == nil || authRef.Name == "" {
 		return "", nil

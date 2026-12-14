@@ -60,6 +60,7 @@ spec:
                   enum:
                     - omlx
                     - kubernetes
+                    - tensorfold
                 syncInterval:
                   type: string
                   default: "30s"
@@ -98,6 +99,22 @@ spec:
                     runtimeClassName:
                       type: string
                     defaultHostNetwork:
+                      type: boolean
+                      default: false
+                tensorfold:
+                  type: object
+                  required:
+                    - endpoint
+                  properties:
+                    endpoint:
+                      type: string
+                    authSecretRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name: {type: string}
+                        key: {type: string}
+                    discoverModels:
                       type: boolean
                       default: false
             status:

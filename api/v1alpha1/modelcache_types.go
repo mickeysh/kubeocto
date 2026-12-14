@@ -304,7 +304,7 @@ func detectHFRepoFromTokens(tokens []string) string {
 			continue
 		}
 		switch strings.ToLower(a) {
-		case "vllm", "serve", "run", "python", "python3", "sglang", "sh", "bash":
+		case "vllm", "serve", "run", "python", "python3", "sglang", "tensorfold", "sh", "bash":
 			continue
 		}
 		if IsValidHFRepoID(a) {

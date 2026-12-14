@@ -293,8 +293,11 @@ func (r *ModelEndpointReconciler) reconcileHTTPRoute(ctx context.Context, ep *v1
 		}
 		svcName := strings.ReplaceAll(b.ModelRef, ".", "-")
 		port := int64(8000)
-		if b.Engine == "sglang" {
+		switch b.Engine {
+		case "sglang":
 			port = 30000
+		case "tensorfold":
+			port = 8080
 		}
 		backendRefs = append(backendRefs, map[string]any{
 			"name":   svcName,

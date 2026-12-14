@@ -277,6 +277,7 @@
           <button class="pill" data-engine="omlx">Apple oMLX</button>
           <button class="pill" data-engine="vllm">vLLM</button>
           <button class="pill" data-engine="sglang">SGLang</button>
+          <button class="pill" data-engine="tensorfold">TensorFold</button>
           <button class="pill" data-engine="nim">NIM</button>
           <button class="pill" data-engine="container">Container</button>
         </div>
@@ -687,16 +688,17 @@
         <button onclick="closeSrvModal()" class="btn btn-ghost btn-sm">✕</button>
       </div>
       <div class="modal-body">
-        <div class="grid-2">
+        <div class="grid-3">
           <button id="srvModeOmlx" onclick="setSrvMode('omlx')" class="btn btn-teal">Apple Silicon (oMLX)</button>
           <button id="srvModeK8s" onclick="setSrvMode('kubernetes')" class="btn btn-ghost">Kubernetes GPU Node</button>
+          <button id="srvModeTF" onclick="setSrvMode('tensorfold')" class="btn btn-ghost">TensorFold (Remote / Mac)</button>
         </div>
         <div class="grid-2">
           <div class="field"><label>Server Name</label><input id="nsrvName" class="input mono" placeholder="mac-studio-2" /></div>
           <div class="field"><label>Sync Interval</label><input id="nsrvSync" class="input mono" value="30s" /></div>
         </div>
         <div id="nsrvOmlxBox" style="display:flex; flex-direction:column; gap:12px;">
-          <div class="field"><label>oMLX Endpoint URL</label><input id="nsrvEndpoint" class="input mono" placeholder="http://192.168.1.50:8005" /></div>
+          <div class="field"><label id="nsrvEndpointLbl">oMLX Endpoint URL</label><input id="nsrvEndpoint" class="input mono" placeholder="http://192.168.1.50:8005" /></div>
           <div class="grid-2">
             <div class="field"><label>Auth Secret (optional)</label><select id="nsrvSecret" class="input mono"></select></div>
             <div style="display:flex; align-items:flex-end; padding-bottom:6px; font-size:12px;">
@@ -742,7 +744,7 @@
         <div id="dmFormPane" style="display:flex; flex-direction:column; gap:12px;">
           <div class="grid-2">
             <button id="modeOmlx" class="btn btn-teal" onclick="setDeployMode('omlx')">Apple Silicon (oMLX)</button>
-            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">Kubernetes GPU (vLLM / SGLang / NIM)</button>
+            <button id="modeK8s" class="btn btn-ghost" onclick="setDeployMode('k8s')">GPU / TensorFold (vLLM / SGLang / NIM)</button>
           </div>
 
           <div id="formOmlx" style="display:flex; flex-direction:column; gap:12px;">
@@ -804,16 +806,17 @@
             </div>
             <div class="grid-2">
               <div class="field"><label>Engine</label>
-                <select id="k8sEngine" class="input mono" onchange="syncK8sEngineDefaults()">
+                <select id="k8sEngine" class="input mono" onchange="syncK8sEngineDefaults(true)">
                   <option value="vllm" selected>vLLM</option>
                   <option value="sglang">SGLang (native)</option>
+                  <option value="tensorfold">TensorFold (CUDA / Thor / Mac)</option>
                   <option value="nim">NVIDIA NIM</option>
                   <option value="container">Custom Container</option>
                 </select>
               </div>
               <div class="field"><label>Resource Name</label><input id="k8sName" class="input mono" placeholder="my-vllm-model" /></div>
             </div>
-            <div class="grid-3">
+            <div id="k8sContainerRow" class="grid-3">
               <div class="field"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
               <div class="field"><label>Port / Mem</label><div style="display:flex; gap:6px;"><input id="k8sPort" class="input mono" type="number" value="8000" style="width:74px;" /><input id="k8sMem" class="input mono" value="16Gi" /></div></div>
               <div class="field"><label>Replicas (/scale)</label><input id="k8sReplicas" class="input mono" type="number" min="0" max="32" value="1" /></div>
@@ -2381,10 +2384,14 @@
     function closeSrvModal() { $("srvModalWrap").classList.remove("open"); }
     function setSrvMode(m) {
       state.srvMode = m;
-      $("nsrvOmlxBox").classList.toggle("hidden", m !== "omlx");
+      const isRemote = (m === "omlx" || m === "tensorfold");
+      $("nsrvOmlxBox").classList.toggle("hidden", !isRemote);
       $("nsrvK8sBox").classList.toggle("hidden", m !== "kubernetes");
       $("srvModeOmlx").className = m === "omlx" ? "btn btn-teal" : "btn btn-ghost";
       $("srvModeK8s").className = m === "kubernetes" ? "btn btn-teal" : "btn btn-ghost";
+      if ($("srvModeTF")) $("srvModeTF").className = m === "tensorfold" ? "btn btn-teal" : "btn btn-ghost";
+      if ($("nsrvEndpointLbl")) $("nsrvEndpointLbl").textContent = m === "tensorfold" ? "TensorFold Endpoint URL" : "oMLX Endpoint URL";
+      if ($("nsrvEndpoint")) $("nsrvEndpoint").placeholder = m === "tensorfold" ? "http://192.168.1.50:8080" : "http://192.168.1.50:8005";
     }
     function srvPayload() {
       const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
@@ -2414,7 +2421,7 @@
     }
     async function saveServer(ns, name, type) {
       const body = { syncInterval: $("esSync").value.trim() || "30s" };
-      if (type === "omlx" && $("esDisc")) body.discoverModels = $("esDisc").checked;
+      if ((type === "omlx" || type === "tensorfold") && $("esDisc")) body.discoverModels = $("esDisc").checked;
       try {
         await api(`/api/v1/servers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify(body) });
         toast(`Updated ModelServer/${name}`); await loadAll(true);
@@ -2428,9 +2435,15 @@
       } catch (e) { toast("Delete failed: " + e.message); }
     }
     async function adoptUnmanaged(ns, srvName, modelId) {
-      const name = "mac-" + modelId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+      const srv = state.servers.find(s => s.metadata?.namespace === ns && s.metadata?.name === srvName);
+      const isTF = srv?.spec?.type === "tensorfold";
+      const prefix = isTF ? "tf-" : "mac-";
+      const name = prefix + modelId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+      const payload = isTF
+        ? { namespace: ns, name, engine: "tensorfold", modelId, serverRefs: [srvName], state: "loaded", remoteTensorFold: true }
+        : { namespace: ns, name, engine: "omlx", modelId, serverRefs: [srvName], state: "on-demand" };
       try {
-        await api("/api/v1/models", { method: "POST", body: JSON.stringify({ namespace: ns, name, engine: "omlx", modelId, serverRefs: [srvName], state: "on-demand" }) });
+        await api("/api/v1/models", { method: "POST", body: JSON.stringify(payload) });
         toast(`Adopted ${modelId} as Model/${name}`); await loadAll(true);
       } catch (e) { toast("Adopt failed: " + e.message); }
     }
@@ -2483,11 +2496,17 @@
       const srvs = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
       const eng = $("k8sEngine")?.value || "vllm";
       const repVal = $("k8sReplicas") ? Number($("k8sReplicas").value) : 1;
+      const isRemoteTF = eng === "tensorfold" && srvs.length > 0 && srvs.every(sn => {
+        const so = state.servers.find(x => x.metadata?.name === sn);
+        return so?.spec?.type === "tensorfold";
+      });
+      const defPort = eng === "sglang" ? 30000 : (eng === "tensorfold" ? 8080 : 8000);
       return {
         namespace: targetNs, name: $("k8sName").value.trim(), engine: eng,
         modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: repVal === 0 ? "unloaded" : "loaded",
         replicas: isNaN(repVal) ? 1 : repVal,
-        image: $("k8sImage").value.trim(), port: Number($("k8sPort").value) || (eng === "sglang" ? 30000 : 8000),
+        remoteTensorFold: isRemoteTF,
+        image: isRemoteTF ? "" : $("k8sImage").value.trim(), port: isRemoteTF ? 0 : (Number($("k8sPort").value) || defPort),
         memoryRequest: $("k8sMem").value.trim(), enableSmokeTest: $("k8sSmoke").checked,
         smokeType: $("k8sSmokeType").value,
         smokePath: $("k8sSmokePath").value.trim(),
@@ -2567,6 +2586,11 @@
         syncOmlxSmokeFields();
       } else {
         setDeployMode("k8s");
+        const engVal = m.spec.engine || "vllm";
+        if ($("k8sEngine") && Array.from($("k8sEngine").options).some(o => o.value === engVal)) {
+          $("k8sEngine").value = engVal;
+        }
+        syncK8sEngineDefaults(false);
         const podSpec = m.spec.kubernetes?.template?.spec || {};
         const c = podSpec.containers?.[0] || {};
         const args = c.args || [];
@@ -2574,11 +2598,11 @@
         $("k8sModelId").value = m.spec.modelId || "";
         if ($("k8sProvRev")) $("k8sProvRev").value = m.spec.provenance?.hfRevision || "";
         if ($("k8sProvDigest")) $("k8sProvDigest").value = m.spec.provenance?.imageDigest || "";
-        if (srvs.length) {
-          document.querySelectorAll(".k8s-srv-cb").forEach(cb => { cb.checked = srvs.includes(cb.value); });
-        }
-        $("k8sImage").value = c.image || "vllm/vllm-openai:latest";
-        $("k8sPort").value = m.spec.port || c.ports?.[0]?.containerPort || 8000;
+        renderK8sServerCheckboxes(srvs);
+        const defPort = engVal === "sglang" ? 30000 : (engVal === "tensorfold" ? 8080 : 8000);
+        const defImg = engVal === "sglang" ? "lmsysorg/sglang:latest" : (engVal === "tensorfold" ? "ghcr.io/ashhart/tensorfold:latest" : "vllm/vllm-openai:latest");
+        $("k8sImage").value = c.image || defImg;
+        $("k8sPort").value = m.spec.port || c.ports?.[0]?.containerPort || defPort;
         $("k8sMem").value = c.resources?.requests?.memory || "16Gi";
         $("k8sSmoke").checked = !!m.spec.smokeTest;
         $("k8sSmokeType").value = m.spec.smokeTest?.type || "chat";
@@ -2589,9 +2613,9 @@
         $("k8sSvcName").value = isClone ? "" : (m.spec.service?.name || "");
         $("k8sSvcPort").value = m.spec.service?.port || "";
         syncSvcFields();
-        $("k8sGpuUtil").value = argVal(args, "--gpu-memory-utilization");
-        $("k8sMaxLen").value = argVal(args, "--max-model-len");
-        $("k8sMaxSeqs").value = argVal(args, "--max-num-seqs");
+        $("k8sGpuUtil").value = argVal(args, "--gpu-memory-utilization") || argVal(args, "--mem-fraction-static");
+        $("k8sMaxLen").value = argVal(args, "--max-model-len") || argVal(args, "--context-length") || argVal(args, "--context") || (m.spec.tensorfold?.context ? String(m.spec.tensorfold.context) : "");
+        $("k8sMaxSeqs").value = argVal(args, "--max-num-seqs") || argVal(args, "--max-running-requests") || argVal(args, "--parallel") || (m.spec.tensorfold?.parallel ? String(m.spec.tensorfold.parallel) : "");
         $("k8sKvDtype").value = argVal(args, "--kv-cache-dtype");
         $("k8sReason").value = argVal(args, "--reasoning-parser");
         $("k8sTool").value = argVal(args, "--tool-call-parser");
@@ -2601,11 +2625,11 @@
         const mgMatch = (mg?.command || []).join(" ").match(/need (\d+)/);
         $("k8sMemGuard").value = mgMatch ? mgMatch[1] : "";
         // Collect any remaining extra args not mapped to the standard fields
-        const knownPair = new Set(["--served-model-name", "--host", "--port", "--gpu-memory-utilization", "--max-model-len", "--max-num-seqs", "--kv-cache-dtype", "--reasoning-parser", "--tool-call-parser"]);
+        const knownPair = new Set(["--served-model-name", "--name", "--model-path", "--host", "--port", "--gpu-memory-utilization", "--mem-fraction-static", "--max-model-len", "--context-length", "--context", "--max-num-seqs", "--max-running-requests", "--parallel", "--kv-cache-dtype", "--reasoning-parser", "--tool-call-parser"]);
         const extras = [];
         for (let i = 0; i < args.length; i++) {
-          if (i === 0 && !args[i].startsWith("-")) continue;
-          if (args[i] === "--enable-auto-tool-choice") continue;
+          if ((i === 0 && !args[i].startsWith("-")) || (engVal === "tensorfold" && i <= 1 && !args[i].startsWith("-"))) continue;
+          if (args[i] === "--enable-auto-tool-choice" || args[i] === "--enable-metrics") continue;
           if (knownPair.has(args[i])) { i++; continue; }
           if (args[i].startsWith("-") && i + 1 < args.length && !args[i + 1].startsWith("-")) {
             extras.push(`${args[i]} ${args[i + 1]}`); i++;
@@ -2613,7 +2637,11 @@
             extras.push(args[i]);
           }
         }
+        if (!extras.length && Array.isArray(m.spec.tensorfold?.extraArgs)) {
+          extras.push(...m.spec.tensorfold.extraArgs);
+        }
         $("k8sExtraArgs").value = extras.join("\n");
+        syncK8sContainerRowVisibility();
         const kv = m.spec.kvOffload || {};
         if ($("k8sKVEnabled")) {
           $("k8sKVEnabled").checked = !!kv.enabled;
@@ -2629,13 +2657,75 @@
       }
     }
 
+    function renderK8sServerCheckboxes(selectedNames = null) {
+      const box = $("k8sServersBox");
+      if (!box) return;
+      const eng = $("k8sEngine")?.value || "vllm";
+      const prev = selectedNames || Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+      const srvs = state.servers.filter(s => s.spec?.type === "kubernetes" || (eng === "tensorfold" && s.spec?.type === "tensorfold"));
+      box.innerHTML = srvs.map((s, i) => {
+        const checked = prev.length ? prev.includes(s.metadata.name) : (i === 0);
+        const tag = s.spec?.type === "tensorfold" ? ` <span class="muted" style="font-size:10px;">(remote)</span>` : "";
+        return `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${checked ? "checked" : ""} onchange="onK8sServerSelectionChange()"/> ${esc(s.metadata.name)}${tag}</label>`;
+      }).join("");
+      syncK8sContainerRowVisibility();
+    }
+
+    function syncK8sContainerRowVisibility() {
+      const eng = $("k8sEngine")?.value || "vllm";
+      const checked = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+      const isRemoteTF = eng === "tensorfold" && checked.length > 0 && checked.every(sn => {
+        const so = state.servers.find(x => x.metadata?.name === sn);
+        return so?.spec?.type === "tensorfold";
+      });
+      if ($("k8sContainerRow")) $("k8sContainerRow").classList.toggle("hidden", isRemoteTF);
+    }
+
+    function applyCandidateArgsToForm(c, silent = false) {
+      if (!c) return;
+      const ra = c.recommendedArgs || {};
+      const gpuUtil = ra.gpuMemoryUtilization || c.recommendedGpuMemUtil || 0;
+      const maxLen = ra.maxModelLen || c.recommendedMaxModelLen || 0;
+      if (gpuUtil > 0 && $("k8sGpuUtil")) $("k8sGpuUtil").value = String(gpuUtil);
+      if (maxLen > 0 && $("k8sMaxLen")) $("k8sMaxLen").value = String(maxLen);
+      if (ra.maxNumSeqs > 0 && $("k8sMaxSeqs")) $("k8sMaxSeqs").value = String(ra.maxNumSeqs);
+      if ($("k8sKvDtype")) $("k8sKvDtype").value = ra.kvCacheDtype || "";
+      if ($("k8sReason")) $("k8sReason").value = ra.reasoningParser || "";
+      if ($("k8sTool")) $("k8sTool").value = ra.toolCallParser || "";
+      if (Array.isArray(ra.extraArgs) && ra.extraArgs.length && $("k8sExtraArgs")) {
+        const existing = $("k8sExtraArgs").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        for (const a of ra.extraArgs) {
+          if (!existing.includes(a)) existing.push(a);
+        }
+        $("k8sExtraArgs").value = existing.join("\n");
+      }
+      if (!silent) toast(`Selected ${c.serverName} and applied recommended ${c.recommendedEngine || "engine"} args`, "ok");
+    }
+
+    function onK8sServerSelectionChange() {
+      syncK8sContainerRowVisibility();
+      const checked = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+      if (!checked.length) return;
+      const source = ($("k8sModelId")?.value || "").trim();
+      if (!source) return;
+      const eng = $("k8sEngine")?.value || "vllm";
+      const cands = window._placementCandidates || [];
+      const match = cands.find(c => checked.includes(c.serverName) && (!c.recommendedEngine || c.recommendedEngine === eng));
+      if (match) {
+        applyCandidateArgsToForm(match, true);
+      } else {
+        runPlacementAdvisor(true);
+      }
+    }
+
     function openModal(cloneObj = null) {
       const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       $("dmTargetNs").textContent = `target namespace: ${targetNs}`;
       $("deployTitle").textContent = cloneObj ? `Clone Model (${cloneObj.metadata.name})` : "Deploy New Model";
-      const omlxSrvs = state.servers.filter(s => s.spec?.type === "omlx"), k8sSrvs = state.servers.filter(s => s.spec?.type === "kubernetes");
+      const omlxSrvs = state.servers.filter(s => s.spec?.type === "omlx");
       $("omlxServer").innerHTML = omlxSrvs.map(s => `<option value="${esc(s.metadata.name)}">${esc(s.metadata.name)}</option>`).join("") || `<option value="mac-studio">mac-studio</option>`;
-      $("k8sServersBox").innerHTML = k8sSrvs.map((s, i) => `<label class="btn btn-ghost btn-sm"><input type="checkbox" class="k8s-srv-cb" value="${esc(s.metadata.name)}" ${(cloneObj ? modelServers(cloneObj).includes(s.metadata.name) : i===0)?'checked':''}/> ${esc(s.metadata.name)}</label>`).join("");
+      window._placementCandidates = [];
+      renderK8sServerCheckboxes(cloneObj ? modelServers(cloneObj) : null);
       $("dmYamlText").value = "";
       populateKVStorageClasses();
       if ($("k8sKVEnabled")) { $("k8sKVEnabled").checked = false; syncK8sKVFields(); }
@@ -2774,14 +2864,14 @@
         const slug = (id.split("/").pop() || id).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
         if (slug) $("k8sName").value = slug;
       }
-      runPlacementAdvisor();
+      runPlacementAdvisor(true);
     }
 
-    async function runPlacementAdvisor() {
+    async function runPlacementAdvisor(autoFillSelected = false) {
       const box = $("placementAdvisorBox");
       if (!box) return;
       const source = ($("k8sModelId")?.value || "").trim();
-      if (!source) { toast("Enter a Served Model ID (e.g. Qwen/Qwen3-8B) first", "err"); return; }
+      if (!source) { if (!autoFillSelected) toast("Enter a Served Model ID (e.g. Qwen/Qwen3-8B) first", "err"); return; }
       box.classList.remove("hidden");
       box.innerHTML = `<span class="muted">Calculating weights + KV cache footprint from Hugging Face config.json…</span>`;
       try {
@@ -2830,6 +2920,11 @@
             <span class="mono"><strong>${(fp.totalRequiredGiB||0).toFixed(1)} GiB</strong> = ${(fp.weightsGiB||0).toFixed(1)}G weights + ${(fp.kvCacheGiB||0).toFixed(1)}G KV + ${(fp.overheadGiB||0).toFixed(1)}G overhead</span>
           </div>
           ${rows || `<div class="muted">No ModelServers registered yet.</div>`}`;
+        if (autoFillSelected && window._placementCandidates.length) {
+          const checked = Array.from(document.querySelectorAll(".k8s-srv-cb:checked")).map(c => c.value);
+          const match = window._placementCandidates.find(c => checked.includes(c.serverName));
+          if (match) applyCandidateArgsToForm(match, true);
+        }
       } catch (e) {
         box.innerHTML = `<span style="color:var(--err);">Placement check failed: ${esc(e.message)}</span>`;
       }
@@ -2841,23 +2936,8 @@
       document.querySelectorAll("#k8sServersBox input[type=checkbox]").forEach(cb => {
         cb.checked = (cb.value === c.serverName);
       });
-      const ra = c.recommendedArgs || {};
-      const gpuUtil = ra.gpuMemoryUtilization || c.recommendedGpuMemUtil || 0;
-      const maxLen = ra.maxModelLen || c.recommendedMaxModelLen || 0;
-      if (gpuUtil > 0 && $("k8sGpuUtil")) $("k8sGpuUtil").value = String(gpuUtil);
-      if (maxLen > 0 && $("k8sMaxLen")) $("k8sMaxLen").value = String(maxLen);
-      if (ra.maxNumSeqs > 0 && $("k8sMaxSeqs")) $("k8sMaxSeqs").value = String(ra.maxNumSeqs);
-      if ($("k8sKvDtype")) $("k8sKvDtype").value = ra.kvCacheDtype || "";
-      if ($("k8sReason")) $("k8sReason").value = ra.reasoningParser || "";
-      if ($("k8sTool")) $("k8sTool").value = ra.toolCallParser || "";
-      if (Array.isArray(ra.extraArgs) && ra.extraArgs.length && $("k8sExtraArgs")) {
-        const existing = $("k8sExtraArgs").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-        for (const a of ra.extraArgs) {
-          if (!existing.includes(a)) existing.push(a);
-        }
-        $("k8sExtraArgs").value = existing.join("\n");
-      }
-      toast(`Selected ${c.serverName} and applied recommended ${c.recommendedEngine || "vLLM"} args`, "ok");
+      syncK8sContainerRowVisibility();
+      applyCandidateArgsToForm(c, false);
     }
 
     let _catalogTemplates = null;
@@ -2887,9 +2967,10 @@
       toast(`Applied ${t.name} template`, "ok");
     }
 
-    function syncK8sEngineDefaults() {
+    function syncK8sEngineDefaults(refreshPlacement = false) {
       const eng = $("k8sEngine")?.value || "vllm";
-      const knownImgs = ["vllm/vllm-openai:latest", "lmsysorg/sglang:latest", "nvcr.io/nim/meta/llama-3.1-8b-instruct:latest", ""];
+      const knownImgs = ["vllm/vllm-openai:latest", "lmsysorg/sglang:latest", "ghcr.io/ashhart/tensorfold:latest", "nvcr.io/nim/meta/llama-3.1-8b-instruct:latest", ""];
+      const knownPorts = ["8000", "30000", "8080", ""];
       const curImg = ($("k8sImage")?.value || "").trim();
       const setVis = (id, show) => { const el = $(id); if (el) el.classList.toggle("hidden", !show); };
       const setTxt = (id, txt) => { const el = $(id); if (el) el.textContent = txt; };
@@ -2901,12 +2982,14 @@
       if ($("k8sModelId")) {
         $("k8sModelId").placeholder = eng === "nim"
           ? "Search NVIDIA NIMs on NGC, e.g. llama, nemotron, embed, rerank, qwen"
-          : "Search Hugging Face, e.g. Qwen/Qwen3-8B or meta-llama/Llama-3.1-70B-Instruct";
+          : (eng === "tensorfold"
+            ? "e.g. Qwen/Qwen4-35B-A3B, gemma-4-26b-a4b-it-nvfp4, or local path"
+            : "Search Hugging Face, e.g. Qwen/Qwen3-8B or meta-llama/Llama-3.1-70B-Instruct");
       }
 
       if (eng === "sglang") {
         if (knownImgs.includes(curImg)) $("k8sImage").value = "lmsysorg/sglang:latest";
-        if ($("k8sPort").value === "8000" || !$("k8sPort").value) $("k8sPort").value = "30000";
+        if (knownPorts.includes($("k8sPort").value)) $("k8sPort").value = "30000";
         setTxt("k8sArgsTitle", "▸ SGLang Arguments");
         setTxt("k8sArgsHint", "builds sglang.launch_server args[]");
         setTxt("k8sLblGpuUtil", "--mem-fraction-static");
@@ -2920,9 +3003,25 @@
         if ($("k8sKvDtype")) $("k8sKvDtype").innerHTML = `<option value="">default</option><option value="fp8_e4m3">fp8_e4m3</option><option value="fp8_e5m2">fp8_e5m2</option><option value="auto">auto</option>`;
         setVis("k8sArgsGrid", true);
         ["k8sFldGpuUtil", "k8sFldMaxLen", "k8sFldMaxSeqs", "k8sFldKvDtype", "k8sFldReason", "k8sFldTool"].forEach(id => setVis(id, true));
+      } else if (eng === "tensorfold") {
+        if (knownImgs.includes(curImg)) $("k8sImage").value = "ghcr.io/ashhart/tensorfold:latest";
+        if (knownPorts.includes($("k8sPort").value)) $("k8sPort").value = "8080";
+        setTxt("k8sArgsTitle", "▸ TensorFold Arguments");
+        setTxt("k8sArgsHint", "builds tensorfold serve args[]");
+        setTxt("k8sLblMaxLen", "--context");
+        setTxt("k8sLblMaxSeqs", "--parallel");
+        setTxt("k8sLblExtraArgs", "Extra TensorFold CLI args (one per line)");
+        if ($("k8sExtraArgs")) $("k8sExtraArgs").placeholder = "--max-tokens 4096\n--confidential";
+        setVis("k8sArgsGrid", true);
+        setVis("k8sFldGpuUtil", false);
+        setVis("k8sFldMaxLen", true);
+        setVis("k8sFldMaxSeqs", true);
+        setVis("k8sFldKvDtype", false);
+        setVis("k8sFldReason", false);
+        setVis("k8sFldTool", false);
       } else if (eng === "nim") {
         if (knownImgs.includes(curImg)) $("k8sImage").value = "nvcr.io/nim/meta/llama-3.1-8b-instruct:latest";
-        if ($("k8sPort").value === "30000" || !$("k8sPort").value) $("k8sPort").value = "8000";
+        if (knownPorts.includes($("k8sPort").value)) $("k8sPort").value = "8000";
         setTxt("k8sArgsTitle", "▸ NVIDIA NIM Environment & Args");
         setTxt("k8sArgsHint", "uses native NIM entrypoint + env[]");
         setTxt("k8sLblMaxLen", "NIM_MAX_MODEL_LEN");
@@ -2937,7 +3036,7 @@
         setVis("k8sFldReason", false);
         setVis("k8sFldTool", false);
       } else if (eng === "container") {
-        if ($("k8sPort").value === "30000" || !$("k8sPort").value) $("k8sPort").value = "8000";
+        if (knownPorts.includes($("k8sPort").value)) $("k8sPort").value = "8000";
         setTxt("k8sArgsTitle", "▸ Custom Container Arguments");
         setTxt("k8sArgsHint", "preserves container ENTRYPOINT");
         setTxt("k8sLblExtraArgs", "Container CLI args (one per line)");
@@ -2945,7 +3044,7 @@
         setVis("k8sArgsGrid", false);
       } else {
         if (knownImgs.includes(curImg)) $("k8sImage").value = "vllm/vllm-openai:latest";
-        if ($("k8sPort").value === "30000" || !$("k8sPort").value) $("k8sPort").value = "8000";
+        if (knownPorts.includes($("k8sPort").value)) $("k8sPort").value = "8000";
         setTxt("k8sArgsTitle", "▸ vLLM Arguments");
         setTxt("k8sArgsHint", "builds vllm serve args[]");
         setTxt("k8sLblGpuUtil", "--gpu-mem-util");
@@ -2959,6 +3058,10 @@
         if ($("k8sKvDtype")) $("k8sKvDtype").innerHTML = `<option value="">default</option><option value="fp8">fp8</option><option value="auto">auto</option>`;
         setVis("k8sArgsGrid", true);
         ["k8sFldGpuUtil", "k8sFldMaxLen", "k8sFldMaxSeqs", "k8sFldKvDtype", "k8sFldReason", "k8sFldTool"].forEach(id => setVis(id, true));
+      }
+      renderK8sServerCheckboxes();
+      if (refreshPlacement && ($("k8sModelId")?.value || "").trim()) {
+        runPlacementAdvisor(true);
       }
     }
 

@@ -21,7 +21,7 @@ type PlacementRequest struct {
 	Source            string  `json:"source"`
 	Revision          string  `json:"revision,omitempty"`
 	Quantization      string  `json:"quantization,omitempty"`      // auto | fp16 | bf16 | fp8 | int8 | int4 | q4 | q8
-	Engine            string  `json:"engine,omitempty"`            // auto | vllm | sglang | nim | omlx | container
+	Engine            string  `json:"engine,omitempty"`            // auto | vllm | sglang | tensorfold | nim | omlx | container
 	MaxModelLen       int     `json:"maxModelLen,omitempty"`       // default 8192 (or model max_position_embeddings capped at 32768)
 	TargetConcurrency int     `json:"targetConcurrency,omitempty"` // default 4
 	KVCacheDtype      string  `json:"kvCacheDtype,omitempty"`      // auto | fp16 | bf16 | fp8
@@ -608,8 +608,16 @@ func resolveServerEngineCompat(reqEngine string, srvType v1alpha1.ServerType, ca
 		}
 		return true
 	}
+	if srvType == v1alpha1.ServerTypeTensorFold {
+		cand.RecommendedEngine = "tensorfold"
+		if reqEngine != "auto" && reqEngine != "tensorfold" {
+			cand.Reasons = append(cand.Reasons, fmt.Sprintf("engine %q is not supported on a remote TensorFold ModelServer", reqEngine))
+			return false
+		}
+		return true
+	}
 	cand.RecommendedEngine = "vllm"
-	if reqEngine == "sglang" || reqEngine == "nim" || reqEngine == "vllm" || reqEngine == "container" {
+	if reqEngine == "sglang" || reqEngine == "tensorfold" || reqEngine == "nim" || reqEngine == "vllm" || reqEngine == "container" {
 		cand.RecommendedEngine = reqEngine
 	} else if reqEngine == "omlx" {
 		cand.Reasons = append(cand.Reasons, "engine \"omlx\" requires an Apple Silicon oMLX ModelServer")
@@ -640,7 +648,7 @@ func scoreMemoryFit(s ServerCapacity, fp MemoryFootprint, freeAfter float64, can
 }
 
 func applyCandidateEngineRecommendations(cfg HFModelConfig, fp MemoryFootprint, s ServerCapacity, cand *PlacementCandidate) {
-	if s.Type == v1alpha1.ServerTypeKubernetes {
+	if s.Type == v1alpha1.ServerTypeKubernetes || s.Type == v1alpha1.ServerTypeTensorFold {
 		if recArgs := buildRecommendedEngineArgs(cfg, fp, s, cand.FitStatus, cand.RecommendedEngine); recArgs != nil {
 			cand.RecommendedArgs = recArgs
 			cand.RecommendedGPUMemUtil = recArgs.GPUMemoryUtilization
@@ -666,6 +674,18 @@ func clampScore(score int) int {
 
 func buildRecommendedEngineArgs(cfg HFModelConfig, fp MemoryFootprint, s ServerCapacity, fitStatus, engine string) *RecommendedEngineArgs {
 	eng := strings.ToLower(strings.TrimSpace(engine))
+	if eng == "tensorfold" {
+		maxLen := recommendMaxModelLen(cfg, fp, fitStatus)
+		// TensorFold uses BF16 KV cache by default (and refuses --kv-cache fp8 on sm_110 Thor).
+		parallel := recommendMaxNumSeqs(fp, s, fitStatus, maxLen, 1.0)
+		if parallel > 8 {
+			parallel = 8
+		}
+		return &RecommendedEngineArgs{
+			MaxModelLen: maxLen,
+			MaxNumSeqs:  parallel,
+		}
+	}
 	if eng != "vllm" && eng != "sglang" {
 		return nil
 	}

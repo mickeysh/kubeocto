@@ -94,6 +94,29 @@ type OmlxModelConfig struct {
 	UnloadOnDelete bool `json:"unloadOnDelete,omitempty"`
 }
 
+// TensorFoldModelConfig holds optional TensorFold-specific model configuration (for remote/Apple Silicon or K8s reference).
+type TensorFoldModelConfig struct {
+	// Context sets the target context window size (--context).
+	// +optional
+	Context int32 `json:"context,omitempty"`
+
+	// Parallel sets the multi-stream decoding concurrency (--parallel).
+	// +optional
+	Parallel int32 `json:"parallel,omitempty"`
+
+	// MaxTokens sets the fallback generation ceiling (--max-tokens).
+	// +optional
+	MaxTokens int32 `json:"maxTokens,omitempty"`
+
+	// Confidential enables TensorFold --confidential mode (disables prompt retention and core dumps).
+	// +optional
+	Confidential bool `json:"confidential,omitempty"`
+
+	// ExtraArgs holds optional additional TensorFold CLI arguments.
+	// +optional
+	ExtraArgs []string `json:"extraArgs,omitempty"`
+}
+
 // ObjectMetaTemplate holds labels and annotations applied to managed Kubernetes Deployments.
 type ObjectMetaTemplate struct {
 	Labels      map[string]string `json:"labels,omitempty"`
@@ -257,7 +280,7 @@ type ModelProvenance struct {
 
 // ModelSpec defines the desired state of a model across one or more ModelServers.
 type ModelSpec struct {
-	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "nim", "container").
+	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "sglang", "tensorfold", "nim", "container").
 	// +optional
 	Engine string `json:"engine,omitempty"`
 
@@ -317,6 +340,10 @@ type ModelSpec struct {
 	// Omlx holds oMLX-specific configuration.
 	// +optional
 	Omlx *OmlxModelConfig `json:"omlx,omitempty"`
+
+	// TensorFold holds TensorFold-specific configuration.
+	// +optional
+	TensorFold *TensorFoldModelConfig `json:"tensorfold,omitempty"`
 
 	// RevisionHistoryLimit controls how many Model spec revisions are kept in status.revisions (default: 10, max: 20).
 	// +optional

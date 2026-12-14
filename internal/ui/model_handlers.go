@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -374,6 +375,7 @@ type createModelRequest struct {
 	CacheRef               *v1alpha1.CacheRefSpec    `json:"cacheRef,omitempty"`
 	KVOffload              *v1alpha1.KVOffloadSpec   `json:"kvOffload,omitempty"`
 	Provenance             *v1alpha1.ModelProvenance `json:"provenance,omitempty"`
+	RemoteTensorFold       bool                      `json:"remoteTensorFold,omitempty"`
 }
 
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
@@ -499,6 +501,8 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 
 	if req.Engine == "omlx" {
 		populateOmlxModelSpec(m, req)
+	} else if strings.EqualFold(req.Engine, "tensorfold") && req.RemoteTensorFold {
+		populateRemoteTensorFoldSpec(m, req)
 	} else {
 		populateK8sModelSpec(m, req)
 	}
@@ -523,13 +527,33 @@ func populateOmlxModelSpec(m *v1alpha1.Model, req createModelRequest) {
 	m.Spec.Omlx = cfg
 }
 
+func populateRemoteTensorFoldSpec(m *v1alpha1.Model, req createModelRequest) {
+	cfg := &v1alpha1.TensorFoldModelConfig{}
+	if req.VLLM != nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(req.VLLM.MaxModelLen)); err == nil && v > 0 {
+			cfg.Context = int32(v)
+		}
+		if v, err := strconv.Atoi(strings.TrimSpace(req.VLLM.MaxNumSeqs)); err == nil && v > 0 {
+			cfg.Parallel = int32(v)
+		}
+		if extra := appendExtraArgs(nil, req.VLLM.ExtraArgs); len(extra) > 0 {
+			cfg.ExtraArgs = extra
+		}
+	}
+	m.Spec.TensorFold = cfg
+}
+
 func populateK8sModelSpec(m *v1alpha1.Model, req createModelRequest) {
 	isSGLang := strings.EqualFold(req.Engine, "sglang")
+	isTensorFold := strings.EqualFold(req.Engine, "tensorfold")
 	port := req.Port
 	if port <= 0 {
-		if isSGLang {
+		switch {
+		case isSGLang:
 			port = 30000
-		} else {
+		case isTensorFold:
+			port = 8080
+		default:
 			port = 8000
 		}
 	}
@@ -578,6 +602,9 @@ func resolveContainerImage(req createModelRequest, isSGLang bool) string {
 	if isSGLang {
 		return "lmsysorg/sglang:latest"
 	}
+	if strings.EqualFold(req.Engine, "tensorfold") {
+		return "ghcr.io/ashhart/tensorfold:latest"
+	}
 	return "vllm/vllm-openai:latest"
 }
 
@@ -592,6 +619,10 @@ func buildEngineContainerCommand(req createModelRequest, port int32) (string, []
 		args := []string{"--model-path", modelArg, "--served-model-name", req.ModelID, "--host", "0.0.0.0", "--port", fmt.Sprintf("%d", port), "--enable-metrics"}
 		args = appendSGLangArgs(args, req.VLLM)
 		return "sglang", []string{"python3", "-m", "sglang.launch_server"}, args, nil
+	case "tensorfold":
+		args := []string{"serve", modelArg, "--name", req.ModelID, "--host", "0.0.0.0", "--port", fmt.Sprintf("%d", port)}
+		args = appendTensorFoldArgs(args, req.VLLM)
+		return "tensorfold", []string{"tensorfold"}, args, nil
 	case "nim", "container":
 		ctrName := "model"
 		var envVars []corev1.EnvVar
@@ -621,6 +652,15 @@ func appendSGLangArgs(args []string, v *vllmParams) []string {
 	args = appendOptArg(args, "--kv-cache-dtype", v.KvCacheDtype)
 	args = appendOptArg(args, "--reasoning-parser", v.Reasoning)
 	args = appendOptArg(args, "--tool-call-parser", v.ToolParser)
+	return appendExtraArgs(args, v.ExtraArgs)
+}
+
+func appendTensorFoldArgs(args []string, v *vllmParams) []string {
+	if v == nil {
+		return args
+	}
+	args = appendOptArg(args, "--context", v.MaxModelLen)
+	args = appendOptArg(args, "--parallel", v.MaxNumSeqs)
 	return appendExtraArgs(args, v.ExtraArgs)
 }
 

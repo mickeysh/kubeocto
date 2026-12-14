@@ -24,7 +24,23 @@ sglang:cache_hit_rate{model="qwen4"} 0.78
 	if vl.Name() != "vllm" || !vl.Capabilities().SupportsKVOffload {
 		t.Fatalf("unexpected vllm driver: %+v", vl.Capabilities())
 	}
-	if len(All()) < 4 {
-		t.Fatalf("expected at least 4 registered drivers, got %d", len(All()))
+	if len(All()) < 5 {
+		t.Fatalf("expected at least 5 registered drivers, got %d", len(All()))
+	}
+
+	tf := Get("tensorfold")
+	if tf.Name() != "tensorfold" || !tf.Capabilities().SupportsMetrics || !tf.Capabilities().SupportsSpecDecode || tf.Capabilities().DefaultPort != 8080 {
+		t.Fatalf("unexpected tensorfold driver: %+v", tf.Capabilities())
+	}
+	tfProm := `
+tensorfold:kv_cache_usage_perc{model="qwen4-35b-a3b"} 0.35
+tensorfold:num_requests_running{model="qwen4-35b-a3b"} 2
+tensorfold:num_requests_waiting{model="qwen4-35b-a3b"} 1
+tensorfold:generation_tokens_total{model="qwen4-35b-a3b"} 4096
+tensorfold:prefix_cache_hit_rate{model="qwen4-35b-a3b"} 0.84
+`
+	tfm := tf.ParseMetrics(tfProm)
+	if !tfm.HasKV || tfm.KVPct < 34.9 || tfm.KVPct > 35.1 || tfm.Running != 2 || tfm.Waiting != 1 || !tfm.HasGenTokens || tfm.GenerationTokens != 4096 || !tfm.HasCacheHitRate || tfm.CacheHitRatePct < 83.9 {
+		t.Fatalf("unexpected tensorfold metrics: %+v", tfm)
 	}
 }

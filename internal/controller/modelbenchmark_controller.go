@@ -298,6 +298,9 @@ func resolveBenchmarkEndpoint(mdl *v1alpha1.Model, srv *v1alpha1.ModelServer, sr
 	if srv.Spec.Type == v1alpha1.ServerTypeOmlx && srv.Spec.Omlx != nil {
 		return srv.Spec.Omlx.Endpoint
 	}
+	if srv.Spec.Type == v1alpha1.ServerTypeTensorFold && srv.Spec.TensorFold != nil {
+		return srv.Spec.TensorFold.Endpoint
+	}
 	for _, st := range mdl.Status.Servers {
 		if (srvName == "" || st.Server == srvName) && st.Address != "" {
 			if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
@@ -324,6 +327,9 @@ func (r *ModelBenchmarkReconciler) resolveBenchmarkAuth(ctx context.Context, ns 
 		authSource = fmt.Sprintf("Model/smokeTest (%s)", authRef.Name)
 	case srv.Spec.Omlx != nil && srv.Spec.Omlx.AuthSecretRef != nil:
 		authRef = srv.Spec.Omlx.AuthSecretRef
+		authSource = fmt.Sprintf("ModelServer/%s (%s)", srv.Name, authRef.Name)
+	case srv.Spec.TensorFold != nil && srv.Spec.TensorFold.AuthSecretRef != nil:
+		authRef = srv.Spec.TensorFold.AuthSecretRef
 		authSource = fmt.Sprintf("ModelServer/%s (%s)", srv.Name, authRef.Name)
 	}
 	if authRef == nil {
@@ -801,6 +807,12 @@ func (r *ModelBenchmarkReconciler) detectHardwareLabel(ctx context.Context, srv 
 			return fmt.Sprintf("Apple Silicon · %s", srv.Status.Memory)
 		}
 		return "Apple Silicon (oMLX)"
+	}
+	if srv.Spec.Type == v1alpha1.ServerTypeTensorFold {
+		if srv.Status.Memory != "" {
+			return fmt.Sprintf("TensorFold · %s", srv.Status.Memory)
+		}
+		return "TensorFold (remote)"
 	}
 	if srv.Spec.Kubernetes != nil && srv.Spec.Kubernetes.NodeName != "" {
 		var node corev1.Node

@@ -160,7 +160,7 @@ func buildPlacementServerCapacity(
 	cachedAllK8s bool,
 ) domain.ServerCapacity {
 	totalGiB := domain.ParseMemoryGiB(srv.Status.Memory)
-	unified := srv.Spec.Type == v1alpha1.ServerTypeOmlx
+	unified := srv.Spec.Type == v1alpha1.ServerTypeOmlx || srv.Spec.Type == v1alpha1.ServerTypeTensorFold
 	gpuCount := 0
 
 	if srv.Spec.Type == v1alpha1.ServerTypeKubernetes && srv.Spec.Kubernetes != nil {
@@ -238,6 +238,26 @@ func (s *Server) handleCatalogTemplates(w http.ResponseWriter, r *http.Request) 
 			DefaultPort:  30000,
 			DefaultArgs:  []string{"--mem-fraction-static", "0.88", "--enable-metrics"},
 			Tags:         []string{"gpu", "radix-attention", "agents"},
+		},
+		{
+			ID:           "tensorfold-cuda",
+			Name:         "TensorFold Server (CUDA / Thor sm_110)",
+			Engine:       "tensorfold",
+			ServerType:   "kubernetes",
+			Description:  "Zig native CUDA/Metal engine with byte-exact speculative decoding and NVFP4/TFQ kernels.",
+			DefaultImage: "ghcr.io/ashhart/tensorfold:latest",
+			DefaultPort:  8080,
+			DefaultArgs:  []string{"--context", "32768", "--parallel", "4"},
+			Tags:         []string{"gpu", "thor-sm110", "spec-decode", "nvfp4"},
+		},
+		{
+			ID:          "tensorfold-remote",
+			Name:        "TensorFold Remote / Apple Silicon (Metal)",
+			Engine:      "tensorfold",
+			ServerType:  "tensorfold",
+			Description: "Agentless remote TensorFold endpoint (e.g., Apple Silicon Mac running tensorfold serve).",
+			DefaultPort: 8080,
+			Tags:        []string{"apple-silicon", "metal", "spec-decode"},
 		},
 		{
 			ID:           "nim-trtllm",
