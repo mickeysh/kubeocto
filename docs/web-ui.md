@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.8`)
+# KubeOcto Web UI & REST API (`v0.3.9`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 

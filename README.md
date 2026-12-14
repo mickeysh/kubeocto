@@ -59,7 +59,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.7 \
+  --version 0.3.9 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -76,7 +76,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.3.7
+  --set image.tag=v0.3.9
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):

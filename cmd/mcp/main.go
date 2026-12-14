@@ -18,7 +18,7 @@ import (
 const (
 	mcpProtocolVersion = "2024-11-05"
 	mcpServerName      = "kubeocto-mcp"
-	mcpServerVersion   = "0.3.8"
+	mcpServerVersion   = "0.3.9"
 )
 
 type rpcRequest struct {

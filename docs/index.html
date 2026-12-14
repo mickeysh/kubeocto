@@ -121,7 +121,8 @@
     <div class="brand">
       <img src="assets/logo-horizontal.png" alt="KubeOcto" />
       <select id="docVersionSel" class="search-box mono" style="width:auto;padding:5px 10px;font-size:12px;font-weight:600;color:var(--teal);border-color:rgba(20,184,166,.35);" aria-label="Documentation Version" onchange="selectDocVersion(this.value)">
-        <option value="v0.3.8" selected>v0.3.8 (Latest)</option>
+        <option value="v0.3.9" selected>v0.3.9 (Latest)</option>
+        <option value="v0.3.8">v0.3.8</option>
         <option value="v0.3.7">v0.3.7</option>
         <option value="v0.3.6">v0.3.6</option>
         <option value="v0.3.5">v0.3.5</option>
@@ -936,7 +937,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
       </section>
 
       <footer>
-        <span id="footerVer">KubeOcto v0.3.8 — Apache-2.0 Open Source License</span>
+        <span id="footerVer">KubeOcto v0.3.9 — Apache-2.0 Open Source License</span>
         <span><a href="https://github.com/mickeysh/kubeocto">github.com/mickeysh/kubeocto</a> · <a href="crds.md">CRD Reference (MD)</a> · <a href="web-ui.md">Web UI (MD)</a></span>
       </footer>
     </main>
@@ -979,7 +980,8 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
     }
 
     const VERSION_NOTES = {
-      "v0.3.8": { label: "v0.3.8 (Latest)", summary: "True Disk-Spill KV-Cache Benchmarks (evictMode: none | pod-restart | reset-api, coldSettleSeconds, vLLM /metrics cache-source verification for disk/host/device hits & loaded bytes, reasoning delta streaming fix), Standalone Kubernetes Export (clean v1 PVC + apps/v1 Deployment + v1 Service YAML with deduplicated sanitized PVCs and --portable mode across Web UI, REST API, offline kubeocto export CLI, and export_model_k8s MCP tool), and Models table multi-row select action bar (bulk Start, Stop, Export K8s with pill preview & per-model <model-name>.yaml downloads)." },
+      "v0.3.9": { label: "v0.3.9 (Latest)", summary: "TensorFold Phase 1 (Kubernetes CUDA / Thor sm_110 EngineDriver, placement recommendations, catalog templates & MCP support) and Phase 2 (agentless remote / Apple Silicon ServerTypeTensorFold with observe, unmanaged-model discovery, smoke tests, benchmarks, telemetry & Playground), server-aware Deploy Model parameter auto-fill, controller watch predicates & semantic status diff guards, and full Go/JS/Python architecture decomposition." },
+      "v0.3.8": { label: "v0.3.8", summary: "True Disk-Spill KV-Cache Benchmarks (evictMode: none | pod-restart | reset-api, coldSettleSeconds, vLLM /metrics cache-source verification for disk/host/device hits & loaded bytes, reasoning delta streaming fix), Standalone Kubernetes Export (clean v1 PVC + apps/v1 Deployment + v1 Service YAML with deduplicated sanitized PVCs and --portable mode across Web UI, REST API, offline kubeocto export CLI, and export_model_k8s MCP tool), and Models table multi-row select action bar (bulk Start, Stop, Export K8s with pill preview & per-model <model-name>.yaml downloads)." },
       "v0.3.7": { label: "v0.3.7", summary: "Native LDAP / Active Directory login (ui.auth.mode=ldap) with direct UPN or service-account bind, nested AD group resolution, per-user role overrides (adminUsers / operatorUsers / viewerUsers), HS256-signed JWT sessions (HttpOnly cookie + Bearer token for CLI/MCP), 3-tier RBAC (viewer with Playground chat & smoke tests < operator for day-2 Models/Benchmarks/Optimizations/Jobs/Cache warm-scan < admin), full-screen Sign-In overlay, top-bar user/role badge, and role-aware UI controls." },
       "v0.3.6": { label: "v0.3.6", summary: "Optional Per-Request Parquet/JSONL Telemetry Offload to S3/COSI (default: snappy-compressed Apache Parquet via pure-Go parquet-go), Optional DuckDB Analytics Sidecar (analytics.enabled=true) with 8 built-in Parquet & lm-eval/JSON presets + SVG Bar/Scatter Charts, Capacity Planner & Placement Advisor with live telemetry memory and model-family vLLM/SGLang arg recommendations, engine-aware Deploy Model form with Quick Templates, Artifact Provenance (spec.provenance), live HF/MLX/NVIDIA NGC NIM search, KubeOcto MCP Server (cmd/mcp), and controller rollback hardening against transient NodeNotReady blips." },
       "v0.3.5": { label: "v0.3.5", summary: "Automated ModelOptimization CRD (Kubernetes GPU isolated trial sweeps with auto-tolerated taints & isolated ports + Apple Silicon oMLX snapshot/sweep/restore + Pareto winner approval), ModelEndpoint CRD (LiteLLM ConfigMap & Gateway API HTTPRoute adapters), Kubernetes COSI BucketInfo + S3 HTML & JSON benchmark report upload UI + Helm COSI templates, and a dedicated Overview homepage with full-width static top bar." },
@@ -998,7 +1000,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
     }
 
     function selectDocVersion(ver) {
-      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.8"];
+      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.9"];
       const selNum = parseVer(ver);
       const badge = document.getElementById("heroVerBadge");
       if (badge) badge.textContent = "Release " + ver;
@@ -1038,7 +1040,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
         grp.classList.toggle("hidden", !anyVis);
       });
     }
-    selectDocVersion("v0.3.8");
+    selectDocVersion("v0.3.9");
 
     // Highlight active sidebar section on scroll
     const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));
