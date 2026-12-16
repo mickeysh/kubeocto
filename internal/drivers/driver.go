@@ -253,13 +253,21 @@ func (tensorfoldDriver) ParseMetrics(raw string) EngineMetrics {
 			break
 		}
 	}
-	for _, k := range []string{"tensorfold:num_requests_running", "tensorfold_requests_running", "vllm:num_requests_running"} {
+	if !out.HasKV {
+		if used, okU := s["tensorfold:prompt_cache_bytes"]; okU {
+			if budget, okB := s["tensorfold:prompt_cache_budget_bytes"]; okB && budget > 0 {
+				out.KVPct = (used / budget) * 100.0
+				out.HasKV = true
+			}
+		}
+	}
+	for _, k := range []string{"tensorfold:requests_running", "tensorfold:num_requests_running", "tensorfold_requests_running", "vllm:num_requests_running"} {
 		if v, ok := s[k]; ok {
 			out.Running = int(math.Round(v))
 			break
 		}
 	}
-	for _, k := range []string{"tensorfold:num_requests_waiting", "tensorfold_requests_waiting", "vllm:num_requests_waiting"} {
+	for _, k := range []string{"tensorfold:requests_waiting", "tensorfold:num_requests_waiting", "tensorfold_requests_waiting", "vllm:num_requests_waiting"} {
 		if v, ok := s[k]; ok {
 			out.Waiting = int(math.Round(v))
 			break
@@ -280,6 +288,14 @@ func (tensorfoldDriver) ParseMetrics(raw string) EngineMetrics {
 			out.CacheHitRatePct = v
 			out.HasCacheHitRate = true
 			break
+		}
+	}
+	if !out.HasCacheHitRate {
+		if cached, okC := s["tensorfold:prompt_tokens_cached_total"]; okC {
+			if total, okT := s["tensorfold:prompt_tokens_total"]; okT && total > 0 {
+				out.CacheHitRatePct = (cached / total) * 100.0
+				out.HasCacheHitRate = true
+			}
 		}
 	}
 	return out

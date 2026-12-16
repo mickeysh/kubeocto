@@ -43,4 +43,18 @@ tensorfold:prefix_cache_hit_rate{model="qwen4-35b-a3b"} 0.84
 	if !tfm.HasKV || tfm.KVPct < 34.9 || tfm.KVPct > 35.1 || tfm.Running != 2 || tfm.Waiting != 1 || !tfm.HasGenTokens || tfm.GenerationTokens != 4096 || !tfm.HasCacheHitRate || tfm.CacheHitRatePct < 83.9 {
 		t.Fatalf("unexpected tensorfold metrics: %+v", tfm)
 	}
+
+	// TensorFold v1.4.4 native Prometheus format (prompt_cache_bytes / budget + requests_running/waiting)
+	tfNativeProm := `
+tensorfold:requests_running 3
+tensorfold:requests_waiting 1
+tensorfold:prompt_cache_bytes 1000
+tensorfold:prompt_cache_budget_bytes 4000
+tensorfold:prompt_tokens_total 200
+tensorfold:prompt_tokens_cached_total 50
+`
+	tfnm := tf.ParseMetrics(tfNativeProm)
+	if !tfnm.HasKV || tfnm.KVPct < 24.9 || tfnm.KVPct > 25.1 || tfnm.Running != 3 || tfnm.Waiting != 1 || !tfnm.HasCacheHitRate || tfnm.CacheHitRatePct < 24.9 || tfnm.CacheHitRatePct > 25.1 {
+		t.Fatalf("unexpected tensorfold v1.4.4 native metrics: %+v", tfnm)
+	}
 }
