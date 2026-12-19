@@ -40,6 +40,7 @@ type managerConfig struct {
 	metricsAddr          string
 	probeAddr            string
 	uiAddr               string
+	mcpAddr              string
 	enableLeaderElection bool
 	uiAuthMode           string
 	uiAdminToken         string
@@ -90,6 +91,7 @@ func bindManagerFlags(cfg *managerConfig, defaultMode string) {
 	flag.StringVar(&cfg.metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&cfg.probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&cfg.uiAddr, "ui-bind-address", ":8090", "The address the embedded Web UI binds to (set '0' to disable).")
+	flag.StringVar(&cfg.mcpAddr, "mcp-bind-address", envOrDefault("KUBEOCTO_MCP_BIND_ADDRESS", "0"), "Optional cluster-internal bind address for the Streamable HTTP MCP server (/mcp, e.g. :8095; '0' disables).")
 	flag.BoolVar(&cfg.enableLeaderElection, "leader-elect", false, "Enable leader election for controller manager.")
 	flag.StringVar(&cfg.uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy | ldap | oidc.")
 	flag.StringVar(&cfg.uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (full read/write) role when --ui-auth-mode=token, ldap, or oidc.")
@@ -231,8 +233,14 @@ func setupManagerRunnables(mgr ctrl.Manager, cfg *managerConfig, kubeClient *kub
 		if (authMode == "ldap" || authMode == "oidc") && strings.TrimSpace(cfg.uiJWTSecret) == "" {
 			ctrl.Log.WithName("setup").Info("WARNING: --ui-jwt-secret is empty in " + authMode + " mode; generating ephemeral signing key (sessions will reset on pod restart)")
 		}
-		if err := mgr.Add(buildUIServer(cfg, mgr, kubeClient, telemetryCollector)); err != nil {
+		uiSrv := buildUIServer(cfg, mgr, kubeClient, telemetryCollector)
+		if err := mgr.Add(uiSrv); err != nil {
 			return err
+		}
+		if mcpAddr := strings.TrimSpace(cfg.mcpAddr); mcpAddr != "" && mcpAddr != "0" {
+			if err := mgr.Add(&ui.MCPServer{Addr: mcpAddr, Server: uiSrv}); err != nil {
+				return err
+			}
 		}
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

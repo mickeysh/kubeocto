@@ -85,6 +85,12 @@ ui:
       operatorGroups: []
       viewerGroups: [] # e.g. ["selab"] or ["*"]
 
+# Optional cluster-internal Streamable HTTP MCP server (/mcp) for AgentGateway / MCP clients.
+# Runs on a dedicated port not exposed on external UI HTTPRoutes.
+mcp:
+  enabled: false
+  port: 8095
+
 healthProbe:
   port: 8081
 

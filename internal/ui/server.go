@@ -43,6 +43,8 @@ type Server struct {
 	jwtKey     []byte
 	oidcOnce   sync.Once
 	oidc       *oidcClient
+	muxOnce    sync.Once
+	mux        *http.ServeMux
 }
 
 // NeedLeaderElection returns false so the UI stays reachable on every replica.
@@ -78,6 +80,18 @@ func (s *Server) Start(ctx context.Context) error {
 
 // Handler returns the HTTP handler for both the REST API and embedded static assets.
 func (s *Server) Handler() http.Handler {
+	return s.authMiddleware(s.internalMux())
+}
+
+// internalMux returns the underlying REST API and static asset ServeMux without external auth middleware.
+func (s *Server) internalMux() *http.ServeMux {
+	s.muxOnce.Do(func() {
+		s.mux = s.buildMux()
+	})
+	return s.mux
+}
+
+func (s *Server) buildMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
@@ -161,7 +175,7 @@ func (s *Server) Handler() http.Handler {
 		panic(err)
 	}
 	mux.Handle("/", http.FileServer(http.FS(sub)))
-	return s.authMiddleware(mux)
+	return mux
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

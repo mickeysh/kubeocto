@@ -42,6 +42,9 @@ spec:
             - --health-probe-bind-address=:{{ .Values.healthProbe.port }}
             - --metrics-bind-address=0
             - --ui-bind-address=:{{ .Values.ui.port }}
+            {{- if .Values.mcp.enabled }}
+            - --mcp-bind-address=:{{ .Values.mcp.port | default 8095 }}
+            {{- end }}
             - --ui-auth-mode={{ .Values.ui.auth.mode | default "none" }}
             - --ui-proxy-user-header={{ .Values.ui.auth.proxyUserHeader | default "X-Forwarded-User" }}
             - --ui-proxy-role-header={{ .Values.ui.auth.proxyRoleHeader | default "X-Forwarded-Role" }}
@@ -200,6 +203,11 @@ spec:
             - name: ui
               containerPort: {{ .Values.ui.port }}
               protocol: TCP
+            {{- if .Values.mcp.enabled }}
+            - name: mcp
+              containerPort: {{ .Values.mcp.port | default 8095 }}
+              protocol: TCP
+            {{- end }}
             - name: health
               containerPort: {{ .Values.healthProbe.port }}
               protocol: TCP
