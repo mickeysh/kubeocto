@@ -56,6 +56,32 @@
       return;
     }
 
+    if (id.mode === "oidc") {
+      const params = new URLSearchParams(window.location.search);
+      const authErr = params.get("auth_error");
+      if (authErr && window.history && window.history.replaceState) {
+        params.delete("auth_error");
+        const clean = window.location.pathname + (params.toString() ? "?" + params.toString() : "") + window.location.hash;
+        window.history.replaceState({}, "", clean);
+      }
+      const providerLabel = id.providerName || "SSO";
+      const errBlock = authErr
+        ? `<div style="color:var(--err);background:var(--err-soft);padding:8px 10px;border-radius:8px;font-size:12px;text-align:left;">${esc(authErr)}</div>`
+        : "";
+      overlay.innerHTML = `
+        <div class="card" style="width:100%;max-width:390px;padding:28px;display:flex;flex-direction:column;gap:16px;box-shadow:0 24px 64px rgba(0,0,0,0.45);text-align:center;">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+            <img src="/logo-horizontal.png" alt="KubeOcto" style="height:34px;object-fit:contain;" />
+            <div class="muted" style="font-size:12.5px;">Sign in with ${esc(providerLabel)} to access KubeOcto</div>
+          </div>
+          ${errBlock}
+          <a href="/api/v1/auth/oidc/login" class="btn btn-teal" style="width:100%;justify-content:center;padding:10px;text-decoration:none;">Sign in with ${esc(providerLabel)}</a>
+        </div>
+      `;
+      overlay.style.display = "flex";
+      return;
+    }
+
     if (id.mode === "ldap") {
       overlay.innerHTML = `
         <div class="card" style="width:100%;max-width:390px;padding:28px;display:flex;flex-direction:column;gap:16px;box-shadow:0 24px 64px rgba(0,0,0,0.45);">
@@ -180,7 +206,7 @@
     }
     const st = roleBadgeStyle(id.role);
     const signOutBtn =
-      id.mode === "ldap" || id.mode === "token"
+      id.mode === "ldap" || id.mode === "oidc" || id.mode === "token"
         ? `<button class="btn btn-ghost btn-sm" onclick="kubeoctoSignOut()" title="Sign out" style="padding:4px 8px;font-size:11.5px;">Sign out</button>`
         : "";
     slot.innerHTML = `
@@ -195,7 +221,14 @@
   window.kubeoctoSignOut = async function () {
     localStorage.removeItem("kubeocto-token");
     try {
-      await fetch("/api/v1/auth/logout", { method: "POST" });
+      const resp = await fetch("/api/v1/auth/logout", { method: "POST" });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        if (data && data.endSessionURL) {
+          window.location.href = data.endSessionURL;
+          return;
+        }
+      }
     } catch (_) {}
     await window.loadAuthIdentity();
   };
@@ -224,7 +257,7 @@
     let actionBtn = "";
     if (id.mode === "token") {
       actionBtn = `<button class="btn btn-ghost btn-sm" onclick="promptAuthToken()">Set Bearer Token</button>`;
-    } else if (id.mode === "ldap" && id.authenticated) {
+    } else if ((id.mode === "ldap" || id.mode === "oidc") && id.authenticated) {
       actionBtn = `<button class="btn btn-ghost btn-sm" onclick="kubeoctoSignOut()">Sign Out</button>`;
     }
     host.innerHTML = `

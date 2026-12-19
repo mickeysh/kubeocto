@@ -90,6 +90,43 @@ spec:
             - --ui-ldap-viewer-groups={{ join "," .Values.ui.auth.ldap.viewerGroups }}
             {{- end }}
             {{- end }}
+            {{- if eq (.Values.ui.auth.mode | default "none") "oidc" }}
+            - --ui-session-ttl={{ .Values.ui.auth.sessionTTL | default "24h" }}
+            {{- if .Values.ui.auth.oidc.issuerURL }}
+            - --ui-oidc-issuer-url={{ .Values.ui.auth.oidc.issuerURL }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.clientID }}
+            - --ui-oidc-client-id={{ .Values.ui.auth.oidc.clientID }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.redirectURL }}
+            - --ui-oidc-redirect-url={{ .Values.ui.auth.oidc.redirectURL }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.scopes }}
+            - --ui-oidc-scopes={{ join "," .Values.ui.auth.oidc.scopes }}
+            {{- end }}
+            - --ui-oidc-username-claim={{ .Values.ui.auth.oidc.usernameClaim | default "preferred_username" }}
+            - --ui-oidc-groups-claim={{ .Values.ui.auth.oidc.groupsClaim | default "groups" }}
+            - --ui-oidc-display-name={{ .Values.ui.auth.oidc.displayName | default "SSO" }}
+            - --ui-oidc-insecure={{ .Values.ui.auth.oidc.insecureSkipVerify | default false }}
+            {{- if .Values.ui.auth.oidc.adminUsers }}
+            - --ui-oidc-admin-users={{ join "," .Values.ui.auth.oidc.adminUsers }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.operatorUsers }}
+            - --ui-oidc-operator-users={{ join "," .Values.ui.auth.oidc.operatorUsers }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.viewerUsers }}
+            - --ui-oidc-viewer-users={{ join "," .Values.ui.auth.oidc.viewerUsers }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.adminGroups }}
+            - --ui-oidc-admin-groups={{ join "," .Values.ui.auth.oidc.adminGroups }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.operatorGroups }}
+            - --ui-oidc-operator-groups={{ join "," .Values.ui.auth.oidc.operatorGroups }}
+            {{- end }}
+            {{- if .Values.ui.auth.oidc.viewerGroups }}
+            - --ui-oidc-viewer-groups={{ join "," .Values.ui.auth.oidc.viewerGroups }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.artifacts.cosi.enabled }}
             - --default-s3-secret={{ .Values.artifacts.cosi.secretName | default "kubeocto-benchmarks-cosi" }}
             - --default-s3-secret-namespace={{ .Release.Namespace }}
@@ -120,7 +157,7 @@ spec:
             {{- if .Values.analytics.enabled }}
             - --analytics-url=http://127.0.0.1:{{ .Values.analytics.port | default 8096 }}
             {{- end }}
-          {{- if and (or (eq (.Values.ui.auth.mode | default "none") "token") (eq (.Values.ui.auth.mode | default "none") "ldap")) .Values.ui.auth.existingSecret }}
+          {{- if and (or (eq (.Values.ui.auth.mode | default "none") "token") (eq (.Values.ui.auth.mode | default "none") "ldap") (eq (.Values.ui.auth.mode | default "none") "oidc")) .Values.ui.auth.existingSecret }}
           env:
             - name: KUBEOCTO_UI_ADMIN_TOKEN
               valueFrom:
@@ -151,6 +188,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.ui.auth.existingSecret }}
                   key: {{ .Values.ui.auth.ldap.bindPasswordKey | default "ldap-bind-password" }}
+                  optional: true
+            - name: KUBEOCTO_UI_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.auth.existingSecret }}
+                  key: {{ .Values.ui.auth.oidc.clientSecretKey | default "oidc-client-secret" }}
                   optional: true
           {{- end }}
           ports:

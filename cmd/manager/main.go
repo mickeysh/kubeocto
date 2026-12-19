@@ -66,6 +66,21 @@ type managerConfig struct {
 	uiLDAPAdminGroups    string
 	uiLDAPOperatorGroups string
 	uiLDAPViewerGroups   string
+	uiOIDCIssuerURL      string
+	uiOIDCClientID       string
+	uiOIDCClientSecret   string
+	uiOIDCRedirectURL    string
+	uiOIDCScopes         string
+	uiOIDCUsernameClaim  string
+	uiOIDCGroupsClaim    string
+	uiOIDCDisplayName    string
+	uiOIDCInsecure       bool
+	uiOIDCAdminUsers     string
+	uiOIDCOperatorUsers  string
+	uiOIDCViewerUsers    string
+	uiOIDCAdminGroups    string
+	uiOIDCOperatorGroups string
+	uiOIDCViewerGroups   string
 	analyticsURL         string
 	defaultS3            artifacts.DefaultS3Options
 }
@@ -76,14 +91,14 @@ func bindManagerFlags(cfg *managerConfig, defaultMode string) {
 	flag.StringVar(&cfg.probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&cfg.uiAddr, "ui-bind-address", ":8090", "The address the embedded Web UI binds to (set '0' to disable).")
 	flag.BoolVar(&cfg.enableLeaderElection, "leader-elect", false, "Enable leader election for controller manager.")
-	flag.StringVar(&cfg.uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy | ldap.")
-	flag.StringVar(&cfg.uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (full read/write) role when --ui-auth-mode=token or ldap.")
-	flag.StringVar(&cfg.uiOperatorToken, "ui-operator-token", os.Getenv("KUBEOCTO_UI_OPERATOR_TOKEN"), "Bearer token granting operator (day-2 ML ops) role when --ui-auth-mode=token or ldap.")
-	flag.StringVar(&cfg.uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only + playground/smoke) role when --ui-auth-mode=token or ldap.")
+	flag.StringVar(&cfg.uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy | ldap | oidc.")
+	flag.StringVar(&cfg.uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (full read/write) role when --ui-auth-mode=token, ldap, or oidc.")
+	flag.StringVar(&cfg.uiOperatorToken, "ui-operator-token", os.Getenv("KUBEOCTO_UI_OPERATOR_TOKEN"), "Bearer token granting operator (day-2 ML ops) role when --ui-auth-mode=token, ldap, or oidc.")
+	flag.StringVar(&cfg.uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only + playground/smoke) role when --ui-auth-mode=token, ldap, or oidc.")
 	flag.StringVar(&cfg.uiProxyUserHeader, "ui-proxy-user-header", envOrDefault("KUBEOCTO_UI_PROXY_USER_HEADER", "X-Forwarded-User"), "HTTP header containing authenticated username when --ui-auth-mode=proxy.")
 	flag.StringVar(&cfg.uiProxyRoleHeader, "ui-proxy-role-header", envOrDefault("KUBEOCTO_UI_PROXY_ROLE_HEADER", "X-Forwarded-Role"), "HTTP header containing role (admin|operator|viewer) when --ui-auth-mode=proxy.")
-	flag.StringVar(&cfg.uiJWTSecret, "ui-jwt-secret", os.Getenv("KUBEOCTO_UI_JWT_SECRET"), "HS256 signing secret for Web UI/API session JWTs when --ui-auth-mode=ldap (auto-generated if empty).")
-	flag.StringVar(&cfg.uiSessionTTL, "ui-session-ttl", envOrDefault("KUBEOCTO_UI_SESSION_TTL", "24h"), "Session JWT duration when --ui-auth-mode=ldap (e.g. 8h, 24h).")
+	flag.StringVar(&cfg.uiJWTSecret, "ui-jwt-secret", os.Getenv("KUBEOCTO_UI_JWT_SECRET"), "HS256 signing secret for Web UI/API session JWTs when --ui-auth-mode=ldap or oidc (auto-generated if empty).")
+	flag.StringVar(&cfg.uiSessionTTL, "ui-session-ttl", envOrDefault("KUBEOCTO_UI_SESSION_TTL", "24h"), "Session JWT duration when --ui-auth-mode=ldap or oidc (e.g. 8h, 24h).")
 	flag.StringVar(&cfg.uiLDAPURL, "ui-ldap-url", os.Getenv("KUBEOCTO_UI_LDAP_URL"), "LDAP/LDAPS server URL (e.g. ldaps://ldap.example.com:636) when --ui-auth-mode=ldap.")
 	flag.BoolVar(&cfg.uiLDAPStartTLS, "ui-ldap-starttls", os.Getenv("KUBEOCTO_UI_LDAP_STARTTLS") == "true", "Upgrade plain ldap:// connection using StartTLS.")
 	flag.BoolVar(&cfg.uiLDAPInsecure, "ui-ldap-insecure", os.Getenv("KUBEOCTO_UI_LDAP_INSECURE") == "true", "Skip TLS certificate verification for LDAPS/StartTLS.")
@@ -101,6 +116,21 @@ func bindManagerFlags(cfg *managerConfig, defaultMode string) {
 	flag.StringVar(&cfg.uiLDAPAdminGroups, "ui-ldap-admin-groups", os.Getenv("KUBEOCTO_UI_LDAP_ADMIN_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the admin role.")
 	flag.StringVar(&cfg.uiLDAPOperatorGroups, "ui-ldap-operator-groups", os.Getenv("KUBEOCTO_UI_LDAP_OPERATOR_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the operator role.")
 	flag.StringVar(&cfg.uiLDAPViewerGroups, "ui-ldap-viewer-groups", os.Getenv("KUBEOCTO_UI_LDAP_VIEWER_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the viewer role (use '*' for any authenticated LDAP user).")
+	flag.StringVar(&cfg.uiOIDCIssuerURL, "ui-oidc-issuer-url", os.Getenv("KUBEOCTO_UI_OIDC_ISSUER_URL"), "OIDC issuer URL (e.g. https://idp.example.com/realms/myrealm) when --ui-auth-mode=oidc.")
+	flag.StringVar(&cfg.uiOIDCClientID, "ui-oidc-client-id", os.Getenv("KUBEOCTO_UI_OIDC_CLIENT_ID"), "OIDC client ID when --ui-auth-mode=oidc.")
+	flag.StringVar(&cfg.uiOIDCClientSecret, "ui-oidc-client-secret", os.Getenv("KUBEOCTO_UI_OIDC_CLIENT_SECRET"), "Optional OIDC client secret when --ui-auth-mode=oidc (omit for public PKCE clients).")
+	flag.StringVar(&cfg.uiOIDCRedirectURL, "ui-oidc-redirect-url", os.Getenv("KUBEOCTO_UI_OIDC_REDIRECT_URL"), "Optional OIDC redirect URI (defaults to <request-origin>/api/v1/auth/oidc/callback).")
+	flag.StringVar(&cfg.uiOIDCScopes, "ui-oidc-scopes", envOrDefault("KUBEOCTO_UI_OIDC_SCOPES", "openid,profile,email"), "Comma-separated OIDC scopes requested during login.")
+	flag.StringVar(&cfg.uiOIDCUsernameClaim, "ui-oidc-username-claim", envOrDefault("KUBEOCTO_UI_OIDC_USERNAME_CLAIM", "preferred_username"), "OIDC ID token / UserInfo claim used as username.")
+	flag.StringVar(&cfg.uiOIDCGroupsClaim, "ui-oidc-groups-claim", envOrDefault("KUBEOCTO_UI_OIDC_GROUPS_CLAIM", "groups"), "OIDC ID token / UserInfo claim containing group memberships (supports dot paths like realm_access.roles).")
+	flag.StringVar(&cfg.uiOIDCDisplayName, "ui-oidc-display-name", envOrDefault("KUBEOCTO_UI_OIDC_DISPLAY_NAME", "SSO"), "Display name for the OIDC provider shown on the sign-in button (e.g. Keycloak).")
+	flag.BoolVar(&cfg.uiOIDCInsecure, "ui-oidc-insecure", os.Getenv("KUBEOCTO_UI_OIDC_INSECURE") == "true", "Skip TLS certificate verification when contacting the OIDC provider.")
+	flag.StringVar(&cfg.uiOIDCAdminUsers, "ui-oidc-admin-users", os.Getenv("KUBEOCTO_UI_OIDC_ADMIN_USERS"), "Comma-separated OIDC usernames or email addresses granted the admin role.")
+	flag.StringVar(&cfg.uiOIDCOperatorUsers, "ui-oidc-operator-users", os.Getenv("KUBEOCTO_UI_OIDC_OPERATOR_USERS"), "Comma-separated OIDC usernames or email addresses granted the operator role.")
+	flag.StringVar(&cfg.uiOIDCViewerUsers, "ui-oidc-viewer-users", os.Getenv("KUBEOCTO_UI_OIDC_VIEWER_USERS"), "Comma-separated OIDC usernames or email addresses granted the viewer role.")
+	flag.StringVar(&cfg.uiOIDCAdminGroups, "ui-oidc-admin-groups", os.Getenv("KUBEOCTO_UI_OIDC_ADMIN_GROUPS"), "Comma-separated OIDC group names granted the admin role.")
+	flag.StringVar(&cfg.uiOIDCOperatorGroups, "ui-oidc-operator-groups", os.Getenv("KUBEOCTO_UI_OIDC_OPERATOR_GROUPS"), "Comma-separated OIDC group names granted the operator role.")
+	flag.StringVar(&cfg.uiOIDCViewerGroups, "ui-oidc-viewer-groups", os.Getenv("KUBEOCTO_UI_OIDC_VIEWER_GROUPS"), "Comma-separated OIDC group names granted the viewer role (use '*' for any authenticated OIDC user).")
 	flag.StringVar(&cfg.defaultS3.SecretName, "default-s3-secret", os.Getenv("KUBEOCTO_DEFAULT_S3_SECRET"), "Optional default COSI BucketInfo or S3 credentials Secret name for benchmark report uploads.")
 	flag.StringVar(&cfg.defaultS3.SecretNamespace, "default-s3-secret-namespace", envOrDefault("KUBEOCTO_DEFAULT_S3_SECRET_NAMESPACE", envOrDefault("POD_NAMESPACE", "kubeocto-system")), "Namespace containing --default-s3-secret.")
 	flag.StringVar(&cfg.defaultS3.Endpoint, "default-s3-endpoint", os.Getenv("KUBEOCTO_DEFAULT_S3_ENDPOINT"), "Optional default S3 endpoint URL (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
@@ -158,6 +188,15 @@ func buildUIServer(cfg *managerConfig, mgr ctrl.Manager, kubeClient kubernetes.I
 				ViewerUsers: ui.SplitCSV(cfg.uiLDAPViewerUsers), AdminGroups: ui.SplitCSV(cfg.uiLDAPAdminGroups),
 				OperatorGroups: ui.SplitCSV(cfg.uiLDAPOperatorGroups), ViewerGroups: ui.SplitCSV(cfg.uiLDAPViewerGroups),
 			},
+			OIDC: ui.OIDCConfig{
+				IssuerURL: cfg.uiOIDCIssuerURL, ClientID: cfg.uiOIDCClientID, ClientSecret: cfg.uiOIDCClientSecret,
+				RedirectURL: cfg.uiOIDCRedirectURL, Scopes: ui.SplitCSV(cfg.uiOIDCScopes),
+				UsernameClaim: cfg.uiOIDCUsernameClaim, GroupsClaim: cfg.uiOIDCGroupsClaim,
+				DisplayName: cfg.uiOIDCDisplayName, InsecureSkipVerify: cfg.uiOIDCInsecure,
+				AdminUsers: ui.SplitCSV(cfg.uiOIDCAdminUsers), OperatorUsers: ui.SplitCSV(cfg.uiOIDCOperatorUsers),
+				ViewerUsers: ui.SplitCSV(cfg.uiOIDCViewerUsers), AdminGroups: ui.SplitCSV(cfg.uiOIDCAdminGroups),
+				OperatorGroups: ui.SplitCSV(cfg.uiOIDCOperatorGroups), ViewerGroups: ui.SplitCSV(cfg.uiOIDCViewerGroups),
+			},
 		},
 	}
 }
@@ -188,8 +227,9 @@ func setupManagerRunnables(mgr ctrl.Manager, cfg *managerConfig, kubeClient *kub
 		return err
 	}
 	if runAPI {
-		if strings.EqualFold(strings.TrimSpace(cfg.uiAuthMode), "ldap") && strings.TrimSpace(cfg.uiJWTSecret) == "" {
-			ctrl.Log.WithName("setup").Info("WARNING: --ui-jwt-secret is empty in ldap mode; generating ephemeral signing key (sessions will reset on pod restart)")
+		authMode := strings.ToLower(strings.TrimSpace(cfg.uiAuthMode))
+		if (authMode == "ldap" || authMode == "oidc") && strings.TrimSpace(cfg.uiJWTSecret) == "" {
+			ctrl.Log.WithName("setup").Info("WARNING: --ui-jwt-secret is empty in " + authMode + " mode; generating ephemeral signing key (sessions will reset on pod restart)")
 		}
 		if err := mgr.Add(buildUIServer(cfg, mgr, kubeClient, telemetryCollector)); err != nil {
 			return err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -13,7 +14,7 @@ const sessionCookieName = "kubeocto_session"
 
 // AuthConfig configures optional Web UI / REST API authentication and 3-tier RBAC (viewer | operator | admin).
 type AuthConfig struct {
-	Mode            string // none | token | proxy | ldap
+	Mode            string // none | token | proxy | ldap | oidc
 	AdminToken      string
 	OperatorToken   string
 	ViewerToken     string
@@ -22,6 +23,7 @@ type AuthConfig struct {
 	JWTSecret       string
 	SessionTTL      time.Duration
 	LDAP            LDAPConfig
+	OIDC            OIDCConfig
 }
 
 type authIdentity struct {
@@ -30,12 +32,13 @@ type authIdentity struct {
 	Role          string   `json:"role"` // admin | operator | viewer | anonymous
 	Groups        []string `json:"groups,omitempty"`
 	Authenticated bool     `json:"authenticated"`
+	ProviderName  string   `json:"providerName,omitempty"`
 }
 
 func (s *Server) normalizedAuthMode() string {
 	m := strings.ToLower(strings.TrimSpace(s.Auth.Mode))
 	switch m {
-	case "token", "proxy", "ldap":
+	case "token", "proxy", "ldap", "oidc":
 		return m
 	default:
 		return "none"
@@ -137,7 +140,14 @@ func (s *Server) resolveIdentity(r *http.Request) authIdentity {
 		return authIdentity{Mode: "token", Role: "anonymous", Authenticated: false}
 	}
 
-	if mode == "ldap" {
+	if mode == "ldap" || mode == "oidc" {
+		providerName := ""
+		if mode == "oidc" {
+			providerName = strings.TrimSpace(s.Auth.OIDC.DisplayName)
+			if providerName == "" {
+				providerName = "SSO"
+			}
+		}
 		// 1. Prefer HttpOnly session cookie, then Bearer / header / query token.
 		var candidates []string
 		if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
@@ -152,20 +162,22 @@ func (s *Server) resolveIdentity(r *http.Request) authIdentity {
 				role := normalizeRole(claims.Role)
 				if roleRank(role) > 0 {
 					return authIdentity{
-						Mode:          "ldap",
+						Mode:          mode,
 						User:          claims.Sub,
 						Role:          role,
 						Groups:        claims.Groups,
 						Authenticated: true,
+						ProviderName:  providerName,
 					}
 				}
 			}
-			// Optional static service tokens also work in ldap mode for automation / MCP.
-			if id, ok := s.matchStaticToken(tok, "ldap"); ok {
+			// Optional static service tokens also work in ldap/oidc modes for automation / MCP.
+			if id, ok := s.matchStaticToken(tok, mode); ok {
+				id.ProviderName = providerName
 				return id
 			}
 		}
-		return authIdentity{Mode: "ldap", Role: "anonymous", Authenticated: false}
+		return authIdentity{Mode: mode, Role: "anonymous", Authenticated: false, ProviderName: providerName}
 	}
 
 	// proxy mode
@@ -249,7 +261,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			r.URL.Path == "/api/v1/health" ||
 			r.URL.Path == "/api/v1/auth/me" ||
 			r.URL.Path == "/api/v1/auth/login" ||
-			r.URL.Path == "/api/v1/auth/logout" {
+			r.URL.Path == "/api/v1/auth/logout" ||
+			r.URL.Path == "/api/v1/auth/oidc/login" ||
+			r.URL.Path == "/api/v1/auth/oidc/callback" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -364,5 +378,19 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		Secure:   isHTTPS,
 		SameSite: http.SameSiteLaxMode,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	resp := map[string]any{"ok": true}
+	if s.normalizedAuthMode() == "oidc" {
+		if disc, err := s.oidcClient().getDiscovery(r.Context()); err == nil && strings.TrimSpace(disc.EndSessionEndpoint) != "" {
+			if endURL, err := url.Parse(disc.EndSessionEndpoint); err == nil {
+				q := endURL.Query()
+				if cid := strings.TrimSpace(s.Auth.OIDC.ClientID); cid != "" {
+					q.Set("client_id", cid)
+				}
+				q.Set("post_logout_redirect_uri", requestOrigin(r)+"/")
+				endURL.RawQuery = q.Encode()
+				resp["endSessionURL"] = endURL.String()
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

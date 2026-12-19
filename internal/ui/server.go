@@ -41,6 +41,8 @@ type Server struct {
 
 	jwtKeyOnce sync.Once
 	jwtKey     []byte
+	oidcOnce   sync.Once
+	oidc       *oidcClient
 }
 
 // NeedLeaderElection returns false so the UI stays reachable on every replica.
@@ -89,6 +91,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
+	mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
 	mux.HandleFunc("GET /api/v1/support-bundle", s.handleSupportBundle)
 	mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
 	mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)
