@@ -1484,13 +1484,15 @@
       const unmanaged = state.servers.reduce((n, s) => n + (s.status?.unmanagedModels?.length || 0), 0);
       const readyMdls = state.models.filter(m => m.status?.ready).length;
       const loadedMdls = state.models.filter(m => m.status?.phase === "Loaded").length;
-      const smokePassed = state.models.filter(m => m.status?.smokeStatus === "Passed").length;
-      const smokeTotal = state.models.filter(m => m.spec?.smokeTest).length;
+      const smokeEligible = state.models.filter(m => m.spec?.smokeTest && (m.status?.smokeStatus || (m.status?.phase !== "OnDemand" && m.status?.phase !== "Unloaded")));
+      const smokePassed = smokeEligible.filter(m => m.status?.smokeStatus === "Passed").length;
+      const smokeTotal = smokeEligible.length;
+      const smokeIdle = state.models.filter(m => m.spec?.smokeTest && !m.status?.smokeStatus && (m.status?.phase === "OnDemand" || m.status?.phase === "Unloaded")).length;
 
       $("kpiStrip").innerHTML = [
         { l: "Servers Online", v: `${readySrvs} / ${state.servers.length}`, s: `${state.servers.filter(s=>s.spec?.type==="omlx").length} oMLX · ${state.servers.filter(s=>s.spec?.type==="kubernetes").length} K8s GPU`, c: "var(--teal)" },
         { l: "Models Ready", v: `${readyMdls} / ${state.models.length}`, s: `${loadedMdls} Loaded · ${state.models.filter(m=>m.status?.phase==="OnDemand").length} On-Demand`, c: "var(--success)" },
-        { l: "Smoke Tests", v: `${smokePassed} / ${smokeTotal}`, s: "Auto-rollback armed", c: "var(--orange)" },
+        { l: "Smoke Tests", v: `${smokePassed} / ${smokeTotal}`, s: smokeIdle ? `Auto-rollback armed · ${smokeIdle} on-demand` : "Auto-rollback armed", c: "var(--orange)" },
         { l: "Unmanaged Models", v: `${unmanaged}`, s: unmanaged ? "Adoptable in Servers tab" : `ns: ${state.ns}`, c: unmanaged ? "var(--orange)" : "var(--teal)" },
       ].map(k => `<div class="card kpi"><div class="kpi-bar" style="background:${k.c};"></div><div class="kpi-label">${esc(k.l)}</div><div class="kpi-val mono">${esc(k.v)}</div><div class="kpi-sub">${esc(k.s)}</div></div>`).join("");
 

@@ -35,8 +35,10 @@
     const readySrvs = st.servers.filter(s => s.status?.ready || s.status?.phase === "Connected" || s.status?.phase === "Ready").length;
     const readyMdls = st.models.filter(m => m.status?.ready || m.status?.phase === "Ready" || m.status?.phase === "Loaded").length;
     const loadedMdls = st.models.filter(m => m.status?.loaded || m.status?.phase === "Loaded" || m.status?.phase === "Ready").length;
-    const smokePassed = st.models.filter(m => m.status?.smokeStatus === "Passed").length;
-    const smokeTotal = st.models.filter(m => m.spec?.smokeTest).length;
+    const smokeEligible = st.models.filter(m => m.spec?.smokeTest && (m.status?.smokeStatus || (m.status?.phase !== "OnDemand" && m.status?.phase !== "Unloaded")));
+    const smokePassed = smokeEligible.filter(m => m.status?.smokeStatus === "Passed").length;
+    const smokeTotal = smokeEligible.length;
+    const smokeIdle = st.models.filter(m => m.spec?.smokeTest && !m.status?.smokeStatus && (m.status?.phase === "OnDemand" || m.status?.phase === "Unloaded")).length;
     const runningOpts = opts.filter(o => o.status?.phase === "Running");
     const runningBenches = st.benchmarks.filter(b => b.status?.phase === "Running");
     const runningJobs = (st.jobs || []).filter(j => j.phase === "Running" || j.status === "Running");
@@ -51,9 +53,10 @@
       activeSub = `${b0.spec?.modelRef || b0.metadata.name} (${b0.status?.progress || 0}%)`;
     }
 
-    const s3Sub = cachedArtifactCfg?.configured
+    const s3BaseSub = cachedArtifactCfg?.configured
       ? `${cachedArtifactCfg.mode === "cosi" ? "COSI S3" : "S3"} auto-upload active`
       : "Auto-rollback armed";
+    const s3Sub = smokeIdle ? `${s3BaseSub} · ${smokeIdle} on-demand` : s3BaseSub;
     const omlxCount = st.servers.filter(s => s.spec?.type === "omlx").length;
     const k8sCount = st.servers.filter(s => s.spec?.type === "kubernetes").length;
     const onDemandCount = st.models.filter(m => m.status?.phase === "OnDemand").length;
