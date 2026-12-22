@@ -405,6 +405,14 @@ func (r *ModelReconciler) buildInferenceServiceSpec(ctx context.Context, model *
 	}
 
 	applyUnifiedServerScheduling(&podSpec, model.Name, servers)
+	// LLMInferenceService uses ClusterIP pod networking + InferencePool/EPP by design;
+	// do not auto-inherit ModelServer.defaultHostNetwork unless explicitly set on PredictorTemplate.
+	if ks.PredictorTemplate == nil || !ks.PredictorTemplate.Spec.HostNetwork {
+		podSpec.HostNetwork = false
+		if podSpec.DNSPolicy == corev1.DNSClusterFirstWithHostNet {
+			podSpec.DNSPolicy = corev1.DNSClusterFirst
+		}
+	}
 	ensureKServeMemoryLimits(&podSpec)
 
 	// Merge typed PodSpec fields into unstructured predictor map.
@@ -502,6 +510,14 @@ func (r *ModelReconciler) buildLLMInferenceServiceSpec(ctx context.Context, mode
 		}
 	}
 	applyUnifiedServerScheduling(&podSpec, model.Name, servers)
+	// LLMInferenceService uses ClusterIP pod networking + InferencePool/EPP by design;
+	// do not auto-inherit ModelServer.defaultHostNetwork unless explicitly set on PredictorTemplate.
+	if ks.PredictorTemplate == nil || !ks.PredictorTemplate.Spec.HostNetwork {
+		podSpec.HostNetwork = false
+		if podSpec.DNSPolicy == corev1.DNSClusterFirstWithHostNet {
+			podSpec.DNSPolicy = corev1.DNSClusterFirst
+		}
+	}
 	ensureKServeMemoryLimits(&podSpec)
 
 	spec := map[string]any{
