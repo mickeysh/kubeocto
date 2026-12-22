@@ -6,7 +6,7 @@
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.9 \
+  --version 0.4.0 \
   --namespace kubeocto-system \
   --create-namespace
 ```
@@ -38,7 +38,7 @@ helm upgrade --install kubeocto ./charts/kubeocto \
 | `ui.enabled` | `true` | Enable the embedded Web UI & REST API server (`--ui-bind-address=:8090`) |
 | `ui.port` | `8090` | Port for the embedded Web UI `Service` (`kubeocto-ui`) |
 | `ui.auth.mode` | `none` | Optional UI/API auth & 3-tier RBAC (`viewer` / `operator` / `admin`): `none`, `token` (Bearer tokens from `ui.auth.existingSecret`), `proxy` (`X-Forwarded-User` / `X-Forwarded-Role`), `ldap` (LDAPS/AD direct UPN or service bind with HS256 JWT sessions, `v0.3.7`), or `oidc` (pure-stdlib OIDC / Keycloak Auth Code + PKCE `S256`, JWKS rotation, group RBAC & RP-initiated logout, `v0.3.9`) |
-| `mcp.enabled` | `false` | Enable the embedded cluster-internal Streamable HTTP `/mcp` server (`--mcp-bind-address=:8095`, 12 tools, `v0.3.9`) on a dedicated port not exposed on external UI `HTTPRoute`s |
+| `mcp.enabled` | `false` | Enable the embedded cluster-internal Streamable HTTP `/mcp` server (`--mcp-bind-address=:8095`, 14 tools including KServe status/runtimes, `v0.3.9` / `v0.4.0`) on a dedicated port not exposed on external UI `HTTPRoute`s |
 | `mcp.port` | `8095` | Port for the embedded Streamable HTTP `/mcp` endpoint on `Service/kubeocto-ui` |
 | `artifacts.cosi.enabled` | `false` | Provision a Kubernetes COSI `BucketClaim` + `BucketAccess` (`objectstorage.k8s.io/v1alpha1`) for automatic JSON + HTML benchmark report offload (`v0.3.5`) |
 | `artifacts.s3.enabled` | `false` | Configure a static S3-compatible default bucket (`endpoint`, `bucket`, `prefix`, `existingSecret`, `autoUpload`) for benchmark report offload (`v0.3.5`) |
@@ -133,11 +133,11 @@ KubeOcto communicates with oMLX over standard HTTP — no agent or `kubeconfig` 
 
 ```bash
 # Build for amd64 (default) or arm64
-make docker-build IMG=registry.example.com/kubeocto:v0.3.9 PLATFORM=linux/amd64
-docker push registry.example.com/kubeocto:v0.3.9
+make docker-build IMG=registry.example.com/kubeocto:v0.4.0 PLATFORM=linux/amd64
+docker push registry.example.com/kubeocto:v0.4.0
 
 # Optional DuckDB Analytics Sidecar (when analytics.enabled=true)
-docker buildx build --platform linux/amd64 --push -t registry.example.com/kubeocto-analytics:v0.3.9 ./analytics
+docker buildx build --platform linux/amd64 --push -t registry.example.com/kubeocto-analytics:v0.4.0 ./analytics
 ```
 
 ---
@@ -147,6 +147,7 @@ docker buildx build --platform linux/amd64 --push -t registry.example.com/kubeoc
 The controller runs as non-root (`65532:65532`) on `gcr.io/distroless/static:nonroot` with `readOnlyRootFilesystem: true` and all Linux capabilities dropped. Its ClusterRole grants:
 - `kubeocto.io`: `modelservers`, `models`, `models/scale`, `modelcaches`, `modelbenchmarks`, `modeloptimizations`, `modelendpoints` (+ `/status`, `/finalizers`)
 - `gateway.networking.k8s.io`: `httproutes` (optional, for `ModelEndpoint` Gateway API adapter)
+- `serving.kserve.io`: `inferenceservices`, `llminferenceservices`, `servingruntimes`, `clusterservingruntimes`, `localmodelcaches`, `localmodelnodegroups`, `localmodelnodes` (optional, for `v0.4.0` KServe integration)
 - `apps`: `deployments`, `replicasets`
 - `""` (core):
   - `nodes`, `secrets` (read-only; UI exposes only Secret names and keys, never values)
@@ -167,9 +168,12 @@ kubeocto export -f my-model.yaml -o my-model-k8s.yaml
 # Export multiple Models (repeatable -f or an entire directory) with deduplicated PVCs
 kubeocto export -f ./models-dir/ --portable --namespace inference-prod -o all-models-k8s.yaml
 
+# Export as standalone KServe InferenceService / LLMInferenceService YAML (v0.4.0)
+kubeocto export -f my-model.yaml --format kserve -o my-model-isvc.yaml
+
 # Pipe directly into kubectl apply on another cluster
 kubeocto export -f my-model.yaml --portable | kubectl apply -f -
 ```
 
-- **Flags:** `-f <path|dir|->` (repeatable input file/directory or stdin), `-o <path>` (output file, defaults to stdout), `--portable` (strip node pinning), `--namespace <ns>` (override namespace), `--no-pvc`, `--no-service`, `--no-kv-pvc`.
+- **Flags:** `-f <path|dir|->` (repeatable input file/directory or stdin), `-o <path>` (output file, defaults to stdout), `--format <k8s|kserve>` (default `k8s`), `--portable` (strip node pinning), `--namespace <ns>` (override namespace), `--no-pvc`, `--no-service`, `--no-kv-pvc`.
 - **Web UI & REST API:** Available in the Models table multi-select action bar (**Start / Stop / Export K8s**), in each Model Inspector's **Edit YAML** tab (**Standalone K8s (PVC + Deploy + Svc)** toggle), via `GET /api/v1/models/export-k8s`, `GET /api/v1/models/{ns}/{name}/export-k8s`, and `POST /api/v1/models/export-k8s`, and via the `export_model_k8s` tool in `kubeocto-mcp`.

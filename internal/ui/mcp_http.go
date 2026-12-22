@@ -18,7 +18,7 @@ import (
 
 const (
 	mcpServerName    = "kubeocto-mcp"
-	mcpServerVersion = "0.3.9"
+	mcpServerVersion = "0.4.0"
 )
 
 // MCPServer serves KubeOcto's Streamable HTTP Model Context Protocol endpoint (/mcp)

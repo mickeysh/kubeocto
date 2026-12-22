@@ -175,7 +175,7 @@ func buildUIServer(cfg *managerConfig, mgr ctrl.Manager, kubeClient kubernetes.I
 		parsedTTL = 24 * time.Hour
 	}
 	return &ui.Server{
-		Addr: cfg.uiAddr, Version: "v0.3.9", Client: mgr.GetClient(), KubeClient: kubeClient,
+		Addr: cfg.uiAddr, Version: "v0.4.0", Client: mgr.GetClient(), KubeClient: kubeClient,
 		Telemetry: telemetryCollector, DefaultS3: cfg.defaultS3, AnalyticsURL: cfg.analyticsURL,
 		Auth: ui.AuthConfig{
 			Mode: cfg.uiAuthMode, AdminToken: cfg.uiAdminToken, OperatorToken: cfg.uiOperatorToken,

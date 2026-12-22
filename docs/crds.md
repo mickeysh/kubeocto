@@ -40,6 +40,7 @@ Declares a model managed on one or more `ModelServer`s.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `spec.backend` | `kubernetes` \| `kserve` | No | Kubernetes workload backend (`v0.4.0`): `kubernetes` (default native unified Deployment) or `kserve` (`InferenceService` / `LLMInferenceService`) |
 | `spec.engine` | string | No | Engine driver (`omlx`, `vllm`, `sglang`, `tensorfold`, `nim`, `container`) |
 | `spec.modelId` | string | Yes | Served model ID (oMLX model ID or OpenAI `/v1` model ID) |
 | `spec.serverRef` | string | One of `serverRef`/`serverRefs` | Single target `ModelServer` name |
@@ -91,7 +92,8 @@ Used with `spec.engine: tensorfold` on either a Kubernetes GPU/Thor `ModelServer
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `deploymentNames` | `map[string]string` | `<model>-<server>` | Per-`ModelServer` override for the generated Deployment name |
+| `placementMode` | `unified` \| `per-server` | `unified` (`v0.4.0`) | `unified` creates 1 multi-replica Deployment across selected `serverRefs` (`nodeAffinity` + `podAntiAffinity`); `per-server` creates 1 Deployment per server (auto-preserved for existing `v0.3.x` Deployments) |
+| `deploymentNames` | `map[string]string` | `<model>` or `<model>-<server>` | Per-`ModelServer` override for the generated Deployment name (forces `per-server` mode) |
 | `deploymentMetadata` | `{labels, annotations}` | nil | Stamped onto managed Deployments without restarting pods |
 | `strategy` | `DeploymentStrategy` | `Recreate` | Deployment rollout strategy |
 | `template` | `PodTemplateSpec` | Required | Standard Kubernetes Pod template; KubeOcto injects `kubernetes.io/hostname`, `app=<deployment>`, and `kubeocto.io/model=<model>` |
@@ -105,6 +107,21 @@ If a `Deployment` with the target name already exists and lacks the `kubeocto.io
 3. Runs any configured `smokeTest` to validate the live instance.
 
 Any subsequent edit to `spec.kubernetes.template` changes the hash and triggers a normal rollout + smoke test + automatic rollback if unhealthy. Removing a server from `spec.serverRefs` automatically deletes its orphaned KubeOcto-managed Deployment.
+
+### KServe Driver (`spec.kserve`, `v0.4.0`)
+
+Used when `spec.backend: kserve` on Kubernetes `ModelServer`s. Uses unstructured dynamic client calls (`serving.kserve.io`) with zero KServe Go module dependencies and graceful degradation when KServe CRDs are not installed.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kind` | `InferenceService` \| `LLMInferenceService` | `InferenceService` | Reconciles `serving.kserve.io/v1beta1 InferenceService` or `v1alpha2`/`v1alpha1 LLMInferenceService` (`llm-d` + `InferencePool`) |
+| `runtime` | string | `""` | Optional `ClusterServingRuntime` / `ServingRuntime` name (e.g., `thor-vllm`) |
+| `storageUri` | string | `""` | Optional model URI (`hf://`, `pvc://`, `s3://`; auto-derived from `spec.cacheRef` when omitted) |
+| `deploymentMode` | string | `Standard` | KServe deployment mode annotation (`Standard` / RawDeployment or `Serverless`) |
+| `minReplicas` / `maxReplicas` | `*int32` | `len(serverRefs)` | KServe autoscaling bounds (`0` when `state: unloaded`) |
+| `llm` | `{gatewayName, gatewayNamespace, inferencePoolName, enableRouter}` | nil | Optional `LLMInferenceService` Gateway API + `llm-d` EPP router settings |
+| `adoptExisting` | `{name, observeOnly}` | nil | Attach in observe-only mode to an externally/GitOps-managed KServe CR without mutating its spec |
+| `predictorTemplate` | `PodTemplateSpec` | nil | Optional custom container/pod overrides (auto-enforces `limits.memory >= requests.memory` for KServe webhook compatibility) |
 
 ### Declarative Smoke Tests & Auto-Rollback (`spec.smokeTest`)
 
@@ -180,6 +197,8 @@ Allocates or adopts a PersistentVolumeClaim (`kubectl get mcache`) for caching H
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `spec.backend` | `pvc` \| `kserve-localmodelcache` | No | Storage backend (`v0.4.0`): `pvc` (default) or `kserve-localmodelcache` (reconciles KServe `LocalModelCache` CRs for node-local NVMe pre-caching) |
+| `spec.kserveLocalModel` | `{sourceModelUri, modelSize, nodeGroups}` | When `backend: kserve-localmodelcache` | KServe `LocalModelCache` spec; surfaces per-node download copy readiness (`available/total`) in `status` |
 | `spec.storage.size` | quantity string | Conditional | PVC size to allocate (e.g., `200Gi`, `500Gi`); required unless `existingPVC` is set |
 | `spec.storage.storageClassName` | string | No | Kubernetes `StorageClass` name (uses cluster default when omitted) |
 | `spec.storage.accessModes` | `[]string` | No | PVC access modes (default: `["ReadWriteMany"]`; use `ReadWriteOnce` for single-node NVMe) |
