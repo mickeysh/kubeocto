@@ -104,7 +104,7 @@ func (r *ModelReconciler) reconcileKServeModel(ctx context.Context, model *v1alp
 						"app.kubernetes.io/managed-by": "kubeocto",
 						"kubeocto.io/model":            model.Name,
 					},
-					"annotations": buildKServeAnnotations(ks, model.Name, specHash, desiredReplicas == 0),
+					"annotations": buildKServeAnnotations(ks, model.Name, desiredReplicas == 0),
 				},
 				"spec": desiredSpec,
 			},
@@ -117,6 +117,10 @@ func (r *ModelReconciler) reconcileKServeModel(ctx context.Context, model *v1alp
 			}
 			return r.setError(ctx, model, "CreateKServeFailed", cErr.Error(), requeue)
 		}
+		r.setModelAnnotation(ctx, model, map[string]string{
+			annSpecHash:         specHash,
+			annRolloutStartedAt: time.Now().UTC().Format(time.RFC3339),
+		}, []string{annSmokePassedHash, annRolledBackHash})
 		return r.finishKServeStatus(ctx, model, servers, origStatus, objName, "Starting", false, false, "", "", fmt.Sprintf("%s created", gvk.Kind), desiredReplicas, specHash, requeue)
 	}
 	if err != nil {
@@ -126,39 +130,52 @@ func (r *ModelReconciler) reconcileKServeModel(ctx context.Context, model *v1alp
 		return r.setError(ctx, model, "GetKServeFailed", err.Error(), requeue)
 	}
 
-	// Sync existing KServe CR if specHash or stop state changed.
-	anns := existing.GetAnnotations()
-	if anns == nil {
-		anns = map[string]string{}
+	// Track specHash / rollback / smoke state on Model.Annotations (NOT on InferenceService.Annotations,
+	// because KServe propagates InferenceService annotations to Deployment pod template annotations and
+	// would trigger an unnecessary RollingUpdate after smoke tests pass).
+	mAnns := model.GetAnnotations()
+	if mAnns == nil {
+		mAnns = map[string]string{}
 	}
-	if anns[annRolledBackHash] == specHash && desiredReplicas > 0 {
+	if mAnns[annRolledBackHash] == specHash && desiredReplicas > 0 {
 		msg := fmt.Sprintf("rolled back KServe %s/%s to last known good spec", gvk.Kind, objName)
 		return r.finishKServeStatus(ctx, model, servers, origStatus, objName, "RolledBack", false, false, "Failed", "", msg, desiredReplicas, specHash, requeue)
 	}
 
+	existingAnns := existing.GetAnnotations()
+	if existingAnns == nil {
+		existingAnns = map[string]string{}
+	}
 	desiredStop := "false"
 	if desiredReplicas == 0 {
 		desiredStop = "true"
 	}
-	if anns[annSpecHash] != specHash || anns[kserve.AnnotationStop] != desiredStop {
-		anns[annManagedBy] = "kubeocto"
-		anns[annModelOwner] = model.Name
-		anns[annSpecHash] = specHash
-		anns[annRolloutStartedAt] = time.Now().UTC().Format(time.RFC3339)
-		anns[kserve.AnnotationStop] = desiredStop
+	if mAnns[annSpecHash] != specHash || existingAnns[kserve.AnnotationStop] != desiredStop {
+		existingAnns[annManagedBy] = "kubeocto"
+		existingAnns[annModelOwner] = model.Name
+		existingAnns[kserve.AnnotationStop] = desiredStop
 		if dm := strings.TrimSpace(ks.DeploymentMode); dm != "" {
-			anns[kserve.AnnotationDeploymentMode] = dm
-		} else if anns[kserve.AnnotationDeploymentMode] == "" {
-			anns[kserve.AnnotationDeploymentMode] = "Standard"
+			existingAnns[kserve.AnnotationDeploymentMode] = dm
+		} else if existingAnns[kserve.AnnotationDeploymentMode] == "" {
+			existingAnns[kserve.AnnotationDeploymentMode] = "Standard"
 		}
-		delete(anns, annSmokePassedHash)
-		delete(anns, annRolledBackHash)
-		existing.SetAnnotations(anns)
+		// Clean up any legacy KubeOcto tracking annotations that could cause KServe pod template churn.
+		delete(existingAnns, annSpecHash)
+		delete(existingAnns, annRolloutStartedAt)
+		delete(existingAnns, annSmokePassedHash)
+		delete(existingAnns, annLastGoodKServeSpec)
+		delete(existingAnns, annLastGoodSpecHash)
+		delete(existingAnns, annRolledBackHash)
+		existing.SetAnnotations(existingAnns)
 		existing.Object["spec"] = desiredSpec
 		logger.Info("updating KServe resource for Model", "model", model.Name, "kind", gvk.Kind, "name", objName, "specHash", specHash)
 		if uErr := r.Update(ctx, existing); uErr != nil {
 			return r.setError(ctx, model, "UpdateKServeFailed", uErr.Error(), requeue)
 		}
+		r.setModelAnnotation(ctx, model, map[string]string{
+			annSpecHash:         specHash,
+			annRolloutStartedAt: time.Now().UTC().Format(time.RFC3339),
+		}, []string{annSmokePassedHash, annRolledBackHash})
 		return r.finishKServeStatus(ctx, model, servers, origStatus, objName, "Starting", false, false, "", "", fmt.Sprintf("%s updated; waiting for rollout", gvk.Kind), desiredReplicas, specHash, requeue)
 	}
 
@@ -182,8 +199,9 @@ func (r *ModelReconciler) reconcileKServeModel(ctx context.Context, model *v1alp
 
 	// Ready: run smoke test if configured and not yet passed for this specHash.
 	smokeStatus := ""
+	annUpdates := map[string]string{}
 	if model.Spec.SmokeTest != nil && endpoint != "" {
-		if anns[annSmokePassedHash] == specHash {
+		if mAnns[annSmokePassedHash] == specHash {
 			smokeStatus = "Passed"
 		} else {
 			smokeAuth := ""
@@ -193,16 +211,16 @@ func (r *ModelReconciler) reconcileKServeModel(ctx context.Context, model *v1alp
 			if sErr := smoke.Run(ctx, endpoint, model.Spec.ModelID, smokeAuth, model.Spec.SmokeTest); sErr != nil {
 				smokeStatus = "Failed"
 				rollbackEnabled := model.Spec.SmokeTest.RollbackOnFailure == nil || *model.Spec.SmokeTest.RollbackOnFailure
-				if rollbackEnabled && anns[annLastGoodKServeSpec] != "" {
+				if rollbackEnabled && mAnns[annLastGoodKServeSpec] != "" {
 					var prevSpec map[string]any
-					if jErr := json.Unmarshal([]byte(anns[annLastGoodKServeSpec]), &prevSpec); jErr == nil {
+					if jErr := json.Unmarshal([]byte(mAnns[annLastGoodKServeSpec]), &prevSpec); jErr == nil {
 						existing.Object["spec"] = prevSpec
-						anns[annRolledBackHash] = specHash
-						if lastHash := anns[annLastGoodSpecHash]; lastHash != "" {
-							anns[annSpecHash] = lastHash
-						}
-						existing.SetAnnotations(anns)
 						_ = r.Update(ctx, existing)
+						rbSet := map[string]string{annRolledBackHash: specHash}
+						if lastHash := mAnns[annLastGoodSpecHash]; lastHash != "" {
+							rbSet[annSpecHash] = lastHash
+						}
+						r.setModelAnnotation(ctx, model, rbSet, nil)
 						model.Status.RolledBackSpecHash = specHash
 						updateRevisionOutcome(model, specHash, "RolledBack")
 						return r.finishKServeStatus(ctx, model, servers, origStatus, objName, "RolledBack", false, false, "Failed", endpoint, fmt.Sprintf("Smoke test failed (%v); rolled back", sErr), desiredReplicas, specHash, requeue)
@@ -211,18 +229,19 @@ func (r *ModelReconciler) reconcileKServeModel(ctx context.Context, model *v1alp
 				return r.finishKServeStatus(ctx, model, servers, origStatus, objName, "Degraded", false, true, "Failed", endpoint, fmt.Sprintf("Smoke test failed: %v", sErr), desiredReplicas, specHash, requeue)
 			}
 			smokeStatus = "Passed"
-			anns[annSmokePassedHash] = specHash
+			annUpdates[annSmokePassedHash] = specHash
 		}
 	}
 
-	// Record last-known-good KServe spec for rollback protection.
-	if anns[annLastGoodSpecHash] != specHash {
+	// Record last-known-good KServe spec on Model.Annotations (never mutating InferenceService).
+	if mAnns[annLastGoodSpecHash] != specHash {
 		if raw, jErr := json.Marshal(existing.Object["spec"]); jErr == nil {
-			anns[annLastGoodKServeSpec] = string(raw)
-			anns[annLastGoodSpecHash] = specHash
-			existing.SetAnnotations(anns)
-			_ = r.Update(ctx, existing)
+			annUpdates[annLastGoodKServeSpec] = string(raw)
+			annUpdates[annLastGoodSpecHash] = specHash
 		}
+	}
+	if len(annUpdates) > 0 {
+		r.setModelAnnotation(ctx, model, annUpdates, nil)
 	}
 	model.Status.LastGoodSpecHash = specHash
 	model.Status.RolledBackSpecHash = ""
@@ -276,7 +295,29 @@ func resolveKServeReplicas(model *v1alpha1.Model, ks *v1alpha1.KServeModelConfig
 	return int32(serverCount)
 }
 
-func buildKServeAnnotations(ks *v1alpha1.KServeModelConfig, modelName, specHash string, stopped bool) map[string]any {
+func (r *ModelReconciler) setModelAnnotation(ctx context.Context, model *v1alpha1.Model, set map[string]string, del []string) {
+	if model.Annotations == nil {
+		model.Annotations = map[string]string{}
+	}
+	changed := false
+	for k, v := range set {
+		if model.Annotations[k] != v {
+			model.Annotations[k] = v
+			changed = true
+		}
+	}
+	for _, k := range del {
+		if _, ok := model.Annotations[k]; ok {
+			delete(model.Annotations, k)
+			changed = true
+		}
+	}
+	if changed {
+		_ = r.Update(ctx, model)
+	}
+}
+
+func buildKServeAnnotations(ks *v1alpha1.KServeModelConfig, modelName string, stopped bool) map[string]any {
 	dm := strings.TrimSpace(ks.DeploymentMode)
 	if dm == "" {
 		dm = "Standard"
@@ -288,10 +329,26 @@ func buildKServeAnnotations(ks *v1alpha1.KServeModelConfig, modelName, specHash 
 	return map[string]any{
 		annManagedBy:                    "kubeocto",
 		annModelOwner:                   modelName,
-		annSpecHash:                     specHash,
-		annRolloutStartedAt:             time.Now().UTC().Format(time.RFC3339),
 		kserve.AnnotationDeploymentMode: dm,
 		kserve.AnnotationStop:           stopVal,
+	}
+}
+
+// ensureKServeMemoryLimits ensures every container with requests.memory also has limits.memory >= requests.memory,
+// preventing KServe's defaulting webhook from injecting a 2Gi memory limit that fails Deployment validation.
+func ensureKServeMemoryLimits(spec *corev1.PodSpec) {
+	for i := range spec.Containers {
+		reqMem, hasReq := spec.Containers[i].Resources.Requests[corev1.ResourceMemory]
+		if !hasReq || reqMem.IsZero() {
+			continue
+		}
+		if spec.Containers[i].Resources.Limits == nil {
+			spec.Containers[i].Resources.Limits = corev1.ResourceList{}
+		}
+		limMem, hasLim := spec.Containers[i].Resources.Limits[corev1.ResourceMemory]
+		if !hasLim || limMem.Cmp(reqMem) < 0 {
+			spec.Containers[i].Resources.Limits[corev1.ResourceMemory] = reqMem.DeepCopy()
+		}
 	}
 }
 
@@ -348,6 +405,7 @@ func (r *ModelReconciler) buildInferenceServiceSpec(ctx context.Context, model *
 	}
 
 	applyUnifiedServerScheduling(&podSpec, model.Name, servers)
+	ensureKServeMemoryLimits(&podSpec)
 
 	// Merge typed PodSpec fields into unstructured predictor map.
 	if len(podSpec.Containers) > 0 && strings.TrimSpace(ks.Runtime) == "" {
@@ -444,6 +502,7 @@ func (r *ModelReconciler) buildLLMInferenceServiceSpec(ctx context.Context, mode
 		}
 	}
 	applyUnifiedServerScheduling(&podSpec, model.Name, servers)
+	ensureKServeMemoryLimits(&podSpec)
 
 	spec := map[string]any{
 		"replicas": int64(desiredReplicas),

@@ -482,6 +482,31 @@ func ExportModelsStandaloneYAML(
 	if len(models) == 0 {
 		return nil, fmt.Errorf("at least one model is required")
 	}
+	if strings.EqualFold(opts.Format, "kserve") {
+		var docs [][]byte
+		for _, m := range models {
+			if m == nil {
+				continue
+			}
+			var mc *v1alpha1.ModelCache
+			if m.Spec.CacheRef != nil && m.Spec.CacheRef.Name != "" && caches != nil {
+				if c, ok := caches[m.Namespace+"/"+m.Spec.CacheRef.Name]; ok {
+					mc = c
+				} else if c, ok := caches[m.Spec.CacheRef.Name]; ok {
+					mc = c
+				}
+			}
+			b, err := exportModelAsKServeYAML(m, mc, opts)
+			if err != nil {
+				return nil, err
+			}
+			docs = append(docs, bytes.TrimSpace(b))
+		}
+		if len(docs) == 0 {
+			return nil, fmt.Errorf("no models to export")
+		}
+		return append(bytes.Join(docs, []byte("\n---\n")), '\n'), nil
+	}
 	st := &exportState{
 		servers:  servers,
 		caches:   caches,
