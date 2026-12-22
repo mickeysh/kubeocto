@@ -34,9 +34,19 @@ var (
 		Version: "v1alpha1",
 		Kind:    "LLMInferenceService",
 	}
+	LLMInferenceServiceV1Alpha2GVK = schema.GroupVersionKind{
+		Group:   Group,
+		Version: "v1alpha2",
+		Kind:    "LLMInferenceService",
+	}
 	LLMInferenceServiceListGVK = schema.GroupVersionKind{
 		Group:   Group,
 		Version: "v1alpha1",
+		Kind:    "LLMInferenceServiceList",
+	}
+	LLMInferenceServiceV1Alpha2ListGVK = schema.GroupVersionKind{
+		Group:   Group,
+		Version: "v1alpha2",
 		Kind:    "LLMInferenceServiceList",
 	}
 	ClusterServingRuntimeListGVK = schema.GroupVersionKind{
@@ -96,7 +106,7 @@ func DetectCapabilities(c client.Client) Capabilities {
 	}
 	rm := c.RESTMapper()
 	hasISVC := hasGVK(rm, InferenceServiceGVK)
-	hasLLM := hasGVK(rm, LLMInferenceServiceGVK)
+	hasLLM := hasGVK(rm, LLMInferenceServiceV1Alpha2GVK) || hasGVK(rm, LLMInferenceServiceGVK)
 	hasLMC := hasGVK(rm, LocalModelCacheGVK)
 	return Capabilities{
 		Installed:              hasISVC || hasLLM,
@@ -104,6 +114,15 @@ func DetectCapabilities(c client.Client) Capabilities {
 		HasLLMInferenceService: hasLLM,
 		HasLocalModelCache:     hasLMC,
 	}
+}
+
+// ResolveLLMInferenceServiceGVK prefers serving.kserve.io/v1alpha2 (KServe v0.21+) when installed,
+// falling back to v1alpha1 for older KServe clusters or unit tests without a RESTMapper.
+func ResolveLLMInferenceServiceGVK(c client.Client) schema.GroupVersionKind {
+	if c != nil && c.RESTMapper() != nil && hasGVK(c.RESTMapper(), LLMInferenceServiceV1Alpha2GVK) {
+		return LLMInferenceServiceV1Alpha2GVK
+	}
+	return LLMInferenceServiceGVK
 }
 
 func hasGVK(rm meta.RESTMapper, gvk schema.GroupVersionKind) bool {

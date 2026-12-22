@@ -55,7 +55,7 @@ func (r *ModelReconciler) reconcileKServeModel(ctx context.Context, model *v1alp
 	}
 	gvk := kserve.InferenceServiceGVK
 	if kind == v1alpha1.KServeKindLLMInferenceService {
-		gvk = kserve.LLMInferenceServiceGVK
+		gvk = kserve.ResolveLLMInferenceServiceGVK(r.Client)
 	}
 
 	// Resolve optional ModelCache attachment.
@@ -512,9 +512,7 @@ func (r *ModelReconciler) buildLLMInferenceServiceSpec(ctx context.Context, mode
 		},
 	}
 	if rawSpec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&podSpec); err == nil && len(rawSpec) > 0 {
-		spec["template"] = map[string]any{
-			"spec": rawSpec,
-		}
+		spec["template"] = rawSpec
 	}
 	if ks.LLM != nil {
 		router := map[string]any{}
@@ -524,6 +522,7 @@ func (r *ModelReconciler) buildLLMInferenceServiceSpec(ctx context.Context, mode
 				gw["namespace"] = ks.LLM.GatewayNamespace
 			}
 			router["gateway"] = map[string]any{"refs": []any{gw}}
+			router["route"] = map[string]any{"http": map[string]any{}}
 		}
 		if ks.LLM.EnableRouter == nil || *ks.LLM.EnableRouter {
 			router["scheduler"] = map[string]any{}

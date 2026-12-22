@@ -367,11 +367,12 @@ func exportModelAsKServeYAML(model *v1alpha1.Model, mc *v1alpha1.ModelCache, opt
 			}
 			spec["router"] = map[string]any{
 				"gateway":   map[string]any{"refs": []any{gw}},
+				"route":     map[string]any{"http": map[string]any{}},
 				"scheduler": map[string]any{},
 			}
 		}
 		doc = map[string]any{
-			"apiVersion": "serving.kserve.io/v1alpha1",
+			"apiVersion": "serving.kserve.io/v1alpha2",
 			"kind":       "LLMInferenceService",
 			"metadata":   map[string]any{"name": model.Name, "namespace": ns},
 			"spec":       spec,
