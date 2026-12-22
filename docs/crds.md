@@ -12,13 +12,16 @@ Represents an inference host in the fleet.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `spec.type` | `omlx` \| `kubernetes` | Yes | Server driver type |
+| `spec.type` | `omlx` \| `tensorfold` \| `kubernetes` | Yes | Server driver type (`tensorfold` added in `v0.3.9` for agentless remote / Apple Silicon TensorFold hosts) |
 | `spec.syncInterval` | duration string | No | Reconciliation poll interval (default `30s`, minimum `5s`) |
 | `spec.omlx.endpoint` | string | When `type: omlx` | Base HTTP URL of the oMLX server |
 | `spec.omlx.authSecretRef` | `{name, key}` | No | Secret in same namespace holding the oMLX admin/inference API key |
 | `spec.omlx.hfTokenSecretRef` | `{name, key}` | No | Optional Secret holding a HuggingFace token for gated repos |
 | `spec.omlx.discoverModels` | bool | No | Report models on the server without a matching `Model` CR in `status.unmanagedModels` |
 | `spec.omlx.globalSettings` | object | No | Arbitrary `/admin/api/global-settings` fields applied when `metadata.generation` changes |
+| `spec.tensorfold.endpoint` | string | When `type: tensorfold` | Base HTTP URL of the remote TensorFold server (e.g., `http://mac-studio:8080`) |
+| `spec.tensorfold.authSecretRef` | `{name, key}` | No | Optional Secret in same namespace holding a Bearer token for TensorFold |
+| `spec.tensorfold.discoverModels` | bool | No | Report models served on `/v1/models` without a matching `Model` CR in `status.unmanagedModels` |
 | `spec.kubernetes.nodeName` | string | When `type: kubernetes` | Kubernetes Node name (`kubernetes.io/hostname`) |
 | `spec.kubernetes.runtimeClassName` | string | No | Default `runtimeClassName` (e.g., `nvidia`) injected if unset on `Model` |
 | `spec.kubernetes.defaultHostNetwork` | bool | No | Default `hostNetwork` injected if unset on `Model` |
@@ -37,7 +40,7 @@ Declares a model managed on one or more `ModelServer`s.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `spec.engine` | string | No | Engine driver (`omlx`, `vllm`, `sglang`, `nim`, `container`) |
+| `spec.engine` | string | No | Engine driver (`omlx`, `vllm`, `sglang`, `tensorfold`, `nim`, `container`) |
 | `spec.modelId` | string | Yes | Served model ID (oMLX model ID or OpenAI `/v1` model ID) |
 | `spec.serverRef` | string | One of `serverRef`/`serverRefs` | Single target `ModelServer` name |
 | `spec.serverRefs` | `[]string` | One of `serverRef`/`serverRefs` | One or more target `ModelServer` names (same `spec.type`) |
@@ -72,6 +75,17 @@ Optional managed `core/v1` `Service` for Kubernetes-backed models, load-balancin
 | `settings` | object | nil | Arbitrary `PUT /admin/api/models/{id}/settings` payload (applied on generation change) |
 | `deleteFromDiskOnDelete` | bool | `false` | Safety guard: if `true`, deletes weights via `DELETE /admin/api/hf/models/{id}` when CR is deleted |
 | `unloadOnDelete` | bool | `false` | If `true`, unloads model from memory when CR is deleted |
+
+### TensorFold Driver (`spec.tensorfold`, `v0.3.9`)
+
+Used with `spec.engine: tensorfold` on either a Kubernetes GPU/Thor `ModelServer` (runs `tensorfold serve` on port `8080` with Prometheus `/metrics` scraping including TensorFold v1.4.4 native metrics) or an agentless remote / Apple Silicon `type: tensorfold` `ModelServer` (observes `/health`, `/v1/models`, and `/metrics` for discovery, smoke tests, benchmarks, telemetry, and Playground).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `modelPath` | string | `""` | Optional local model path or HuggingFace repo ID passed to `tensorfold serve` |
+| `contextLength` | int | `0` | Optional `--context` length override |
+| `parallel` | int | `0` | Optional `--parallel` concurrency slot override |
+| `extraArgs` | `[]string` | nil | Additional CLI flags forwarded to `tensorfold serve` |
 
 ### Kubernetes Driver (`spec.kubernetes`)
 

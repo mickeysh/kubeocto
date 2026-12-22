@@ -10,13 +10,13 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-DF6220)](https://mickeysh.github.io/kubeocto/)
 
-**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for deploying, benchmarking, optimizing, and operating heterogeneous AI inference fleets — **Apple Silicon oMLX** servers and **Kubernetes GPU nodes** running **vLLM, SGLang, NVIDIA NIM, or any containerized inference server** — through six Custom Resource Definitions (`ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`, `ModelOptimization`, `ModelEndpoint`) and an embedded, zero-CDN Web UI.
+**KubeOcto** is a lightweight, open-source Kubernetes operator (written in Go) for deploying, benchmarking, optimizing, and operating heterogeneous AI inference fleets — **Apple Silicon (oMLX & TensorFold)** servers and **Kubernetes GPU / Jetson Thor nodes** running **vLLM, SGLang, TensorFold, NVIDIA NIM, or any containerized inference server** — through six Custom Resource Definitions (`ModelServer`, `Model`, `ModelCache`, `ModelBenchmark`, `ModelOptimization`, `ModelEndpoint`) and an embedded, zero-CDN Web UI.
 
 ## Why KubeOcto?
 
-- **One control plane for Macs & GPU nodes:** Manage Apple Silicon **oMLX** hosts and Kubernetes GPU nodes (**vLLM**, **SGLang**, **NVIDIA NIM**, or custom containers) from `kubectl` or the embedded Web UI — with **zero agents or SSH** on Macs.
+- **One control plane for Macs & GPU nodes:** Manage Apple Silicon **oMLX** & **TensorFold** hosts and Kubernetes GPU / Thor (`sm_110`) nodes (**vLLM**, **SGLang**, **TensorFold**, **NVIDIA NIM**, or custom containers) from `kubectl` or the embedded Web UI — with **zero agents or SSH** on Macs.
 
-- **Embedded zero-CDN Web UI (`:8090`):** Air-gap-ready dashboard compiled into the Go binary with an **Overview** homepage, bidirectional **Form ↔ Raw YAML** editing, Single & Side-by-Side (A/B) **Playground**, **Jobs Console**, live pod/Job logs, and optional **Auth / 3-Tier RBAC** (`none | token | proxy | ldap` with `viewer`, `operator`, and `admin` roles).
+- **Embedded zero-CDN Web UI (`:8090`):** Air-gap-ready dashboard compiled into the Go binary with an **Overview** homepage, bidirectional **Form ↔ Raw YAML** editing, server-aware parameter auto-fill, Single & Side-by-Side (A/B) **Playground**, **Jobs Console**, live pod/Job logs, and optional **Auth / 3-Tier RBAC** (`none | token | proxy | ldap | oidc` with pure-stdlib Keycloak/OIDC PKCE `S256` and `viewer`, `operator`, and `admin` roles).
 
 - **Safe, GitOps-ready rollouts & zero lock-in export:** Pre-flight node/taint/PVC checks, 7-protocol smoke tests, revision history with one-click revert, benchmark **Qualification Gates** with automatic rollback, immutable `spec.provenance` pinning (`hfRevision` + `imageDigest`), Kubernetes `/scale` (HPA/KEDA), and one-click **Standalone Kubernetes Export** (`Deployment` + `Service` YAML via Web UI, REST API, `kubeocto export` CLI, or `export_model_k8s` MCP tool) so any tuned model can run on clusters without KubeOcto installed.
 
@@ -28,7 +28,7 @@
 
 - **Automated Tuning & Declarative Routing:** Sweep GPU flags or oMLX settings on isolated trials to find Pareto-optimal configs (`ModelOptimization`), and map logical aliases to weighted backends & fallbacks for LiteLLM or Gateway API (`ModelEndpoint`).
 
-- **Observability & AI Agent Ready:** Exports 9 `kubeocto_*` Prometheus metrics with a Grafana dashboard & `ServiceMonitor`, sanitized `.tar.gz` support bundles, and a lightweight **MCP server** (`kubeocto-mcp`) for AI coding agents.
+- **Observability & AI Agent Ready:** Exports 9 `kubeocto_*` Prometheus metrics with a Grafana dashboard & `ServiceMonitor`, sanitized `.tar.gz` support bundles, an embedded cluster-internal **Streamable HTTP `/mcp` server** (`:8095`, 12 tools, Helm `mcp.enabled: true`), and a standalone **`kubeocto-mcp`** CLI binary for AI coding agents.
 
 ## Architecture
 
@@ -36,14 +36,15 @@
                      ┌──────────────────────────────────────────────────────────┐
                      │                    Kubernetes Cluster                    │
                      │                                                          │
-  Browser / Web UI ──┼─► :8090 Embedded UI, A/B Playground, Jobs & REST API     │
+  Browser / Web UI ──┼─► :8090 Embedded UI (OIDC/LDAP/RBAC), Playground & API   │
+  MCP / Gateways ────┼─► :8095 Embedded Streamable HTTP /mcp (12 tools)         │
   Prometheus ────────┼─► :8080 /metrics (kubeocto_* gauges + ServiceMonitor)    │
   kubectl / GitOps ──┼─► ModelServer · Model · ModelCache · ModelBenchmark · ModelOptimization · ModelEndpoint
                      │         │                                                │
                      │         ▼                                                │
                      │   kubeocto (--mode=all | operator | api)                 │
-                     │    ├── omlx driver ──────────────────────────────────────┼──► Apple Silicon Mac (oMLX)
-                     │    ├── kubernetes driver ────────────────────────────────┼──► GPU Nodes (vLLM / SGLang / NIM / custom)
+                     │    ├── omlx & tensorfold drivers ────────────────────────┼──► Apple Silicon Mac (oMLX / TensorFold)
+                     │    ├── kubernetes driver ────────────────────────────────┼──► GPU / Thor Nodes (vLLM / SGLang / TensorFold / NIM)
                      │    │    ├── Pre-Flight, Revisions, Qualification & /scale
                      │    │    └── Local NVMe KV Offload (LMCache / MP)
                      │    ├── cache controller (RWX NFS & RWO local-nvme PVCs)
