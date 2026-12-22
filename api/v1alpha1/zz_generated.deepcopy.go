@@ -61,6 +61,42 @@ func (in *KubernetesServerConfig) DeepCopy() *KubernetesServerConfig {
 	return out
 }
 
+func (in *TensorFoldServerConfig) DeepCopyInto(out *TensorFoldServerConfig) {
+	*out = *in
+	if in.AuthSecretRef != nil {
+		in, out := &in.AuthSecretRef, &out.AuthSecretRef
+		*out = new(SecretKeyRef)
+		**out = **in
+	}
+}
+
+func (in *TensorFoldServerConfig) DeepCopy() *TensorFoldServerConfig {
+	if in == nil {
+		return nil
+	}
+	out := new(TensorFoldServerConfig)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *TensorFoldModelConfig) DeepCopyInto(out *TensorFoldModelConfig) {
+	*out = *in
+	if in.ExtraArgs != nil {
+		in, out := &in.ExtraArgs, &out.ExtraArgs
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+}
+
+func (in *TensorFoldModelConfig) DeepCopy() *TensorFoldModelConfig {
+	if in == nil {
+		return nil
+	}
+	out := new(TensorFoldModelConfig)
+	in.DeepCopyInto(out)
+	return out
+}
+
 func (in *ModelServerSpec) DeepCopyInto(out *ModelServerSpec) {
 	*out = *in
 	if in.Omlx != nil {
@@ -72,6 +108,11 @@ func (in *ModelServerSpec) DeepCopyInto(out *ModelServerSpec) {
 		in, out := &in.Kubernetes, &out.Kubernetes
 		*out = new(KubernetesServerConfig)
 		**out = **in
+	}
+	if in.TensorFold != nil {
+		in, out := &in.TensorFold, &out.TensorFold
+		*out = new(TensorFoldServerConfig)
+		(*in).DeepCopyInto(*out)
 	}
 }
 
@@ -421,6 +462,11 @@ func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 	if in.Omlx != nil {
 		in, out := &in.Omlx, &out.Omlx
 		*out = new(OmlxModelConfig)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.TensorFold != nil {
+		in, out := &in.TensorFold, &out.TensorFold
+		*out = new(TensorFoldModelConfig)
 		(*in).DeepCopyInto(*out)
 	}
 	if in.Kubernetes != nil {

@@ -40,10 +40,11 @@ type EngineDriver interface {
 }
 
 var registry = map[string]EngineDriver{
-	"vllm":   vllmDriver{},
-	"sglang": sglangDriver{},
-	"omlx":   omlxDriver{},
-	"nim":    nimDriver{},
+	"vllm":       vllmDriver{},
+	"sglang":     sglangDriver{},
+	"omlx":       omlxDriver{},
+	"nim":        nimDriver{},
+	"tensorfold": tensorfoldDriver{},
 }
 
 // Get returns the EngineDriver for the given engine name (or a generic fallback driver).
@@ -56,7 +57,7 @@ func Get(engine string) EngineDriver {
 
 // All returns all natively registered EngineDrivers.
 func All() []EngineDriver {
-	return []EngineDriver{vllmDriver{}, sglangDriver{}, omlxDriver{}, nimDriver{}}
+	return []EngineDriver{vllmDriver{}, sglangDriver{}, tensorfoldDriver{}, omlxDriver{}, nimDriver{}}
 }
 
 var promLineRe = regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|NaN|[+-]Inf)`)
@@ -213,6 +214,91 @@ func (nimDriver) Capabilities() EngineCapabilities {
 func (nimDriver) ParseMetrics(raw string) EngineMetrics {
 	// NIM exposes vLLM-compatible or TensorRT-LLM Prometheus metrics.
 	return vllmDriver{}.ParseMetrics(raw)
+}
+
+// --- TensorFold Driver (CUDA / Apple Silicon Metal) ---
+
+type tensorfoldDriver struct{}
+
+func (tensorfoldDriver) Name() string { return "tensorfold" }
+func (tensorfoldDriver) Capabilities() EngineCapabilities {
+	return EngineCapabilities{
+		SupportsMetrics:     true,
+		SupportsKVCache:     true,
+		SupportsPrefixCache: true,
+		SupportsSpecDecode:  true,
+		SupportsKVOffload:   false,
+		SupportsScale:       true,
+		DefaultPort:         8080,
+		MetricsPath:         "/metrics",
+		HealthPath:          "/health",
+	}
+}
+func (tensorfoldDriver) ParseMetrics(raw string) EngineMetrics {
+	s := parsePromSamples(raw)
+	var out EngineMetrics
+	for _, k := range []string{
+		"tensorfold:kv_cache_usage_perc",
+		"tensorfold_kv_cache_usage_perc",
+		"tensorfold_kv_cache_usage_ratio",
+		"vllm:kv_cache_usage_perc",
+		"vllm:gpu_cache_usage_perc",
+	} {
+		if v, ok := s[k]; ok {
+			if v <= 1.0 {
+				v *= 100.0
+			}
+			out.KVPct = v
+			out.HasKV = true
+			break
+		}
+	}
+	if !out.HasKV {
+		if used, okU := s["tensorfold:prompt_cache_bytes"]; okU {
+			if budget, okB := s["tensorfold:prompt_cache_budget_bytes"]; okB && budget > 0 {
+				out.KVPct = (used / budget) * 100.0
+				out.HasKV = true
+			}
+		}
+	}
+	for _, k := range []string{"tensorfold:requests_running", "tensorfold:num_requests_running", "tensorfold_requests_running", "vllm:num_requests_running"} {
+		if v, ok := s[k]; ok {
+			out.Running = int(math.Round(v))
+			break
+		}
+	}
+	for _, k := range []string{"tensorfold:requests_waiting", "tensorfold:num_requests_waiting", "tensorfold_requests_waiting", "vllm:num_requests_waiting"} {
+		if v, ok := s[k]; ok {
+			out.Waiting = int(math.Round(v))
+			break
+		}
+	}
+	for _, k := range []string{"tensorfold:generation_tokens_total", "tensorfold_generation_tokens_total", "vllm:generation_tokens_total"} {
+		if v, ok := s[k]; ok {
+			out.GenerationTokens = v
+			out.HasGenTokens = true
+			break
+		}
+	}
+	for _, k := range []string{"tensorfold:prefix_cache_hit_rate", "tensorfold_prefix_cache_hit_rate", "tensorfold:cache_hit_rate"} {
+		if v, ok := s[k]; ok {
+			if v <= 1.0 {
+				v *= 100.0
+			}
+			out.CacheHitRatePct = v
+			out.HasCacheHitRate = true
+			break
+		}
+	}
+	if !out.HasCacheHitRate {
+		if cached, okC := s["tensorfold:prompt_tokens_cached_total"]; okC {
+			if total, okT := s["tensorfold:prompt_tokens_total"]; okT && total > 0 {
+				out.CacheHitRatePct = (cached / total) * 100.0
+				out.HasCacheHitRate = true
+			}
+		}
+	}
+	return out
 }
 
 // --- Generic Container Fallback ---

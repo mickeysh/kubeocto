@@ -26,72 +26,21 @@ func EvaluateQualification(candidate, baseline *v1alpha1.ModelBenchmark, thresho
 	if candidate == nil {
 		return false, "qualification benchmark missing"
 	}
-	if candidate.Status.Phase != "Succeeded" && candidate.Status.Phase != "Completed" {
+	if !isBenchmarkComplete(candidate) {
 		msg := candidate.Status.Message
 		if msg == "" {
 			msg = "phase=" + candidate.Status.Phase
 		}
 		return false, fmt.Sprintf("qualification benchmark did not complete (%s)", msg)
 	}
-	if baseline == nil || (baseline.Status.Phase != "Succeeded" && baseline.Status.Phase != "Completed") {
+	if !isBenchmarkComplete(baseline) {
 		return true, fmt.Sprintf("qualification benchmark %q completed (no baseline comparison)", candidate.Name)
 	}
 
-	maxTTFT := defaultMaxTTFTRegressionPct
-	maxThroughput := defaultMaxThroughputRegressionPct
-	maxQuality := defaultMaxQualityRegressionPct
-	if thresholds != nil {
-		if thresholds.MaxTTFTRegressionPercent != nil {
-			maxTTFT = *thresholds.MaxTTFTRegressionPercent
-		}
-		if thresholds.MaxThroughputRegressionPercent != nil {
-			maxThroughput = *thresholds.MaxThroughputRegressionPercent
-		}
-		if thresholds.MaxQualityRegressionPercent != nil {
-			maxQuality = *thresholds.MaxQualityRegressionPercent
-		}
-	}
-
-	var failures []string
-	var notes []string
-
-	// 1. TTFT p95 regression check (higher is worse).
-	if candidate.Status.Performance != nil && baseline.Status.Performance != nil {
-		baseTTFT := baseline.Status.Performance.TTFTP95Ms
-		candTTFT := candidate.Status.Performance.TTFTP95Ms
-		if baseTTFT > 0 && candTTFT > 0 {
-			deltaPct := ((candTTFT - baseTTFT) / baseTTFT) * 100.0
-			notes = append(notes, fmt.Sprintf("TTFT %+.1f%%", deltaPct))
-			if deltaPct > maxTTFT {
-				failures = append(failures, fmt.Sprintf("TTFT p95 regressed %+.1f%% (%.0fms -> %.0fms, max +%.1f%%)", deltaPct, baseTTFT, candTTFT, maxTTFT))
-			}
-		}
-
-		// 2. Throughput regression check (lower is worse).
-		baseTok := baseline.Status.Performance.SingleStreamTokPerSec
-		candTok := candidate.Status.Performance.SingleStreamTokPerSec
-		if baseTok <= 0 || candTok <= 0 {
-			baseTok = baseline.Status.Performance.PeakTokPerSec
-			candTok = candidate.Status.Performance.PeakTokPerSec
-		}
-		if baseTok > 0 && candTok > 0 {
-			dropPct := ((baseTok - candTok) / baseTok) * 100.0
-			notes = append(notes, fmt.Sprintf("tok/s %+.1f%%", -dropPct))
-			if dropPct > maxThroughput {
-				failures = append(failures, fmt.Sprintf("throughput regressed -%.1f%% (%.1f -> %.1f tok/s, max -%.1f%%)", dropPct, baseTok, candTok, maxThroughput))
-			}
-		}
-	}
-
-	// 3. Quality score regression check (percentage points on 0..100 scale; lower is worse).
-	if candidate.Status.Quality != nil && baseline.Status.Quality != nil &&
-		candidate.Status.Quality.TotalCount > 0 && baseline.Status.Quality.TotalCount > 0 {
-		dropPP := baseline.Status.Quality.OverallScore - candidate.Status.Quality.OverallScore
-		notes = append(notes, fmt.Sprintf("quality %+.1fpp", -dropPP))
-		if dropPP > maxQuality {
-			failures = append(failures, fmt.Sprintf("quality dropped -%.1fpp (%.1f -> %.1f, max -%.1fpp)", dropPP, baseline.Status.Quality.OverallScore, candidate.Status.Quality.OverallScore, maxQuality))
-		}
-	}
+	maxTTFT, maxThroughput, maxQuality := resolveQualificationThresholds(thresholds)
+	var failures, notes []string
+	checkPerfQualification(candidate.Status.Performance, baseline.Status.Performance, maxTTFT, maxThroughput, &notes, &failures)
+	checkQualityQualification(candidate.Status.Quality, baseline.Status.Quality, maxQuality, &notes, &failures)
 
 	if len(failures) > 0 {
 		return false, "Rejected vs " + baseline.Name + ": " + strings.Join(failures, "; ")
@@ -100,6 +49,64 @@ func EvaluateQualification(candidate, baseline *v1alpha1.ModelBenchmark, thresho
 		return true, fmt.Sprintf("Qualified vs %s (%s)", baseline.Name, strings.Join(notes, ", "))
 	}
 	return true, fmt.Sprintf("Qualified vs %s", baseline.Name)
+}
+
+func isBenchmarkComplete(b *v1alpha1.ModelBenchmark) bool {
+	return b != nil && (b.Status.Phase == "Succeeded" || b.Status.Phase == "Completed")
+}
+
+func resolveQualificationThresholds(t *v1alpha1.QualificationThresholds) (float64, float64, float64) {
+	maxTTFT := defaultMaxTTFTRegressionPct
+	maxThroughput := defaultMaxThroughputRegressionPct
+	maxQuality := defaultMaxQualityRegressionPct
+	if t == nil {
+		return maxTTFT, maxThroughput, maxQuality
+	}
+	if t.MaxTTFTRegressionPercent != nil {
+		maxTTFT = *t.MaxTTFTRegressionPercent
+	}
+	if t.MaxThroughputRegressionPercent != nil {
+		maxThroughput = *t.MaxThroughputRegressionPercent
+	}
+	if t.MaxQualityRegressionPercent != nil {
+		maxQuality = *t.MaxQualityRegressionPercent
+	}
+	return maxTTFT, maxThroughput, maxQuality
+}
+
+func checkPerfQualification(cand, base *v1alpha1.BenchmarkPerfResult, maxTTFT, maxThroughput float64, notes, failures *[]string) {
+	if cand == nil || base == nil {
+		return
+	}
+	if base.TTFTP95Ms > 0 && cand.TTFTP95Ms > 0 {
+		deltaPct := ((cand.TTFTP95Ms - base.TTFTP95Ms) / base.TTFTP95Ms) * 100.0
+		*notes = append(*notes, fmt.Sprintf("TTFT %+.1f%%", deltaPct))
+		if deltaPct > maxTTFT {
+			*failures = append(*failures, fmt.Sprintf("TTFT p95 regressed %+.1f%% (%.0fms -> %.0fms, max +%.1f%%)", deltaPct, base.TTFTP95Ms, cand.TTFTP95Ms, maxTTFT))
+		}
+	}
+	baseTok, candTok := base.SingleStreamTokPerSec, cand.SingleStreamTokPerSec
+	if baseTok <= 0 || candTok <= 0 {
+		baseTok, candTok = base.PeakTokPerSec, cand.PeakTokPerSec
+	}
+	if baseTok > 0 && candTok > 0 {
+		dropPct := ((baseTok - candTok) / baseTok) * 100.0
+		*notes = append(*notes, fmt.Sprintf("tok/s %+.1f%%", -dropPct))
+		if dropPct > maxThroughput {
+			*failures = append(*failures, fmt.Sprintf("throughput regressed -%.1f%% (%.1f -> %.1f tok/s, max -%.1f%%)", dropPct, baseTok, candTok, maxThroughput))
+		}
+	}
+}
+
+func checkQualityQualification(cand, base *v1alpha1.BenchmarkQualityResult, maxQuality float64, notes, failures *[]string) {
+	if cand == nil || base == nil || cand.TotalCount <= 0 || base.TotalCount <= 0 {
+		return
+	}
+	dropPP := base.OverallScore - cand.OverallScore
+	*notes = append(*notes, fmt.Sprintf("quality %+.1fpp", -dropPP))
+	if dropPP > maxQuality {
+		*failures = append(*failures, fmt.Sprintf("quality dropped -%.1fpp (%.1f -> %.1f, max -%.1fpp)", dropPP, base.OverallScore, cand.OverallScore, maxQuality))
+	}
 }
 
 // reconcileQualification ensures a qualification ModelBenchmark runs for the current specHash

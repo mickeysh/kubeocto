@@ -260,6 +260,35 @@
     document.getElementById("optModalWrap")?.classList.add("open");
   }
 
+  function extractContainerFlag(args, flag) {
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === flag && args[i + 1]) return args[i + 1];
+      if (args[i].startsWith(flag + "=")) return args[i].split("=")[1];
+    }
+    return "";
+  }
+
+  function prefillK8sOptInputs(m) {
+    const args = m.spec?.kubernetes?.template?.spec?.containers?.[0]?.args || [];
+    const curGpu = extractContainerFlag(args, "--gpu-memory-utilization");
+    const curSeqs = extractContainerFlag(args, "--max-num-seqs");
+    const curKv = extractContainerFlag(args, "--kv-cache-dtype");
+
+    const gpuEl = document.getElementById("optGpuUtil");
+    if (gpuEl && curGpu) {
+      const g = parseFloat(curGpu);
+      const g2 = !isNaN(g) ? Math.min(0.95, g + 0.05).toFixed(2) : "";
+      gpuEl.value = g2 && g2 !== curGpu ? `${curGpu},${g2}` : curGpu;
+    }
+    const seqEl = document.getElementById("optMaxSeqs");
+    if (seqEl && curSeqs) {
+      const s = parseInt(curSeqs, 10);
+      seqEl.value = s > 0 ? `${s},${s * 2}` : curSeqs;
+    }
+    const kvEl = document.getElementById("optKvDtype");
+    if (kvEl) kvEl.value = curKv || "";
+  }
+
   function syncOptModelType() {
     const val = document.getElementById("optModel")?.value || "";
     const [ns, name] = val.split("/");
@@ -269,36 +298,42 @@
     document.getElementById("optOmlxSpace")?.classList.toggle("hidden", !isOmlx);
     if (m && !isOmlx) {
       // Auto-prefill GPU util, max-num-seqs, and kv-cache-dtype from existing container args to avoid OOM on shared nodes
-      const args = m.spec?.kubernetes?.template?.spec?.containers?.[0]?.args || [];
-      let curGpu = "", curSeqs = "", curKv = "";
-      for (let i = 0; i < args.length; i++) {
-        if (args[i] === "--gpu-memory-utilization" && args[i + 1]) curGpu = args[i + 1];
-        else if (args[i].startsWith("--gpu-memory-utilization=")) curGpu = args[i].split("=")[1];
-        if (args[i] === "--max-num-seqs" && args[i + 1]) curSeqs = args[i + 1];
-        else if (args[i].startsWith("--max-num-seqs=")) curSeqs = args[i].split("=")[1];
-        if (args[i] === "--kv-cache-dtype" && args[i + 1]) curKv = args[i + 1];
-        else if (args[i].startsWith("--kv-cache-dtype=")) curKv = args[i].split("=")[1];
-      }
-      const gpuEl = document.getElementById("optGpuUtil");
-      if (gpuEl && curGpu) {
-        const g = parseFloat(curGpu);
-        const g2 = !isNaN(g) ? Math.min(0.95, g + 0.05).toFixed(2) : "";
-        gpuEl.value = g2 && g2 !== curGpu ? `${curGpu},${g2}` : curGpu;
-      }
-      const seqEl = document.getElementById("optMaxSeqs");
-      if (seqEl && curSeqs) {
-        const s = parseInt(curSeqs, 10);
-        seqEl.value = s > 0 ? `${s},${s * 2}` : curSeqs;
-      }
-      const kvEl = document.getElementById("optKvDtype");
-      if (kvEl) {
-        kvEl.value = curKv || "";
-      }
+      prefillK8sOptInputs(m);
     }
   }
 
   function closeOptModal() {
     document.getElementById("optModalWrap")?.classList.remove("open");
+  }
+
+  function parseOptCSV(id) {
+    return (document.getElementById(id)?.value || "").split(",").map(s => s.trim()).filter(Boolean);
+  }
+
+  function buildOptSearchSpace(isOmlx) {
+    const parseBools = (id) => parseOptCSV(id).map(v => v === "true");
+    if (isOmlx) {
+      const ctxs = parseOptCSV("optOmlxCtx").map(Number).filter(n => n > 0);
+      const temps = parseOptCSV("optOmlxTemp");
+      const thinks = parseBools("optOmlxThink");
+      const ples = parseBools("optOmlxPle");
+      return {
+        maxContextWindow: ctxs.length ? ctxs : undefined,
+        temperature: temps.length ? temps : undefined,
+        enableThinking: thinks.length ? thinks : undefined,
+        qwen4PleSSDOffload: ples.length ? ples : undefined,
+        maxTrials: Number(document.getElementById("optOmlxMaxTrials")?.value) || 4,
+      };
+    }
+    const gpuUtil = parseOptCSV("optGpuUtil");
+    const maxSeqs = parseOptCSV("optMaxSeqs").map(Number).filter(n => n > 0);
+    const kvDtypes = parseOptCSV("optKvDtype");
+    return {
+      gpuMemoryUtilization: gpuUtil.length ? gpuUtil : undefined,
+      maxNumSeqs: maxSeqs.length ? maxSeqs : undefined,
+      kvCacheDtype: kvDtypes.length ? kvDtypes : undefined,
+      maxTrials: Number(document.getElementById("optMaxTrials")?.value) || 4,
+    };
   }
 
   async function submitOptimization() {
@@ -307,35 +342,12 @@
     const [ns, modelRef] = val.split("/");
     const m = (window.state?.models || []).find(x => x.metadata.namespace === ns && x.metadata.name === modelRef);
     const isOmlx = m && (m.spec?.engine === "omlx" || Boolean(m.spec?.omlx));
-    const parseCSV = (id) => (document.getElementById(id)?.value || "").split(",").map(s => s.trim()).filter(Boolean);
-    const parseBools = (id) => parseCSV(id).map(v => v === "true");
     const maxTTFT = Number(document.getElementById("optMaxTTFT")?.value) || 0;
     const minQual = Number(document.getElementById("optMinQual")?.value) || 0;
+    const constraints = (maxTTFT > 0 || minQual > 0)
+      ? { maxTTFTP95Ms: maxTTFT || undefined, minQualityScore: minQual || undefined }
+      : undefined;
 
-    let searchSpace;
-    if (isOmlx) {
-      const ctxs = parseCSV("optOmlxCtx").map(Number).filter(n => n > 0);
-      const temps = parseCSV("optOmlxTemp");
-      const thinks = parseBools("optOmlxThink");
-      const ples = parseBools("optOmlxPle");
-      searchSpace = {
-        maxContextWindow: ctxs.length ? ctxs : undefined,
-        temperature: temps.length ? temps : undefined,
-        enableThinking: thinks.length ? thinks : undefined,
-        qwen4PleSSDOffload: ples.length ? ples : undefined,
-        maxTrials: Number(document.getElementById("optOmlxMaxTrials")?.value) || 4,
-      };
-    } else {
-      const gpuUtil = parseCSV("optGpuUtil");
-      const maxSeqs = parseCSV("optMaxSeqs").map(Number).filter(n => n > 0);
-      const kvDtypes = parseCSV("optKvDtype");
-      searchSpace = {
-        gpuMemoryUtilization: gpuUtil.length ? gpuUtil : undefined,
-        maxNumSeqs: maxSeqs.length ? maxSeqs : undefined,
-        kvCacheDtype: kvDtypes.length ? kvDtypes : undefined,
-        maxTrials: Number(document.getElementById("optMaxTrials")?.value) || 4,
-      };
-    }
     try {
       await apiReq("/api/v1/optimizations", {
         method: "POST",
@@ -345,8 +357,8 @@
           objective: document.getElementById("optObjective")?.value || "maximize-throughput",
           benchmarkSuite: document.getElementById("optSuite")?.value || "quick",
           autoApply: Boolean(document.getElementById("optAutoApply")?.checked),
-          constraints: (maxTTFT > 0 || minQual > 0) ? { maxTTFTP95Ms: maxTTFT || undefined, minQualityScore: minQual || undefined } : undefined,
-          searchSpace,
+          constraints,
+          searchSpace: buildOptSearchSpace(isOmlx),
         }),
       });
       closeOptModal();
@@ -357,11 +369,45 @@
     }
   }
 
+  function formatTrialFlags(p) {
+    return [
+      p.gpuMemoryUtilization ? `gpu=${p.gpuMemoryUtilization}` : "",
+      p.maxNumSeqs ? `seqs=${p.maxNumSeqs}` : "",
+      p.kvCacheDtype ? `kv=${p.kvCacheDtype}` : "",
+      p.maxContextWindow ? `ctx=${p.maxContextWindow}` : "",
+      p.enableThinking != null ? `think=${p.enableThinking}` : "",
+      p.qwen4PleSSDOffload != null ? `ple_ssd=${p.qwen4PleSSDOffload}` : "",
+      p.temperature ? `temp=${p.temperature}` : "",
+    ].filter(Boolean).join(" · ") || "baseline";
+  }
+
+  function renderOptTrialRow(ns, name, st, t) {
+    const flags = formatTrialFlags(t.params || {});
+    const isRec = st.recommendedTrial === t.index;
+    const canApply = t.phase === "Succeeded" && st.phase === "Completed";
+    const paretoChip = t.paretoOptimal ? ` <span class="bm-chip bm-chip-teal" style="font-size:9.5px;">PARETO</span>` : "";
+    const constraintFail = t.phase === "Succeeded" && !t.constraintsMet ? `<div style="color:var(--orange);font-size:10px;">constraint failed</div>` : "";
+    let actionHtml = "";
+    if (canApply) actionHtml = `<button class="btn btn-teal btn-sm" onclick="M3Views.applyOptTrial('${esc(ns)}','${esc(name)}',${t.index})">Apply</button>`;
+    else if (st.appliedTrial === t.index) actionHtml = `<span style="color:var(--success);font-weight:700;">Applied</span>`;
+
+    return `<tr style="${isRec ? "background:var(--success-soft);" : ""}">
+      <td><strong>#${t.index}</strong>${paretoChip}</td>
+      <td>${esc(flags)}</td>
+      <td>${t.peakTokPerSec ? `${t.peakTokPerSec.toFixed(0)} / ${(t.decodeTokPerSec || 0).toFixed(1)}` : "—"}</td>
+      <td>${t.ttftP95Ms ? t.ttftP95Ms.toFixed(0) + "ms" : "—"}</td>
+      <td>${t.qualityScore ? t.qualityScore.toFixed(1) + "%" : "—"}</td>
+      <td>${badge(t.phase)}${constraintFail}</td>
+      <td style="text-align:right;">${actionHtml}</td>
+    </tr>`;
+  }
+
   function openOptDrawer(ns, name) {
     const o = m3State.optimizations.find(x => x.metadata.namespace === ns && x.metadata.name === name);
     if (!o) return;
     const st = o.status || {};
     const trials = st.trials || [];
+    const doneTrials = trials.filter(t => t.phase === "Succeeded" || t.phase === "Failed").length;
     document.getElementById("drawerTitle").textContent = `Optimize ${o.spec?.modelRef || ""}`;
     document.getElementById("drawerSub").textContent = `ModelOptimization/${ns}/${name} · objective: ${o.spec?.objective || ""}`;
     document.getElementById("drawerCloneBtn")?.classList.add("hidden");
@@ -371,7 +417,7 @@
     document.getElementById("drawerBody").innerHTML = `
       <div class="grid-3">
         <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Phase</div><div style="margin-top:4px;">${badge(st.phase)}</div></div>
-        <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Progress</div><div class="mono" style="font-size:18px;font-weight:700;">${trials.filter(t => t.phase === "Succeeded" || t.phase === "Failed").length} / ${st.totalTrials || trials.length}</div></div>
+        <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Progress</div><div class="mono" style="font-size:18px;font-weight:700;">${doneTrials} / ${st.totalTrials || trials.length}</div></div>
         <div class="card" style="padding:10px;"><div class="muted" style="font-size:11px;">Recommended</div><div class="mono" style="font-size:18px;font-weight:700;color:var(--success);">${st.recommendedTrial != null ? "Trial #" + st.recommendedTrial : "—"}</div></div>
       </div>
       <div class="card" style="padding:12px;">
@@ -379,31 +425,7 @@
         <div class="table-wrap" style="margin-top:8px;">
           <table style="font-size:11.5px;">
             <thead><tr><th>#</th><th>Parameters</th><th>Peak / C1</th><th>TTFT p95</th><th>Quality</th><th>Status</th><th></th></tr></thead>
-            <tbody class="mono">
-              ${trials.map(t => {
-                const p = t.params || {};
-                const flags = [
-                  p.gpuMemoryUtilization ? `gpu=${p.gpuMemoryUtilization}` : "",
-                  p.maxNumSeqs ? `seqs=${p.maxNumSeqs}` : "",
-                  p.kvCacheDtype ? `kv=${p.kvCacheDtype}` : "",
-                  p.maxContextWindow ? `ctx=${p.maxContextWindow}` : "",
-                  p.enableThinking != null ? `think=${p.enableThinking}` : "",
-                  p.qwen4PleSSDOffload != null ? `ple_ssd=${p.qwen4PleSSDOffload}` : "",
-                  p.temperature ? `temp=${p.temperature}` : "",
-                ].filter(Boolean).join(" · ") || "baseline";
-                const isRec = st.recommendedTrial === t.index;
-                const canApply = t.phase === "Succeeded" && st.phase === "Completed";
-                return `<tr style="${isRec ? "background:var(--success-soft);" : ""}">
-                  <td><strong>#${t.index}</strong>${t.paretoOptimal ? ` <span class="bm-chip bm-chip-teal" style="font-size:9.5px;">PARETO</span>` : ""}</td>
-                  <td>${esc(flags)}</td>
-                  <td>${t.peakTokPerSec ? `${t.peakTokPerSec.toFixed(0)} / ${(t.decodeTokPerSec || 0).toFixed(1)}` : "—"}</td>
-                  <td>${t.ttftP95Ms ? t.ttftP95Ms.toFixed(0) + "ms" : "—"}</td>
-                  <td>${t.qualityScore ? t.qualityScore.toFixed(1) + "%" : "—"}</td>
-                  <td>${badge(t.phase)}${t.phase === "Succeeded" && !t.constraintsMet ? `<div style="color:var(--orange);font-size:10px;">constraint failed</div>` : ""}</td>
-                  <td style="text-align:right;">${canApply ? `<button class="btn btn-teal btn-sm" onclick="M3Views.applyOptTrial('${esc(ns)}','${esc(name)}',${t.index})">Apply</button>` : (st.appliedTrial === t.index ? `<span style="color:var(--success);font-weight:700;">Applied</span>` : "")}</td>
-                </tr>`;
-              }).join("")}
-            </tbody>
+            <tbody class="mono">${trials.map(t => renderOptTrialRow(ns, name, st, t)).join("")}</tbody>
           </table>
         </div>
       </div>

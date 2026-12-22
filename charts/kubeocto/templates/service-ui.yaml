@@ -12,6 +12,12 @@ spec:
       port: {{ .Values.ui.port }}
       targetPort: ui
       protocol: TCP
+    {{- if .Values.mcp.enabled }}
+    - name: mcp
+      port: {{ .Values.mcp.port | default 8095 }}
+      targetPort: mcp
+      protocol: TCP
+    {{- end }}
   selector:
     {{- include "kubeocto.selectorLabels" . | nindent 4 }}
     {{- if eq .Values.deploymentMode "split" }}

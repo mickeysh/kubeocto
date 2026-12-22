@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KubeOcto v0.3.6 — Documentation</title>
+  <title>KubeOcto v0.3.9 — Documentation</title>
   <link rel="icon" href="assets/favicon.ico" />
   <style>
     :root {
@@ -121,7 +121,8 @@
     <div class="brand">
       <img src="assets/logo-horizontal.png" alt="KubeOcto" />
       <select id="docVersionSel" class="search-box mono" style="width:auto;padding:5px 10px;font-size:12px;font-weight:600;color:var(--teal);border-color:rgba(20,184,166,.35);" aria-label="Documentation Version" onchange="selectDocVersion(this.value)">
-        <option value="v0.3.8" selected>v0.3.8 (Latest)</option>
+        <option value="v0.3.9" selected>v0.3.9 (Latest)</option>
+        <option value="v0.3.8">v0.3.8</option>
         <option value="v0.3.7">v0.3.7</option>
         <option value="v0.3.6">v0.3.6</option>
         <option value="v0.3.5">v0.3.5</option>
@@ -174,6 +175,7 @@
         <a class="nav-link" href="#observability-auth" data-since="v0.3.3">Prometheus, Split Mode &amp; Auth</a>
         <a class="nav-link" href="#ldap-rbac" data-since="v0.3.7">LDAP Login &amp; 3-Tier RBAC</a>
         <a class="nav-link" href="#standalone-export" data-since="v0.3.8">Standalone K8s Export &amp; Disk-Spill KV</a>
+        <a class="nav-link" href="#tensorfold-oidc-mcp" data-since="v0.3.9">TensorFold, Native OIDC &amp; Embedded MCP</a>
         <a class="nav-link" href="#mcp-server" data-since="v0.3.6">MCP Server (kubeocto-mcp)</a>
       </div>
       <div class="nav-group">
@@ -190,7 +192,7 @@
           <img src="assets/banner.jpg" alt="KubeOcto Banner" />
           <div class="hero-body">
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.6</span>
+              <span class="badge badge-teal" id="heroVerBadge">Release v0.3.9</span>
               <span class="badge badge-orange">Go Operator + Zero-CDN Web UI</span>
               <span class="badge badge-green">Apache-2.0</span>
             </div>
@@ -278,7 +280,7 @@
         <h2>Deployment &amp; Installation</h2>
         <h3>Install with Helm (OCI Registry — Recommended)</h3>
         <div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.0 \
+  --version 0.3.9 \
   --namespace kubeocto-system \
   --create-namespace</code></pre></div>
 
@@ -293,7 +295,7 @@ helm upgrade --install kubeocto ./charts/kubeocto -n kubeocto-system</code></pre
             <thead><tr><th>Parameter</th><th>Default</th><th>Description</th></tr></thead>
             <tbody>
               <tr><td><code>image.repository</code></td><td><code>ghcr.io/mickeysh/kubeocto</code></td><td>Controller &amp; embedded UI container image</td></tr>
-              <tr><td><code>image.tag</code></td><td><code>v0.3.6</code></td><td>Image tag or <code>tag@sha256:...</code> digest</td></tr>
+              <tr><td><code>image.tag</code></td><td><code>v0.3.9</code></td><td>Image tag or <code>tag@sha256:...</code> digest</td></tr>
               <tr><td><code>ui.enabled</code></td><td><code>true</code></td><td>Serves embedded Web UI &amp; REST API on <code>:8090</code></td></tr>
               <tr><td><code>ui.serviceType</code></td><td><code>ClusterIP</code></td><td>Service type for <code>svc/kubeocto-ui</code></td></tr>
               <tr><td><code>metrics.enabled</code></td><td><code>true</code></td><td>Prometheus metrics on <code>:8080</code></td></tr>
@@ -838,6 +840,28 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
         </div>
       </section>
 
+      <!-- v0.3.9: TENSORFOLD, NATIVE OIDC & EMBEDDED STREAMABLE HTTP MCP -->
+      <section id="tensorfold-oidc-mcp" data-since="v0.3.9">
+        <h2>TensorFold Engine, Native OIDC (Keycloak) &amp; Embedded MCP</h2>
+        <p class="muted">Native TensorFold support for CUDA / Jetson Thor (<code>sm_110</code>) and remote Apple Silicon hosts, pure-stdlib OIDC PKCE authentication, an embedded cluster-internal Streamable HTTP <code>/mcp</code> server, and controller watch-predicate stability improvements.</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>TensorFold Phase 1 &amp; Phase 2</h3>
+            <ul>
+              <li><strong>Kubernetes CUDA / Thor (<code>sm_110</code>):</strong> Registered <code>tensorfold</code> EngineDriver (<code>:8080</code>, <code>/health</code>, <code>/metrics</code> including TensorFold v1.4.4 native Prometheus metrics), <code>tensorfold serve</code> command builder, Thor-safe BF16 KV placement recommendations, and catalog templates.</li>
+              <li><strong>Agentless Remote / Apple Silicon (<code>type: tensorfold</code>):</strong> Full observe, unmanaged-model discovery, smoke tests, benchmarks, telemetry, Playground, and server-aware Deploy Model parameter auto-fill across vLLM, SGLang, and TensorFold.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Native OIDC (PKCE) &amp; Embedded <code>/mcp</code></h3>
+            <ul>
+              <li><strong>Zero-dependency OIDC (<code>ui.auth.mode: oidc</code>):</strong> Authorization Code + PKCE (<code>S256</code>), OIDC discovery &amp; automatic JWKS rotation, RS/ES ID token verification, HA-safe HMAC state cookie, Keycloak leading-slash group normalization (<code>/octo</code> → <code>octo</code>), and RP-initiated logout.</li>
+              <li><strong>Embedded Streamable HTTP MCP (<code>mcp.enabled: true</code>):</strong> Cluster-internal <code>:8095/mcp</code> server exposing 12 KubeOcto tools directly from the controller/API pod, plus watch predicates &amp; semantic status diff guards to prevent <code>etcd</code> write storms and an improved smoke-test KPI denominator excluding untested on-demand models.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
       <!-- v0.3.8: STANDALONE K8S EXPORT & DISK-SPILL KV-CACHE BENCHMARKS -->
       <section id="standalone-export" data-since="v0.3.8">
         <h2>Standalone Kubernetes Export &amp; Disk-Spill KV Benchmarks</h2>
@@ -912,7 +936,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
               <tr data-since="v0.3.3"><td><code>GET /api/v1/jobs</code> · <code>/{ns}/{name}/logs|stop|retry</code></td><td>Unified Jobs Console for K8s Jobs &amp; in-process benchmarks</td></tr>
               <tr data-since="v0.3.3"><td><code>POST /api/v1/models/{ns}/{name}/chat</code></td><td>Streaming SSE Playground proxy with server-measured TTFT &amp; tok/s</td></tr>
               <tr data-since="v0.3.3"><td><code>GET /api/v1/support-bundle</code> · <code>GET /api/v1/auth/me</code></td><td>Sanitized <code>.tar.gz</code> diagnostics bundle &amp; UI Auth identity</td></tr>
-              <tr data-since="v0.3.4"><td><code>GET /api/v1/drivers</code></td><td>Registered capability-based engine drivers (<code>vllm</code>, <code>sglang</code>, <code>omlx</code>, <code>nim</code>)</td></tr>
+              <tr data-since="v0.3.4"><td><code>GET /api/v1/drivers</code></td><td>Registered capability-based engine drivers (<code>vllm</code>, <code>sglang</code>, <code>tensorfold</code>, <code>omlx</code>, <code>nim</code>)</td></tr>
               <tr data-since="v0.3.5"><td><code>GET|POST /api/v1/optimizations</code> · <code>/{ns}/{name}/apply</code></td><td>Automated parameter sweeps (K8s GPU &amp; oMLX) and winner promotion</td></tr>
               <tr data-since="v0.3.5"><td><code>GET|POST /api/v1/endpoints</code> · <code>DELETE /api/v1/endpoints/{ns}/{name}</code></td><td>Logical model endpoints (LiteLLM ConfigMap &amp; Gateway API HTTPRoute)</td></tr>
               <tr data-since="v0.3.6"><td><code>POST /api/v1/placement/recommend</code></td><td>Capacity Planner: HF <code>config.json</code> weights + KV-cache footprint &amp; ranked best-fit servers</td></tr>
@@ -920,6 +944,8 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
               <tr data-since="v0.3.6"><td><code>GET /api/v1/analytics/status</code> · <code>POST /api/v1/analytics/query</code></td><td>Optional DuckDB Analytics Sidecar status, preset queries &amp; read-only SQL over S3 Parquet</td></tr>
               <tr data-since="v0.3.7"><td><code>POST /api/v1/auth/login</code> · <code>POST /api/v1/auth/logout</code></td><td>LDAP/AD sign-in issuing an <code>HttpOnly</code> HS256 JWT cookie &amp; Bearer token, plus sign-out</td></tr>
               <tr data-since="v0.3.8"><td><code>GET /api/v1/models/export-k8s</code> · <code>/{ns}/{name}/export-k8s</code> · <code>POST /api/v1/models/export-k8s</code></td><td>Export single, multiple, or raw KubeOcto <code>Model</code>s as standalone <code>PVC</code> + <code>Deployment</code> + <code>Service</code> YAML</td></tr>
+              <tr data-since="v0.3.9"><td><code>GET /api/v1/auth/oidc/login</code> · <code>/callback</code> · <code>/logout</code></td><td>Native OIDC / Keycloak Authorization Code + PKCE (<code>S256</code>) login, callback, and RP-initiated logout (<code>mode: oidc</code>)</td></tr>
+              <tr data-since="v0.3.9"><td><code>POST /mcp</code> (port <code>:8095</code>)</td><td>Embedded cluster-internal Streamable HTTP MCP server exposing 12 KubeOcto tools (<code>mcp.enabled: true</code>)</td></tr>
               <tr data-since="v0.2.4"><td><code>GET /api/v1/activity</code> · <code>GET /api/v1/activity/logs</code></td><td>Unified activity feed + pod container logs, Job logs, K8s events, and conditions</td></tr>
             </tbody>
           </table>
@@ -936,7 +962,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
       </section>
 
       <footer>
-        <span id="footerVer">KubeOcto v0.3.8 — Apache-2.0 Open Source License</span>
+        <span id="footerVer">KubeOcto v0.3.9 — Apache-2.0 Open Source License</span>
         <span><a href="https://github.com/mickeysh/kubeocto">github.com/mickeysh/kubeocto</a> · <a href="crds.md">CRD Reference (MD)</a> · <a href="web-ui.md">Web UI (MD)</a></span>
       </footer>
     </main>
@@ -979,7 +1005,8 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
     }
 
     const VERSION_NOTES = {
-      "v0.3.8": { label: "v0.3.8 (Latest)", summary: "True Disk-Spill KV-Cache Benchmarks (evictMode: none | pod-restart | reset-api, coldSettleSeconds, vLLM /metrics cache-source verification for disk/host/device hits & loaded bytes, reasoning delta streaming fix), Standalone Kubernetes Export (clean v1 PVC + apps/v1 Deployment + v1 Service YAML with deduplicated sanitized PVCs and --portable mode across Web UI, REST API, offline kubeocto export CLI, and export_model_k8s MCP tool), and Models table multi-row select action bar (bulk Start, Stop, Export K8s with pill preview & per-model <model-name>.yaml downloads)." },
+      "v0.3.9": { label: "v0.3.9 (Latest)", summary: "Native OIDC (Keycloak) authentication with PKCE S256, JWKS rotation, group RBAC & RP-initiated logout (ui.auth.mode=oidc); Embedded cluster-internal Streamable HTTP /mcp server (:8095, 12 tools, mcp.enabled=true); TensorFold Phase 1 (Kubernetes CUDA / Thor sm_110 EngineDriver, v1.4.4 native Prometheus metrics, placement recommendations & catalog templates) and Phase 2 (agentless remote / Apple Silicon ServerTypeTensorFold with observe, discovery, smoke tests, benchmarks, telemetry & Playground); server-aware Deploy Model parameter auto-fill; smoke test KPI fix excluding untested on-demand models; controller watch predicates & semantic status diff guards; and full Go/JS/Python architecture decomposition." },
+      "v0.3.8": { label: "v0.3.8", summary: "True Disk-Spill KV-Cache Benchmarks (evictMode: none | pod-restart | reset-api, coldSettleSeconds, vLLM /metrics cache-source verification for disk/host/device hits & loaded bytes, reasoning delta streaming fix), Standalone Kubernetes Export (clean v1 PVC + apps/v1 Deployment + v1 Service YAML with deduplicated sanitized PVCs and --portable mode across Web UI, REST API, offline kubeocto export CLI, and export_model_k8s MCP tool), and Models table multi-row select action bar (bulk Start, Stop, Export K8s with pill preview & per-model <model-name>.yaml downloads)." },
       "v0.3.7": { label: "v0.3.7", summary: "Native LDAP / Active Directory login (ui.auth.mode=ldap) with direct UPN or service-account bind, nested AD group resolution, per-user role overrides (adminUsers / operatorUsers / viewerUsers), HS256-signed JWT sessions (HttpOnly cookie + Bearer token for CLI/MCP), 3-tier RBAC (viewer with Playground chat & smoke tests < operator for day-2 Models/Benchmarks/Optimizations/Jobs/Cache warm-scan < admin), full-screen Sign-In overlay, top-bar user/role badge, and role-aware UI controls." },
       "v0.3.6": { label: "v0.3.6", summary: "Optional Per-Request Parquet/JSONL Telemetry Offload to S3/COSI (default: snappy-compressed Apache Parquet via pure-Go parquet-go), Optional DuckDB Analytics Sidecar (analytics.enabled=true) with 8 built-in Parquet & lm-eval/JSON presets + SVG Bar/Scatter Charts, Capacity Planner & Placement Advisor with live telemetry memory and model-family vLLM/SGLang arg recommendations, engine-aware Deploy Model form with Quick Templates, Artifact Provenance (spec.provenance), live HF/MLX/NVIDIA NGC NIM search, KubeOcto MCP Server (cmd/mcp), and controller rollback hardening against transient NodeNotReady blips." },
       "v0.3.5": { label: "v0.3.5", summary: "Automated ModelOptimization CRD (Kubernetes GPU isolated trial sweeps with auto-tolerated taints & isolated ports + Apple Silicon oMLX snapshot/sweep/restore + Pareto winner approval), ModelEndpoint CRD (LiteLLM ConfigMap & Gateway API HTTPRoute adapters), Kubernetes COSI BucketInfo + S3 HTML & JSON benchmark report upload UI + Helm COSI templates, and a dedicated Overview homepage with full-width static top bar." },
@@ -998,7 +1025,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
     }
 
     function selectDocVersion(ver) {
-      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.8"];
+      const info = VERSION_NOTES[ver] || VERSION_NOTES["v0.3.9"];
       const selNum = parseVer(ver);
       const badge = document.getElementById("heroVerBadge");
       if (badge) badge.textContent = "Release " + ver;
@@ -1038,7 +1065,7 @@ KUBEOCTO_URL=http://kubeocto.kubeocto-system.svc:8090 ./kubeocto-mcp
         grp.classList.toggle("hidden", !anyVis);
       });
     }
-    selectDocVersion("v0.3.8");
+    selectDocVersion("v0.3.9");
 
     // Highlight active sidebar section on scroll
     const links = Array.from(document.querySelectorAll(".sidebar .nav-link"));

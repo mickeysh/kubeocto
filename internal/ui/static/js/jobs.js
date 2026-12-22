@@ -46,58 +46,65 @@
     window.renderJobs();
   };
 
+  function updateJobsPill(list) {
+    const activeCount = list.filter((j) => j.status === "Running" || j.status === "Pending").length;
+    const pill = document.getElementById("cntJobs");
+    if (!pill) return;
+    pill.textContent = activeCount > 0 ? `${activeCount} active` : String(list.length);
+    pill.style.background = activeCount > 0 ? "var(--teal-soft)" : "";
+    pill.style.color = activeCount > 0 ? "var(--teal)" : "";
+  }
+
+  function matchesJobFilter(j, q) {
+    if (jState.kind !== "all" && j.kind !== jState.kind) return false;
+    if (jState.status === "active" && j.status !== "Running" && j.status !== "Pending") return false;
+    if (jState.status !== "all" && jState.status !== "active" && j.status !== jState.status) return false;
+    if (q && !`${j.name} ${j.ownerName} ${j.kind} ${j.nodeName} ${j.message}`.toLowerCase().includes(q)) return false;
+    return true;
+  }
+
+  function renderJobRow(j) {
+    const isActive = j.status === "Running" || j.status === "Pending";
+    const started = j.startedAt ? new Date(j.startedAt).toLocaleString() : "—";
+    const ns = esc(j.namespace), name = esc(j.name);
+    const ownerInfo = `${esc(j.ownerKind || "")}${j.ownerName ? ": " + esc(j.ownerName) : ""}`;
+    const msgHtml = j.message ? `<div class="muted truncate" style="font-size:11px;max-width:220px;margin-top:2px;">${esc(j.message)}</div>` : "";
+    const actionBtn = isActive
+      ? `<button class="icon-btn ic-danger" title="Stop Job" aria-label="Stop" onclick="stopJob('${ns}','${name}')">${SICO.stop}</button>`
+      : `<button class="icon-btn ic-orange" title="Restart / Retry Job" aria-label="Retry" onclick="retryJob('${ns}','${name}')">${SICO.retry}</button>`;
+    return `<tr onclick="openJobDrawer('${ns}','${name}')">
+      <td>
+        <div style="font-weight:600;" class="mono">${name}</div>
+        <div class="muted" style="font-size:11px;">${ownerInfo} · <span class="mono">${esc(j.source)}</span></div>
+      </td>
+      <td>${kindBadge(j.kind)}</td>
+      <td class="mono" style="font-size:12px;">${esc(j.nodeName || "—")}</td>
+      <td>${statusBadge(j.status, j.progress)}${msgHtml}</td>
+      <td class="mono" style="font-size:12px;">${esc(j.duration || "—")}</td>
+      <td class="mono muted" style="font-size:11px;">${esc(started)}</td>
+      <td style="text-align:right;" onclick="event.stopPropagation()">
+        <div class="row-actions">
+          <button class="icon-btn ic-teal" title="View Logs & Events" aria-label="Logs" onclick="openJobDrawer('${ns}','${name}')">${SICO.logs}</button>
+          ${actionBtn}
+          <button class="icon-btn ic-danger" title="Delete Job" aria-label="Delete" onclick="deleteJob('${ns}','${name}')">${SICO.trash}</button>
+        </div>
+      </td>
+    </tr>`;
+  }
+
   window.renderJobs = function () {
     const body = document.getElementById("jobsBody");
     const list = (window.state && window.state.jobs) || [];
-    const activeCount = list.filter((j) => j.status === "Running" || j.status === "Pending").length;
-    const pill = document.getElementById("cntJobs");
-    if (pill) {
-      pill.textContent = activeCount > 0 ? `${activeCount} active` : String(list.length);
-      pill.style.background = activeCount > 0 ? "var(--teal-soft)" : "";
-      pill.style.color = activeCount > 0 ? "var(--teal)" : "";
-    }
+    updateJobsPill(list);
     if (!body) return;
 
     const q = (document.getElementById("jobsSearch")?.value || "").trim().toLowerCase();
-    const filtered = list.filter((j) => {
-      if (jState.kind !== "all" && j.kind !== jState.kind) return false;
-      if (jState.status === "active" && j.status !== "Running" && j.status !== "Pending") return false;
-      if (jState.status !== "all" && jState.status !== "active" && j.status !== jState.status) return false;
-      if (q && !`${j.name} ${j.ownerName} ${j.kind} ${j.nodeName} ${j.message}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-
+    const filtered = list.filter((j) => matchesJobFilter(j, q));
     if (!filtered.length) {
       body.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:28px;">No matching KubeOcto jobs found.</td></tr>`;
       return;
     }
-
-    body.innerHTML = filtered
-      .map((j) => {
-        const isActive = j.status === "Running" || j.status === "Pending";
-        const started = j.startedAt ? new Date(j.startedAt).toLocaleString() : "—";
-        const ns = esc(j.namespace), name = esc(j.name);
-        return `<tr onclick="openJobDrawer('${ns}','${name}')">
-          <td>
-            <div style="font-weight:600;" class="mono">${name}</div>
-            <div class="muted" style="font-size:11px;">${esc(j.ownerKind || "")}${j.ownerName ? ": " + esc(j.ownerName) : ""} · <span class="mono">${esc(j.source)}</span></div>
-          </td>
-          <td>${kindBadge(j.kind)}</td>
-          <td class="mono" style="font-size:12px;">${esc(j.nodeName || "—")}</td>
-          <td>${statusBadge(j.status, j.progress)}${j.message ? `<div class="muted truncate" style="font-size:11px;max-width:220px;margin-top:2px;">${esc(j.message)}</div>` : ""}</td>
-          <td class="mono" style="font-size:12px;">${esc(j.duration || "—")}</td>
-          <td class="mono muted" style="font-size:11px;">${esc(started)}</td>
-          <td style="text-align:right;" onclick="event.stopPropagation()">
-            <div class="row-actions">
-              <button class="icon-btn ic-teal" title="View Logs & Events" aria-label="Logs" onclick="openJobDrawer('${ns}','${name}')">${SICO.logs}</button>
-              ${isActive ? `<button class="icon-btn ic-danger" title="Stop Job" aria-label="Stop" onclick="stopJob('${ns}','${name}')">${SICO.stop}</button>` : ""}
-              ${!isActive ? `<button class="icon-btn ic-orange" title="Restart / Retry Job" aria-label="Retry" onclick="retryJob('${ns}','${name}')">${SICO.retry}</button>` : ""}
-              <button class="icon-btn ic-danger" title="Delete Job" aria-label="Delete" onclick="deleteJob('${ns}','${name}')">${SICO.trash}</button>
-            </div>
-          </td>
-        </tr>`;
-      })
-      .join("");
+    body.innerHTML = filtered.map(renderJobRow).join("");
   };
 
   window.openJobDrawer = async function (ns, name) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,10 +16,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "github.com/kubeocto/kubeocto/api/v1alpha1"
@@ -31,18 +34,33 @@ type ModelEndpointReconciler struct {
 }
 
 func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	var ep v1alpha1.ModelEndpoint
 	if err := r.Get(ctx, req.NamespacedName, &ep); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	origStatus := ep.DeepCopy().Status
 
 	adapter := strings.ToLower(strings.TrimSpace(ep.Spec.Adapter))
 	if adapter == "" {
 		adapter = "litellm"
 	}
 
+	resolved, healthyCount := r.resolveEndpointBackends(ctx, &ep)
+	litellmYAML := BuildLiteLLMYAML(&ep, resolved)
+	genCM, genRoute, syncMsgs := r.syncEndpointAdapters(ctx, &ep, adapter, litellmYAML, resolved)
+	applyEndpointStatus(&ep, resolved, healthyCount, genCM, genRoute, litellmYAML, syncMsgs)
+
+	if modelEndpointStatusChanged(&origStatus, &ep.Status) {
+		now := metav1.Now()
+		ep.Status.LastSyncedAt = &now
+		if err := r.Status().Update(ctx, &ep); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+}
+
+func (r *ModelEndpointReconciler) resolveEndpointBackends(ctx context.Context, ep *v1alpha1.ModelEndpoint) ([]v1alpha1.ModelEndpointBackendStatus, int) {
 	resolved := make([]v1alpha1.ModelEndpointBackendStatus, 0, len(ep.Spec.Backends))
 	healthyCount := 0
 	for _, b := range ep.Spec.Backends {
@@ -54,15 +72,9 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		if prio <= 0 {
 			prio = 1
 		}
-		st := v1alpha1.ModelEndpointBackendStatus{
-			ModelRef: b.ModelRef,
-			Weight:   weight,
-			Priority: prio,
-			Fallback: b.Fallback,
-		}
+		st := v1alpha1.ModelEndpointBackendStatus{ModelRef: b.ModelRef, Weight: weight, Priority: prio, Fallback: b.Fallback}
 		var mdl v1alpha1.Model
 		if err := r.Get(ctx, types.NamespacedName{Namespace: ep.Namespace, Name: b.ModelRef}, &mdl); err != nil {
-			st.Healthy = false
 			st.Message = "Model not found"
 			resolved = append(resolved, st)
 			continue
@@ -72,31 +84,33 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		st.Endpoint = r.resolveModelEndpoint(ctx, &mdl)
 		isReady := mdl.Status.Phase == "Ready" || mdl.Status.Phase == "Loaded"
 		st.Healthy = isReady && st.Endpoint != ""
-		if st.Healthy {
+		switch {
+		case st.Healthy:
 			healthyCount++
 			st.Message = "healthy"
-		} else if st.Endpoint == "" {
+		case st.Endpoint == "":
 			st.Message = "no active service or server endpoint"
-		} else {
+		default:
 			st.Message = "model phase: " + mdl.Status.Phase
 		}
 		resolved = append(resolved, st)
 	}
-
 	sort.SliceStable(resolved, func(i, j int) bool {
 		if resolved[i].Fallback != resolved[j].Fallback {
 			return !resolved[i].Fallback
 		}
 		return resolved[i].Priority < resolved[j].Priority
 	})
+	return resolved, healthyCount
+}
 
-	litellmYAML := BuildLiteLLMYAML(&ep, resolved)
+func (r *ModelEndpointReconciler) syncEndpointAdapters(ctx context.Context, ep *v1alpha1.ModelEndpoint, adapter, litellmYAML string, resolved []v1alpha1.ModelEndpointBackendStatus) (string, string, []string) {
+	logger := log.FromContext(ctx)
 	var genCM, genRoute string
 	var syncMsgs []string
 
 	if adapter == "litellm" || adapter == "both" {
-		cmName := ep.Name + "-litellm"
-		cmKey := "config.yaml"
+		cmName, cmKey := ep.Name+"-litellm", "config.yaml"
 		if ep.Spec.LiteLLM != nil {
 			if ep.Spec.LiteLLM.ConfigMapName != "" {
 				cmName = ep.Spec.LiteLLM.ConfigMapName
@@ -105,7 +119,7 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 				cmKey = ep.Spec.LiteLLM.ConfigMapKey
 			}
 		}
-		if err := r.reconcileLiteLLMConfigMap(ctx, &ep, cmName, cmKey, litellmYAML); err != nil {
+		if err := r.reconcileLiteLLMConfigMap(ctx, ep, cmName, cmKey, litellmYAML); err != nil {
 			logger.Error(err, "failed to reconcile LiteLLM ConfigMap", "configMap", cmName)
 			syncMsgs = append(syncMsgs, "litellm cm error: "+err.Error())
 		} else {
@@ -118,15 +132,17 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		if ep.Spec.Gateway != nil && ep.Spec.Gateway.HTTPRouteName != "" {
 			routeName = ep.Spec.Gateway.HTTPRouteName
 		}
-		if err := r.reconcileHTTPRoute(ctx, &ep, routeName, resolved); err != nil {
+		if err := r.reconcileHTTPRoute(ctx, ep, routeName, resolved); err != nil {
 			logger.Info("Gateway API HTTPRoute sync skipped or failed", "route", routeName, "err", err.Error())
 			syncMsgs = append(syncMsgs, "gateway-api: "+err.Error())
 		} else {
 			genRoute = routeName
 		}
 	}
+	return genCM, genRoute, syncMsgs
+}
 
-	now := metav1.Now()
+func applyEndpointStatus(ep *v1alpha1.ModelEndpoint, resolved []v1alpha1.ModelEndpointBackendStatus, healthyCount int, genCM, genRoute, litellmYAML string, syncMsgs []string) {
 	phase := "Pending"
 	if len(resolved) > 0 && healthyCount == len(resolved) {
 		phase = "Ready"
@@ -137,7 +153,6 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if len(syncMsgs) > 0 {
 		msg += " (" + strings.Join(syncMsgs, "; ") + ")"
 	}
-
 	ep.Status.Phase = phase
 	ep.Status.HealthyBackends = healthyCount
 	ep.Status.TotalBackends = len(resolved)
@@ -145,13 +160,7 @@ func (r *ModelEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	ep.Status.GeneratedConfigMap = genCM
 	ep.Status.GeneratedHTTPRoute = genRoute
 	ep.Status.LiteLLMYAML = litellmYAML
-	ep.Status.LastSyncedAt = &now
 	ep.Status.Message = msg
-
-	if err := r.Status().Update(ctx, &ep); err != nil {
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
 
 func (r *ModelEndpointReconciler) resolveModelEndpoint(ctx context.Context, mdl *v1alpha1.Model) string {
@@ -284,8 +293,11 @@ func (r *ModelEndpointReconciler) reconcileHTTPRoute(ctx context.Context, ep *v1
 		}
 		svcName := strings.ReplaceAll(b.ModelRef, ".", "-")
 		port := int64(8000)
-		if b.Engine == "sglang" {
+		switch b.Engine {
+		case "sglang":
 			port = 30000
+		case "tensorfold":
+			port = 8080
 		}
 		backendRefs = append(backendRefs, map[string]any{
 			"name":   svcName,
@@ -341,13 +353,16 @@ func (r *ModelEndpointReconciler) reconcileHTTPRoute(ctx context.Context, ep *v1
 	if err != nil {
 		return err
 	}
+	if equality.Semantic.DeepEqual(existing.Object["spec"], spec) {
+		return nil
+	}
 	existing.Object["spec"] = spec
 	return r.Update(ctx, existing)
 }
 
 func (r *ModelEndpointReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.ModelEndpoint{}).
+		For(&v1alpha1.ModelEndpoint{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&corev1.ConfigMap{}).
 		Watches(&v1alpha1.Model{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 			var list v1alpha1.ModelEndpointList
@@ -364,6 +379,6 @@ func (r *ModelEndpointReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				}
 			}
 			return reqs
-		})).
+		}), builder.WithPredicates(modelEndpointModelWatchPredicate())).
 		Complete(r)
 }

@@ -29,6 +29,10 @@ type CatalogTemplate struct {
 	Tags          []string `json:"tags"`
 }
 
+type liveServerMem struct {
+	total, used, free float64
+}
+
 func (s *Server) handlePlacementRecommend(w http.ResponseWriter, r *http.Request) {
 	var req domain.PlacementRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -55,64 +59,81 @@ func (s *Server) handlePlacementRecommend(w http.ResponseWriter, r *http.Request
 	var nodes corev1.NodeList
 	_ = s.Client.List(ctx, &nodes)
 
-	nodeByName := make(map[string]corev1.Node, len(nodes.Items))
-	for _, n := range nodes.Items {
-		nodeByName[n.Name] = n
-	}
-
-	// Build cache lookup: which servers/nodes already have weights matching req.Source
+	nodeByName := indexNodesByName(nodes.Items)
 	srcLow := strings.ToLower(strings.TrimSpace(req.Source))
+	cachedNodes, cachedAllK8s := buildPlacementCacheIndex(caches.Items, srcLow)
+	liveServers := s.liveTelemetryMemoryMap()
+	usedByServer := estimateFallbackUsedByServer(models.Items)
+
+	caps := make([]domain.ServerCapacity, 0, len(srvs.Items))
+	for _, srv := range srvs.Items {
+		caps = append(caps, buildPlacementServerCapacity(&srv, srcLow, nodeByName, liveServers, usedByServer, cachedNodes, cachedAllK8s))
+	}
+	writeJSON(w, http.StatusOK, domain.RecommendPlacement(req, hfCfg, caps))
+}
+
+func indexNodesByName(nodes []corev1.Node) map[string]corev1.Node {
+	out := make(map[string]corev1.Node, len(nodes))
+	for _, n := range nodes {
+		out[n.Name] = n
+	}
+	return out
+}
+
+func buildPlacementCacheIndex(caches []v1alpha1.ModelCache, srcLow string) (map[string]bool, bool) {
 	cachedNodes := map[string]bool{}
 	cachedAllK8s := false
-	for _, mc := range caches.Items {
-		hit := false
-		if srcLow != "" {
-			if mc.Spec.Contents != nil {
-				for _, mID := range mc.Spec.Contents.Models {
-					if strings.EqualFold(strings.TrimSpace(mID), srcLow) {
-						hit = true
-						break
-					}
-				}
-			}
-			if !hit {
-				for _, a := range mc.Status.CachedItems {
-					if strings.EqualFold(strings.TrimSpace(a.ID), srcLow) {
-						hit = true
-						break
-					}
-				}
-			}
+	if srcLow == "" {
+		return cachedNodes, false
+	}
+	for _, mc := range caches {
+		if !cacheContainsSource(&mc, srcLow) {
+			continue
 		}
-		if hit {
-			nodeName := mc.Status.NodeName
-			if nodeName == "" {
-				nodeName = mc.Spec.Storage.NodeName
-			}
-			if nodeName != "" {
-				cachedNodes[nodeName] = true
-			} else {
-				// Shared RWX cache accessible from any Kubernetes node
-				cachedAllK8s = true
-			}
+		nodeName := mc.Status.NodeName
+		if nodeName == "" {
+			nodeName = mc.Spec.Storage.NodeName
+		}
+		if nodeName != "" {
+			cachedNodes[nodeName] = true
+		} else {
+			cachedAllK8s = true
 		}
 	}
+	return cachedNodes, cachedAllK8s
+}
 
-	// Prefer live telemetry memory snapshot (actual pod memory requests on K8s nodes & oMLX live stats)
-	var liveServers map[string]struct {
-		total, used, free float64
-	}
-	if s.Telemetry != nil {
-		snap := s.Telemetry.Snapshot("")
-		liveServers = make(map[string]struct{ total, used, free float64 }, len(snap.Servers))
-		for k, sm := range snap.Servers {
-			liveServers[k] = struct{ total, used, free float64 }{total: sm.TotalGiB, used: sm.UsedGiB, free: sm.FreeGiB}
+func cacheContainsSource(mc *v1alpha1.ModelCache, srcLow string) bool {
+	if mc.Spec.Contents != nil {
+		for _, mID := range mc.Spec.Contents.Models {
+			if strings.EqualFold(strings.TrimSpace(mID), srcLow) {
+				return true
+			}
 		}
 	}
+	for _, a := range mc.Status.CachedItems {
+		if strings.EqualFold(strings.TrimSpace(a.ID), srcLow) {
+			return true
+		}
+	}
+	return false
+}
 
-	// Fallback estimate of already-used memory per server from active Model CRs (used only when live telemetry is unavailable)
+func (s *Server) liveTelemetryMemoryMap() map[string]liveServerMem {
+	if s.Telemetry == nil {
+		return nil
+	}
+	snap := s.Telemetry.Snapshot("")
+	out := make(map[string]liveServerMem, len(snap.Servers))
+	for k, sm := range snap.Servers {
+		out[k] = liveServerMem{total: sm.TotalGiB, used: sm.UsedGiB, free: sm.FreeGiB}
+	}
+	return out
+}
+
+func estimateFallbackUsedByServer(models []v1alpha1.Model) map[string]float64 {
 	usedByServer := map[string]float64{}
-	for _, m := range models.Items {
+	for _, m := range models {
 		if m.Spec.State == v1alpha1.ModelStateUnloaded || m.Status.Phase == "Stopped" || m.Status.Phase == "Unloaded" || (m.Spec.Replicas != nil && *m.Spec.Replicas == 0) {
 			continue
 		}
@@ -126,77 +147,72 @@ func (s *Server) handlePlacementRecommend(w http.ResponseWriter, r *http.Request
 			usedByServer[ref] += mFP.WeightsGiB + mFP.OverheadGiB
 		}
 	}
+	return usedByServer
+}
 
-	caps := make([]domain.ServerCapacity, 0, len(srvs.Items))
-	for _, srv := range srvs.Items {
-		totalGiB := domain.ParseMemoryGiB(srv.Status.Memory)
-		unified := srv.Spec.Type == v1alpha1.ServerTypeOmlx
-		gpuCount := 0
+func buildPlacementServerCapacity(
+	srv *v1alpha1.ModelServer,
+	srcLow string,
+	nodeByName map[string]corev1.Node,
+	liveServers map[string]liveServerMem,
+	usedByServer map[string]float64,
+	cachedNodes map[string]bool,
+	cachedAllK8s bool,
+) domain.ServerCapacity {
+	totalGiB := domain.ParseMemoryGiB(srv.Status.Memory)
+	unified := srv.Spec.Type == v1alpha1.ServerTypeOmlx || srv.Spec.Type == v1alpha1.ServerTypeTensorFold
+	gpuCount := 0
 
-		if srv.Spec.Type == v1alpha1.ServerTypeKubernetes && srv.Spec.Kubernetes != nil {
-			if node, ok := nodeByName[srv.Spec.Kubernetes.NodeName]; ok {
-				if q, hasGPU := node.Status.Allocatable[corev1.ResourceName("nvidia.com/gpu")]; hasGPU {
-					gpuCount = int(q.Value())
-				}
-				if totalGiB == 0 {
-					memBytes := node.Status.Allocatable.Memory().Value()
-					if memBytes > 0 {
-						totalGiB = float64(memBytes) / (1024.0 * 1024.0 * 1024.0)
-					}
-				}
-				// Detect unified-memory ARM64/Jetson/Grace nodes by architecture label
-				if arch := node.Labels["kubernetes.io/arch"]; arch == "arm64" {
-					unified = true
+	if srv.Spec.Type == v1alpha1.ServerTypeKubernetes && srv.Spec.Kubernetes != nil {
+		if node, ok := nodeByName[srv.Spec.Kubernetes.NodeName]; ok {
+			if q, hasGPU := node.Status.Allocatable[corev1.ResourceName("nvidia.com/gpu")]; hasGPU {
+				gpuCount = int(q.Value())
+			}
+			if totalGiB == 0 {
+				if memBytes := node.Status.Allocatable.Memory().Value(); memBytes > 0 {
+					totalGiB = float64(memBytes) / (1024.0 * 1024.0 * 1024.0)
 				}
 			}
-		}
-
-		used := usedByServer[srv.Name]
-		free := totalGiB - used
-		if free < 0 {
-			free = 0
-		}
-		// Override with real live telemetry when available
-		if ls, ok := liveServers[srv.Namespace+"/"+srv.Name]; ok && ls.total > 0 {
-			totalGiB = ls.total
-			used = ls.used
-			free = ls.free
-		}
-		cached := cachedNodes[srv.Name]
-		if !cached && srv.Spec.Type == v1alpha1.ServerTypeKubernetes {
-			if cachedAllK8s {
-				cached = true
-			} else if srv.Spec.Kubernetes != nil {
-				cached = cachedNodes[srv.Spec.Kubernetes.NodeName]
+			if node.Labels["kubernetes.io/arch"] == "arm64" {
+				unified = true
 			}
 		}
-		// Also check if oMLX already lists this model on disk
-		if !cached && srcLow != "" {
-			for _, mm := range srv.Status.Models {
-				if strings.Contains(strings.ToLower(mm), srcLow) {
-					cached = true
-					break
-				}
-			}
-		}
-
-		caps = append(caps, domain.ServerCapacity{
-			Name:           srv.Name,
-			Namespace:      srv.Namespace,
-			Type:           srv.Spec.Type,
-			Ready:          srv.Status.Ready,
-			TotalMemoryGiB: totalGiB,
-			UsedMemoryGiB:  used,
-			FreeMemoryGiB:  free,
-			UnifiedMemory:  unified,
-			GPUCount:       gpuCount,
-			CachedOnServer: cached,
-			LoadedModels:   srv.Status.LoadedModels,
-		})
 	}
 
-	rec := domain.RecommendPlacement(req, hfCfg, caps)
-	writeJSON(w, http.StatusOK, rec)
+	used := usedByServer[srv.Name]
+	free := totalGiB - used
+	if free < 0 {
+		free = 0
+	}
+	if ls, ok := liveServers[srv.Namespace+"/"+srv.Name]; ok && ls.total > 0 {
+		totalGiB, used, free = ls.total, ls.used, ls.free
+	}
+	return domain.ServerCapacity{
+		Name: srv.Name, Namespace: srv.Namespace, Type: srv.Spec.Type, Ready: srv.Status.Ready,
+		TotalMemoryGiB: totalGiB, UsedMemoryGiB: used, FreeMemoryGiB: free,
+		UnifiedMemory: unified, GPUCount: gpuCount,
+		CachedOnServer: isSourceCachedOnServer(srv, srcLow, cachedNodes, cachedAllK8s),
+		LoadedModels:   srv.Status.LoadedModels,
+	}
+}
+
+func isSourceCachedOnServer(srv *v1alpha1.ModelServer, srcLow string, cachedNodes map[string]bool, cachedAllK8s bool) bool {
+	if cachedNodes[srv.Name] {
+		return true
+	}
+	if srv.Spec.Type == v1alpha1.ServerTypeKubernetes {
+		if cachedAllK8s || (srv.Spec.Kubernetes != nil && cachedNodes[srv.Spec.Kubernetes.NodeName]) {
+			return true
+		}
+	}
+	if srcLow != "" {
+		for _, mm := range srv.Status.Models {
+			if strings.Contains(strings.ToLower(mm), srcLow) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Server) handleCatalogTemplates(w http.ResponseWriter, r *http.Request) {
@@ -222,6 +238,26 @@ func (s *Server) handleCatalogTemplates(w http.ResponseWriter, r *http.Request) 
 			DefaultPort:  30000,
 			DefaultArgs:  []string{"--mem-fraction-static", "0.88", "--enable-metrics"},
 			Tags:         []string{"gpu", "radix-attention", "agents"},
+		},
+		{
+			ID:           "tensorfold-cuda",
+			Name:         "TensorFold Server (CUDA / Thor sm_110)",
+			Engine:       "tensorfold",
+			ServerType:   "kubernetes",
+			Description:  "Zig native CUDA/Metal engine with byte-exact speculative decoding and NVFP4/TFQ kernels.",
+			DefaultImage: "ghcr.io/ashhart/tensorfold:latest",
+			DefaultPort:  8080,
+			DefaultArgs:  []string{"--context", "32768", "--parallel", "4"},
+			Tags:         []string{"gpu", "thor-sm110", "spec-decode", "nvfp4"},
+		},
+		{
+			ID:          "tensorfold-remote",
+			Name:        "TensorFold Remote / Apple Silicon (Metal)",
+			Engine:      "tensorfold",
+			ServerType:  "tensorfold",
+			Description: "Agentless remote TensorFold endpoint (e.g., Apple Silicon Mac running tensorfold serve).",
+			DefaultPort: 8080,
+			Tags:        []string{"apple-silicon", "metal", "spec-decode"},
 		},
 		{
 			ID:           "nim-trtllm",
@@ -271,79 +307,91 @@ var builtinNIMCatalog = []NIMCatalogItem{
 
 func (s *Server) handleNIMSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	items := make([]NIMCatalogItem, 0, 12)
-
-	// Try live NVIDIA NGC public catalog API filtered to orgName=nim
-	if len(q) >= 2 {
-		queryObj, _ := json.Marshal(map[string]any{
-			"query":    q,
-			"filters":  []map[string]string{{"field": "orgName", "value": "nim"}},
-			"pageSize": 12,
-		})
-		u := "https://api.ngc.nvidia.com/v2/search/catalog/resources/CONTAINER?q=" + url.QueryEscape(string(queryObj))
-		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-		defer cancel()
-		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil); err == nil {
-			req.Header.Set("Accept", "application/json")
-			if resp, err := http.DefaultClient.Do(req); err == nil {
-				defer resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					var raw struct {
-						Results []struct {
-							Resources []struct {
-								OrgName     string `json:"orgName"`
-								TeamName    string `json:"teamName"`
-								Name        string `json:"name"`
-								DisplayName string `json:"displayName"`
-								Description string `json:"description"`
-								ResourceID  string `json:"resourceId"`
-							} `json:"resources"`
-						} `json:"results"`
-					}
-					if json.NewDecoder(resp.Body).Decode(&raw) == nil {
-						seen := map[string]bool{}
-						for _, grp := range raw.Results {
-							for _, res := range grp.Resources {
-								if res.OrgName != "nim" || res.Name == "" {
-									continue
-								}
-								id := res.Name
-								if res.TeamName != "" {
-									id = res.TeamName + "/" + res.Name
-								}
-								if seen[id] {
-									continue
-								}
-								seen[id] = true
-								hCfg := domain.InferModelConfigHeuristic(id)
-								hFP := domain.EstimateFootprint(domain.PlacementRequest{Source: id}, hCfg)
-								items = append(items, NIMCatalogItem{
-									ID:                  id,
-									Image:               fmt.Sprintf("nvcr.io/nim/%s:latest", id),
-									DisplayName:         res.DisplayName,
-									Description:         res.Description,
-									EstimatedWeightsGiB: hFP.WeightsGiB,
-									Source:              "ngc",
-								})
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Air-gap / fallback: filter curated built-in NIM catalog
+	items := searchLiveNGCCatalog(r.Context(), q)
 	if len(items) == 0 {
-		ql := strings.ToLower(q)
-		for _, it := range builtinNIMCatalog {
-			if ql == "" || strings.Contains(strings.ToLower(it.ID), ql) || strings.Contains(strings.ToLower(it.DisplayName), ql) {
-				cp := it
-				hCfg := domain.InferModelConfigHeuristic(cp.ID)
-				cp.EstimatedWeightsGiB = domain.EstimateFootprint(domain.PlacementRequest{Source: cp.ID}, hCfg).WeightsGiB
-				items = append(items, cp)
-			}
-		}
+		items = searchBuiltinNIMCatalog(q)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func searchLiveNGCCatalog(parentCtx context.Context, q string) []NIMCatalogItem {
+	if len(q) < 2 {
+		return nil
+	}
+	queryObj, _ := json.Marshal(map[string]any{
+		"query":    q,
+		"filters":  []map[string]string{{"field": "orgName", "value": "nim"}},
+		"pageSize": 12,
+	})
+	u := "https://api.ngc.nvidia.com/v2/search/catalog/resources/CONTAINER?q=" + url.QueryEscape(string(queryObj))
+	ctx, cancel := context.WithTimeout(parentCtx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var raw struct {
+		Results []struct {
+			Resources []struct {
+				OrgName     string `json:"orgName"`
+				TeamName    string `json:"teamName"`
+				Name        string `json:"name"`
+				DisplayName string `json:"displayName"`
+				Description string `json:"description"`
+				ResourceID  string `json:"resourceId"`
+			} `json:"resources"`
+		} `json:"results"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&raw) != nil {
+		return nil
+	}
+	items := make([]NIMCatalogItem, 0, 12)
+	seen := map[string]bool{}
+	for _, grp := range raw.Results {
+		for _, res := range grp.Resources {
+			if res.OrgName != "nim" || res.Name == "" {
+				continue
+			}
+			id := res.Name
+			if res.TeamName != "" {
+				id = res.TeamName + "/" + res.Name
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			hCfg := domain.InferModelConfigHeuristic(id)
+			hFP := domain.EstimateFootprint(domain.PlacementRequest{Source: id}, hCfg)
+			items = append(items, NIMCatalogItem{
+				ID: id, Image: fmt.Sprintf("nvcr.io/nim/%s:latest", id),
+				DisplayName: res.DisplayName, Description: res.Description,
+				EstimatedWeightsGiB: hFP.WeightsGiB, Source: "ngc",
+			})
+		}
+	}
+	return items
+}
+
+func searchBuiltinNIMCatalog(q string) []NIMCatalogItem {
+	ql := strings.ToLower(q)
+	items := make([]NIMCatalogItem, 0, len(builtinNIMCatalog))
+	for _, it := range builtinNIMCatalog {
+		if ql != "" && !strings.Contains(strings.ToLower(it.ID), ql) && !strings.Contains(strings.ToLower(it.DisplayName), ql) {
+			continue
+		}
+		cp := it
+		hCfg := domain.InferModelConfigHeuristic(cp.ID)
+		cp.EstimatedWeightsGiB = domain.EstimateFootprint(domain.PlacementRequest{Source: cp.ID}, hCfg).WeightsGiB
+		items = append(items, cp)
+	}
+	return items
 }

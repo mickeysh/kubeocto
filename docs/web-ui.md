@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.8`)
+# KubeOcto Web UI & REST API (`v0.3.9`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -13,13 +13,13 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 - **Dark mode by default** with a persistent Light/Dark toggle (`localStorage`) and non-destructive 10s auto-refresh.
 
 ### 2. Full Server CRUD (`+ Add Server` & Server Drawer)
-- Register **Apple Silicon (oMLX)** servers (endpoint URL, Secret picker showing names/keys only, `discoverModels` toggle) or **Kubernetes GPU** nodes (cluster Node picker, `runtimeClassName`, `defaultHostNetwork`).
-- **Test Connection** button validates oMLX reachability/auth or Kubernetes Node readiness before creating the `ModelServer`.
-- Click any server card to edit `syncInterval`, toggle discovery, delete the server, or **one-click Adopt** any discovered unmanaged oMLX models as managed `Model` CRs.
+- Register **Apple Silicon (oMLX)** servers (endpoint URL, Secret picker showing names/keys only, `discoverModels` toggle), **TensorFold (Remote / Mac)** servers (`v0.3.9`, agentless HTTP observe/discovery/benchmarks/Playground), or **Kubernetes GPU / Thor** nodes (cluster Node picker, `runtimeClassName`, `defaultHostNetwork`).
+- **Test Connection** button validates oMLX / TensorFold reachability & auth or Kubernetes Node readiness before creating the `ModelServer`.
+- Click any server card to edit `syncInterval`, toggle discovery, delete the server, or **one-click Adopt** any discovered unmanaged oMLX or TensorFold models as managed `Model` CRs.
 
 ### 3. Deploy, Clone & Bidirectional Form ↔ Raw YAML (`+ Deploy Model`)
 - **Apple Silicon (oMLX) mode:** HuggingFace repo auto-download, desired state (`loaded` / `on-demand`), oMLX parameters (`max_context_window`, `ttl_seconds`, `temperature`, `pinned`, `enable_thinking`, `qwen4_ple_ssd_offload`, `deleteFromDiskOnDelete`), and optional **Smoke Test** (reuses server auth automatically).
-- **Kubernetes GPU (vLLM & Native SGLang) mode:** Engine selector supporting **vLLM** and **SGLang** (`v0.3.4`, auto-builds `python3 -m sglang.launch_server` on port `30000` with `lmsysorg/sglang:latest` and native SGLang Prometheus metrics scraping), multi-server placement checkboxes, container image, port, memory request, typed engine arguments (`--gpu-memory-utilization`, `--max-model-len`, `--max-num-seqs`, `--kv-cache-dtype`, `--reasoning-parser`, `--tool-call-parser`, extra CLI args), optional `mem-guard` initContainer, hostPath volume mount, **Smoke Test Type** selector (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`), and **ClusterIP Service** (enabled by default).
+- **Kubernetes GPU (vLLM, Native SGLang & TensorFold) mode:** Engine selector supporting **vLLM**, **SGLang** (`v0.3.4`), and **TensorFold** (`v0.3.9`, `tensorfold serve` on port `8080` for CUDA / Thor `sm_110` or remote TensorFold servers, with native TensorFold v1.4.4 Prometheus metrics scraping), multi-server placement checkboxes, **server-aware parameter auto-fill** (automatically adapts `--gpu-mem-util` / `--mem-fraction-static`, `--max-model-len` / `--context-length` / `--context`, `--max-num-seqs` / `--parallel`, parsers, and extra args when selecting a model or target servers), container image, port, memory request, optional `mem-guard` initContainer, hostPath volume mount, **Smoke Test Type** selector (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`), and **ClusterIP Service** (enabled by default).
 - **Bidirectional Form ↔ Raw YAML sync:** Switching from **Form → Raw YAML** renders the exact `Model` manifest for your current engine and parameters; editing or pasting YAML and switching **Raw YAML → Form** automatically switches the engine mode and populates all matching form fields.
 - **Clone Model:** Pre-fills the Deploy modal with any existing model's configuration.
 
@@ -59,7 +59,8 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 
 ### 10. Diagnostics, Support Bundle & Optional UI Auth (`Activity & Diagnostics` — `v0.3.3`)
 - **Sanitized Support Bundle:** One-click `.tar.gz` export (`GET /api/v1/support-bundle`) containing CRDs, K8s events, and telemetry with sensitive env vars redacted to `[REDACTED]`.
-- **Optional UI Auth & 3-Tier RBAC (`v0.3.7`):** Supports `--ui-auth-mode=none|token|proxy|ldap` enforcing `viewer` (read-only + DuckDB SQL + Capacity Planner + Playground chat + smoke tests), `operator` (day-2 Models, Benchmarks, Optimizations, Jobs & cache warm/scan), and `admin` (Servers, Caches CRUD/prune, Endpoints) roles. Includes a full-screen Sign-In overlay for LDAP & Bearer tokens, top-bar user/role badge with Sign Out, and role-aware action visibility.
+- **Optional UI Auth & 3-Tier RBAC (`v0.3.7` / `v0.3.9`):** Supports `--ui-auth-mode=none|token|proxy|ldap|oidc` enforcing `viewer` (read-only + DuckDB SQL + Capacity Planner + Playground chat + smoke tests), `operator` (day-2 Models, Benchmarks, Optimizations, Jobs & cache warm/scan), and `admin` (Servers, Caches CRUD/prune, Endpoints) roles. Includes native **OIDC / Keycloak** Auth Code + PKCE `S256` SSO (`v0.3.9`), LDAP & Bearer token Sign-In overlay, top-bar user/role badge with Sign Out, and role-aware action visibility.
+- **Embedded Streamable HTTP MCP (`v0.3.9`):** Optional cluster-internal `--mcp-bind-address=:8095` (`/mcp`) endpoint exposing 12 KubeOcto tools directly from the controller/API binary for AgentGateway and MCP clients.
 
 ### 11. Automated Parameter Optimization & Logical Endpoints (`v0.3.5`)
 - **Test & Tune → Optimize (`ModelOptimization`):** Auto-adapts search space fields for Kubernetes GPU models (auto-prefilling `gpuMemoryUtilization` & `maxNumSeqs` from existing args) vs. Apple Silicon **oMLX** models (`maxContextWindow`, `enableThinking`, `qwen4PleSSDOffload`, `temperature`), shows trial progress, constraint pass/fail badges, Pareto badges, and one-click **Apply** to promote the winning trial as a new `Model` revision.
@@ -100,7 +101,7 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `PATCH /api/v1/models/{ns}/{name}` | Patch state, `replicas`, `serverRefs`, oMLX settings, vLLM/SGLang args, `smokeTest`, or `service` |
 | `DELETE /api/v1/models/{ns}/{name}` | Delete a `Model` |
 | `POST /api/v1/models/{ns}/{name}/smoke` | Trigger an on-demand live smoke test (Kubernetes or oMLX) |
-| `GET /api/v1/drivers` | List registered capability-based engine drivers (`vllm`, `sglang`, `omlx`, `nim`) and their capabilities (`v0.3.4`) |
+| `GET /api/v1/drivers` | List registered capability-based engine drivers (`vllm`, `sglang`, `tensorfold`, `omlx`, `nim`) and their capabilities (`v0.3.4` / `v0.3.9`) |
 | `GET /api/v1/activity` | Recent reconciliation and rollback activity feed |
 | `GET /api/v1/activity/logs` | Fetch pod container logs, Kubernetes events, and conditions for a `Model` or `ModelServer` |
 | `GET /api/v1/benchmarks` | List persisted `ModelBenchmark` runs |
@@ -124,6 +125,8 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `GET /api/v1/telemetry` | Live node free memory & model sparkline series |
 | `GET /api/v1/auth/me` | Current UI Auth mode, username, groups, and role (`admin` \| `operator` \| `viewer`) |
 | `POST /api/v1/auth/login` · `POST /api/v1/auth/logout` | Authenticate via LDAP/AD (`mode: ldap`) to issue/clear an `HttpOnly` HS256 JWT session cookie & Bearer token (`v0.3.7`) |
+| `GET /api/v1/auth/oidc/login` · `/callback` · `/logout` | Native OIDC / Keycloak Authorization Code + PKCE (`S256`) login, callback, and RP-initiated logout (`mode: oidc`, `v0.3.9`) |
+| `POST /mcp` (port `:8095`) | Embedded cluster-internal Streamable HTTP MCP endpoint exposing 12 KubeOcto tools (`mcp.enabled: true`, `v0.3.9`) |
 | `GET /api/v1/support-bundle` | Download sanitized `.tar.gz` diagnostics bundle |
 | `POST /api/v1/placement/recommend` | Capacity Planner: HF `config.json` weights + KV-cache footprint, ranked servers & model-family vLLM/SGLang arg recommendations (`v0.3.6`) |
 | `GET /api/v1/catalog/templates` | Curated one-click engine deployment templates (`v0.3.6`) |

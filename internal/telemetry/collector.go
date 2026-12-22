@@ -162,15 +162,34 @@ func (c *Collector) PollOnce(ctx context.Context) {
 	var podList corev1.PodList
 	_ = c.Client.List(ctx, &podList)
 
-	nodesByName := make(map[string]*corev1.Node, len(nodeList.Items))
-	for i := range nodeList.Items {
-		nodesByName[nodeList.Items[i].Name] = &nodeList.Items[i]
-	}
+	nextServers := collectServerMemorySnapshot(srvList.Items, mdlList.Items, nodeList.Items, podList.Items)
+	activeModels := c.pollModelMetrics(ctx, mdlList.Items, time.Now())
 
-	// Sum requested/limited memory per K8s node for running/pending pods.
+	latestSamples := c.commitSnapshot(nextServers, activeModels, len(mdlList.Items))
+	updatePrometheusMetrics(nextServers, mdlList.Items, latestSamples, cacheList.Items)
+}
+
+func collectServerMemorySnapshot(servers []v1alpha1.ModelServer, models []v1alpha1.Model, nodes []corev1.Node, pods []corev1.Pod) map[string]ServerMemory {
+	nodesByName := make(map[string]*corev1.Node, len(nodes))
+	for i := range nodes {
+		nodesByName[nodes[i].Name] = &nodes[i]
+	}
+	nodeUsedBytes := sumNodePodMemoryBytes(pods)
+	omlxUsedGiB := sumLoadedOmlxMemoryGiB(models)
+
+	nextServers := make(map[string]ServerMemory, len(servers))
+	for i := range servers {
+		srv := &servers[i]
+		key := srv.Namespace + "/" + srv.Name
+		nextServers[key] = computeServerMemory(srv, key, nodesByName, nodeUsedBytes, omlxUsedGiB)
+	}
+	return nextServers
+}
+
+func sumNodePodMemoryBytes(pods []corev1.Pod) map[string]int64 {
 	nodeUsedBytes := make(map[string]int64)
-	for i := range podList.Items {
-		p := &podList.Items[i]
+	for i := range pods {
+		p := &pods[i]
 		if p.Spec.NodeName == "" || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 			continue
 		}
@@ -182,11 +201,13 @@ func (c *Collector) PollOnce(ctx context.Context) {
 			nodeUsedBytes[p.Spec.NodeName] += req
 		}
 	}
+	return nodeUsedBytes
+}
 
-	// Sum loaded oMLX model sizes per server as fallback used memory.
+func sumLoadedOmlxMemoryGiB(models []v1alpha1.Model) map[string]float64 {
 	omlxUsedGiB := make(map[string]float64)
-	for i := range mdlList.Items {
-		m := &mdlList.Items[i]
+	for i := range models {
+		m := &models[i]
 		if !m.Status.Loaded {
 			continue
 		}
@@ -198,115 +219,140 @@ func (c *Collector) PollOnce(ctx context.Context) {
 			omlxUsedGiB[m.Namespace+"/"+ref] += sz
 		}
 	}
+	return omlxUsedGiB
+}
 
-	nextServers := make(map[string]ServerMemory, len(srvList.Items))
-	for i := range srvList.Items {
-		srv := &srvList.Items[i]
-		key := srv.Namespace + "/" + srv.Name
-		sm := ServerMemory{
-			Namespace: srv.Namespace,
-			Name:      srv.Name,
-			Type:      string(srv.Spec.Type),
+func computeServerMemory(srv *v1alpha1.ModelServer, key string, nodesByName map[string]*corev1.Node, nodeUsedBytes map[string]int64, omlxUsedGiB map[string]float64) ServerMemory {
+	sm := ServerMemory{Namespace: srv.Namespace, Name: srv.Name, Type: string(srv.Spec.Type)}
+	if srv.Spec.Type == v1alpha1.ServerTypeKubernetes && srv.Spec.Kubernetes != nil {
+		if node, ok := nodesByName[srv.Spec.Kubernetes.NodeName]; ok {
+			totalB := node.Status.Allocatable.Memory().Value()
+			if totalB == 0 {
+				totalB = node.Status.Capacity.Memory().Value()
+			}
+			usedB := nodeUsedBytes[node.Name]
+			sm.TotalGiB = round1(float64(totalB) / (1024 * 1024 * 1024))
+			sm.UsedGiB = round1(float64(usedB) / (1024 * 1024 * 1024))
+			sm.FreeGiB = round1(math.Max(0, sm.TotalGiB-sm.UsedGiB))
+			sm.Source = "node-allocatable"
 		}
-		if srv.Spec.Type == v1alpha1.ServerTypeKubernetes && srv.Spec.Kubernetes != nil {
-			if node, ok := nodesByName[srv.Spec.Kubernetes.NodeName]; ok {
-				totalB := node.Status.Allocatable.Memory().Value()
-				if totalB == 0 {
-					totalB = node.Status.Capacity.Memory().Value()
-				}
-				usedB := nodeUsedBytes[node.Name]
-				sm.TotalGiB = round1(float64(totalB) / (1024 * 1024 * 1024))
-				sm.UsedGiB = round1(float64(usedB) / (1024 * 1024 * 1024))
-				sm.FreeGiB = round1(math.Max(0, sm.TotalGiB-sm.UsedGiB))
-				sm.Source = "node-allocatable"
-			}
-		} else {
-			total, used := parseServerMemoryString(srv.Status.Memory)
-			if used == 0 {
-				used = omlxUsedGiB[key]
-			}
-			sm.TotalGiB = round1(total)
-			sm.UsedGiB = round1(used)
-			if total > 0 {
-				sm.FreeGiB = round1(math.Max(0, total-used))
-			}
-			sm.Source = "omlx-status"
-		}
-		nextServers[key] = sm
+		return sm
 	}
+	total, used := parseServerMemoryString(srv.Status.Memory)
+	if used == 0 {
+		used = omlxUsedGiB[key]
+	}
+	sm.TotalGiB = round1(total)
+	sm.UsedGiB = round1(used)
+	if total > 0 {
+		sm.FreeGiB = round1(math.Max(0, total-used))
+	}
+	sm.Source = "omlx-status"
+	if srv.Spec.Type == v1alpha1.ServerTypeTensorFold {
+		sm.Source = "tensorfold-status"
+	}
+	return sm
+}
 
-	now := time.Now()
-	nowUnix := now.Unix()
+func (c *Collector) pollModelMetrics(ctx context.Context, models []v1alpha1.Model, now time.Time) map[string]bool {
 	activeModels := make(map[string]bool)
-
-	for i := range mdlList.Items {
-		m := &mdlList.Items[i]
+	for i := range models {
+		m := &models[i]
 		if !m.Status.Ready || !m.Status.Loaded {
 			continue
 		}
 		key := m.Namespace + "/" + m.Name
 		activeModels[key] = true
+		sample := c.collectSingleModelSample(ctx, m, key, now)
+		c.appendModelSample(m.Namespace, m.Name, key, sample)
+	}
+	return activeModels
+}
 
-		sample := Sample{Timestamp: nowUnix}
-		drv := drivers.Get(m.Spec.Engine)
-		caps := drv.Capabilities()
-		if caps.SupportsMetrics && caps.MetricsPath != "" {
-			var kvSum, genSum float64
-			var kvN, runSum, waitSum int
-			var hasGen bool
-			for _, st := range m.Status.Servers {
-				if !st.Ready || st.Address == "" || m.Spec.Port <= 0 {
-					continue
-				}
-				url := fmt.Sprintf("http://%s:%d%s", st.Address, m.Spec.Port, caps.MetricsPath)
-				if vm, ok := c.scrapeDriverMetrics(ctx, url, drv); ok {
-					if vm.HasKV {
-						kvSum += vm.KVPct
-						kvN++
-					}
-					runSum += vm.Running
-					waitSum += vm.Waiting
-					if vm.HasGenTokens {
-						genSum += vm.GenerationTokens
-						hasGen = true
-					}
-				}
-			}
-			if kvN > 0 {
-				sample.KVPct = round1(kvSum / float64(kvN))
-			}
-			sample.Running = runSum
-			sample.Waiting = waitSum
-			if hasGen {
-				c.mu.Lock()
-				if prev, ok := c.prevGenToks[key]; ok {
-					dt := now.Sub(prev.at).Seconds()
-					if dt > 0.5 && genSum >= prev.tokens {
-						sample.TokPerSec = round1((genSum - prev.tokens) / dt)
-					}
-				}
-				c.prevGenToks[key] = genCounterState{tokens: genSum, at: now}
-				c.mu.Unlock()
-			}
-		} else if m.Status.KVCacheUsage != "" {
+func (c *Collector) collectSingleModelSample(ctx context.Context, m *v1alpha1.Model, key string, now time.Time) Sample {
+	sample := Sample{Timestamp: now.Unix()}
+	drv := drivers.Get(m.Spec.Engine)
+	caps := drv.Capabilities()
+	if !caps.SupportsMetrics || caps.MetricsPath == "" {
+		if m.Status.KVCacheUsage != "" {
 			sample.KVPct = round1(parsePercent(m.Status.KVCacheUsage))
 		}
-
-		c.mu.Lock()
-		series, ok := c.models[key]
-		if !ok {
-			series = &ModelSeries{Namespace: m.Namespace, Name: m.Name}
-			c.models[key] = series
-		}
-		series.Samples = append(series.Samples, sample)
-		if len(series.Samples) > c.MaxSamples {
-			series.Samples = series.Samples[len(series.Samples)-c.MaxSamples:]
-		}
-		c.mu.Unlock()
+		return sample
 	}
 
-	latestSamples := make(map[string]Sample, len(mdlList.Items))
+	var kvSum, genSum float64
+	var kvN, runSum, waitSum int
+	var hasGen bool
+	for _, st := range m.Status.Servers {
+		if !st.Ready || st.Address == "" {
+			continue
+		}
+		var url string
+		if strings.HasPrefix(st.Address, "http://") || strings.HasPrefix(st.Address, "https://") {
+			url = strings.TrimRight(st.Address, "/") + caps.MetricsPath
+		} else if m.Spec.Port > 0 {
+			url = fmt.Sprintf("http://%s:%d%s", st.Address, m.Spec.Port, caps.MetricsPath)
+		} else {
+			continue
+		}
+		vm, ok := c.scrapeDriverMetrics(ctx, url, drv)
+		if !ok {
+			continue
+		}
+		if vm.HasKV {
+			kvSum += vm.KVPct
+			kvN++
+		}
+		runSum += vm.Running
+		waitSum += vm.Waiting
+		if vm.HasGenTokens {
+			genSum += vm.GenerationTokens
+			hasGen = true
+		}
+	}
+	if kvN > 0 {
+		sample.KVPct = round1(kvSum / float64(kvN))
+	}
+	sample.Running = runSum
+	sample.Waiting = waitSum
+	if hasGen {
+		sample.TokPerSec = c.computeGenTokPerSec(key, genSum, now)
+	}
+	return sample
+}
+
+func (c *Collector) computeGenTokPerSec(key string, genSum float64, now time.Time) float64 {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	var tokPerSec float64
+	if prev, ok := c.prevGenToks[key]; ok {
+		dt := now.Sub(prev.at).Seconds()
+		if dt > 0.5 && genSum >= prev.tokens {
+			tokPerSec = round1((genSum - prev.tokens) / dt)
+		}
+	}
+	c.prevGenToks[key] = genCounterState{tokens: genSum, at: now}
+	return tokPerSec
+}
+
+func (c *Collector) appendModelSample(ns, name, key string, sample Sample) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	series, ok := c.models[key]
+	if !ok {
+		series = &ModelSeries{Namespace: ns, Name: name}
+		c.models[key] = series
+	}
+	series.Samples = append(series.Samples, sample)
+	if len(series.Samples) > c.MaxSamples {
+		series.Samples = series.Samples[len(series.Samples)-c.MaxSamples:]
+	}
+}
+
+func (c *Collector) commitSnapshot(nextServers map[string]ServerMemory, activeModels map[string]bool, modelHint int) map[string]Sample {
+	latestSamples := make(map[string]Sample, modelHint)
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.servers = nextServers
 	for k := range c.models {
 		if !activeModels[k] {
@@ -316,9 +362,7 @@ func (c *Collector) PollOnce(ctx context.Context) {
 			latestSamples[k] = c.models[k].Samples[len(c.models[k].Samples)-1]
 		}
 	}
-	c.mu.Unlock()
-
-	updatePrometheusMetrics(nextServers, mdlList.Items, latestSamples, cacheList.Items)
+	return latestSamples
 }
 
 func (c *Collector) scrapeDriverMetrics(ctx context.Context, metricsURL string, drv drivers.EngineDriver) (drivers.EngineMetrics, bool) {

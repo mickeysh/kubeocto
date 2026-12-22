@@ -11,6 +11,7 @@ type ServerType string
 const (
 	ServerTypeOmlx       ServerType = "omlx"
 	ServerTypeKubernetes ServerType = "kubernetes"
+	ServerTypeTensorFold ServerType = "tensorfold"
 )
 
 // SecretKeyRef selects a key from a Secret in the same namespace.
@@ -55,9 +56,23 @@ type KubernetesServerConfig struct {
 	DefaultHostNetwork bool `json:"defaultHostNetwork,omitempty"`
 }
 
+// TensorFoldServerConfig holds connection and discovery settings for a remote/Apple Silicon TensorFold server.
+type TensorFoldServerConfig struct {
+	// Endpoint is the base URL of the TensorFold server (e.g., "http://mac-studio.local:8080").
+	Endpoint string `json:"endpoint"`
+
+	// AuthSecretRef references an optional Secret containing the TensorFold Bearer API key.
+	// +optional
+	AuthSecretRef *SecretKeyRef `json:"authSecretRef,omitempty"`
+
+	// DiscoverModels reports models served by the server without a matching Model CR.
+	// +optional
+	DiscoverModels bool `json:"discoverModels,omitempty"`
+}
+
 // ModelServerSpec defines an inference host in the KubeOcto fleet.
 type ModelServerSpec struct {
-	// Type selects the server driver: "omlx" or "kubernetes".
+	// Type selects the server driver: "omlx", "kubernetes", or "tensorfold".
 	Type ServerType `json:"type"`
 
 	// Omlx configuration when Type is "omlx".
@@ -67,6 +82,10 @@ type ModelServerSpec struct {
 	// Kubernetes node configuration when Type is "kubernetes".
 	// +optional
 	Kubernetes *KubernetesServerConfig `json:"kubernetes,omitempty"`
+
+	// TensorFold configuration when Type is "tensorfold" (remote/Apple Silicon TensorFold server).
+	// +optional
+	TensorFold *TensorFoldServerConfig `json:"tensorfold,omitempty"`
 
 	// SyncInterval controls how frequently the controller polls this server (default: "30s").
 	// +optional

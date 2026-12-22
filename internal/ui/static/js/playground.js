@@ -87,6 +87,82 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  function buildChatPayloadMsgs(paneId, assistantMsg, systemPrompt) {
+    const payloadMsgs = [];
+    if (systemPrompt) payloadMsgs.push({ role: "system", content: systemPrompt });
+    pg.chats[paneId].forEach((m) => {
+      if (m !== assistantMsg && (m.role === "user" || m.role === "assistant")) {
+        payloadMsgs.push({ role: m.role, content: m.content });
+      }
+    });
+    return payloadMsgs;
+  }
+
+  function applyChatDelta(assistantMsg, d) {
+    if (d.reasoning_content) {
+      if (!assistantMsg.content.startsWith("<think>")) assistantMsg.content = "<think>";
+      assistantMsg.content += d.reasoning_content;
+    }
+    if (d.content) {
+      if (assistantMsg.content.startsWith("<think>") && !assistantMsg.content.includes("</think>")) {
+        assistantMsg.content += "</think>\n";
+      }
+      assistantMsg.content += d.content;
+    }
+  }
+
+  function applySSEEvent(paneId, assistantMsg, curEvent, ev) {
+    if (curEvent === "metrics" || ev.ttftMs !== undefined) {
+      assistantMsg.metrics = ev;
+      const pill = document.getElementById("pgMetrics" + paneId);
+      if (pill) {
+        pill.textContent = `TTFT ${ev.ttftMs ?? "—"}ms · ${ev.tokPerSec ? ev.tokPerSec.toFixed(1) : "—"} tok/s`;
+      }
+      return;
+    }
+    if (ev.choices && ev.choices[0]?.delta) {
+      applyChatDelta(assistantMsg, ev.choices[0].delta);
+    } else if (ev.error) {
+      assistantMsg.content += `\n[Error: ${ev.error}]`;
+    }
+  }
+
+  function processSSELine(paneId, assistantMsg, state, rawLine) {
+    const line = rawLine.trim();
+    if (!line) {
+      state.curEvent = "";
+      return;
+    }
+    if (line.startsWith("event:")) {
+      state.curEvent = line.slice(6).trim();
+      return;
+    }
+    if (!line.startsWith("data:")) return;
+    const dataStr = line.slice(5).trim();
+    if (dataStr === "[DONE]") return;
+    try {
+      applySSEEvent(paneId, assistantMsg, state.curEvent, JSON.parse(dataStr));
+    } catch (_) {}
+    renderPane(paneId);
+  }
+
+  async function readSSEStream(resp, paneId, assistantMsg) {
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const state = { curEvent: "" };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() || "";
+      for (const rawLine of lines) {
+        processSSELine(paneId, assistantMsg, state, rawLine);
+      }
+    }
+  }
+
   async function streamToPane(paneId, key, prompt) {
     if (!key) return;
     const [ns, name] = key.split("/");
@@ -99,14 +175,7 @@
     pg.chats[paneId].push(assistantMsg);
     renderPane(paneId);
 
-    const payloadMsgs = [];
-    if (systemPrompt) payloadMsgs.push({ role: "system", content: systemPrompt });
-    pg.chats[paneId].forEach((m) => {
-      if (m !== assistantMsg && (m.role === "user" || m.role === "assistant")) {
-        payloadMsgs.push({ role: m.role, content: m.content });
-      }
-    });
-
+    const payloadMsgs = buildChatPayloadMsgs(paneId, assistantMsg, systemPrompt);
     if (pg.aborts[paneId]) pg.aborts[paneId].abort();
     const ctrl = new AbortController();
     pg.aborts[paneId] = ctrl;
@@ -123,60 +192,10 @@
         body: JSON.stringify({ messages: payloadMsgs, temperature: temp, maxTokens }),
       });
       if (!resp.ok) {
-        const txt = await resp.text();
-        assistantMsg.content = `[HTTP ${resp.status}] ${txt}`;
+        assistantMsg.content = `[HTTP ${resp.status}] ${await resp.text()}`;
         return;
       }
-      const reader = resp.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      let curEvent = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() || "";
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line) {
-            curEvent = "";
-            continue;
-          }
-          if (line.startsWith("event:")) {
-            curEvent = line.slice(6).trim();
-            continue;
-          }
-          if (!line.startsWith("data:")) continue;
-          const dataStr = line.slice(5).trim();
-          if (dataStr === "[DONE]") continue;
-          try {
-            const ev = JSON.parse(dataStr);
-            if (curEvent === "metrics" || ev.ttftMs !== undefined) {
-              assistantMsg.metrics = ev;
-              const pill = document.getElementById("pgMetrics" + paneId);
-              if (pill) {
-                pill.textContent = `TTFT ${ev.ttftMs ?? "—"}ms · ${ev.tokPerSec ? ev.tokPerSec.toFixed(1) : "—"} tok/s`;
-              }
-            } else if (ev.choices && ev.choices[0]?.delta) {
-              const d = ev.choices[0].delta;
-              if (d.reasoning_content) {
-                if (!assistantMsg.content.startsWith("<think>")) assistantMsg.content = "<think>";
-                assistantMsg.content += d.reasoning_content;
-              }
-              if (d.content) {
-                if (assistantMsg.content.startsWith("<think>") && !assistantMsg.content.includes("</think>")) {
-                  assistantMsg.content += "</think>\n";
-                }
-                assistantMsg.content += d.content;
-              }
-            } else if (ev.error) {
-              assistantMsg.content += `\n[Error: ${ev.error}]`;
-            }
-          } catch (_) {}
-          renderPane(paneId);
-        }
-      }
+      await readSSEStream(resp, paneId, assistantMsg);
     } catch (err) {
       if (err.name !== "AbortError") {
         assistantMsg.content += `\n[Error: ${err.message}]`;

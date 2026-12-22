@@ -35,117 +35,246 @@ func init() {
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
 }
 
-func main() {
-	// Support optional positional subcommand: kubeocto [all|operator|api|export] [flags...]
-	defaultMode := "all"
-	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
-		switch strings.ToLower(os.Args[1]) {
-		case "export":
-			os.Exit(runExportCLI(os.Args[2:]))
-		case "all", "operator", "api":
-			defaultMode = strings.ToLower(os.Args[1])
-			os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+type managerConfig struct {
+	mode                 string
+	metricsAddr          string
+	probeAddr            string
+	uiAddr               string
+	mcpAddr              string
+	enableLeaderElection bool
+	uiAuthMode           string
+	uiAdminToken         string
+	uiOperatorToken      string
+	uiViewerToken        string
+	uiProxyUserHeader    string
+	uiProxyRoleHeader    string
+	uiJWTSecret          string
+	uiSessionTTL         string
+	uiLDAPURL            string
+	uiLDAPStartTLS       bool
+	uiLDAPInsecure       bool
+	uiLDAPUPNDomain      string
+	uiLDAPBindDN         string
+	uiLDAPBindPassword   string
+	uiLDAPBaseDN         string
+	uiLDAPUserFilter     string
+	uiLDAPGroupBaseDN    string
+	uiLDAPGroupFilter    string
+	uiLDAPGroupAttr      string
+	uiLDAPAdminUsers     string
+	uiLDAPOperatorUsers  string
+	uiLDAPViewerUsers    string
+	uiLDAPAdminGroups    string
+	uiLDAPOperatorGroups string
+	uiLDAPViewerGroups   string
+	uiOIDCIssuerURL      string
+	uiOIDCClientID       string
+	uiOIDCClientSecret   string
+	uiOIDCRedirectURL    string
+	uiOIDCScopes         string
+	uiOIDCUsernameClaim  string
+	uiOIDCGroupsClaim    string
+	uiOIDCDisplayName    string
+	uiOIDCInsecure       bool
+	uiOIDCAdminUsers     string
+	uiOIDCOperatorUsers  string
+	uiOIDCViewerUsers    string
+	uiOIDCAdminGroups    string
+	uiOIDCOperatorGroups string
+	uiOIDCViewerGroups   string
+	analyticsURL         string
+	defaultS3            artifacts.DefaultS3Options
+}
+
+func bindManagerFlags(cfg *managerConfig, defaultMode string) {
+	flag.StringVar(&cfg.mode, "mode", defaultMode, "Process execution mode: all (operator+api/ui), operator (reconcilers only), or api (REST API + Web UI only).")
+	flag.StringVar(&cfg.metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
+	flag.StringVar(&cfg.probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
+	flag.StringVar(&cfg.uiAddr, "ui-bind-address", ":8090", "The address the embedded Web UI binds to (set '0' to disable).")
+	flag.StringVar(&cfg.mcpAddr, "mcp-bind-address", envOrDefault("KUBEOCTO_MCP_BIND_ADDRESS", "0"), "Optional cluster-internal bind address for the Streamable HTTP MCP server (/mcp, e.g. :8095; '0' disables).")
+	flag.BoolVar(&cfg.enableLeaderElection, "leader-elect", false, "Enable leader election for controller manager.")
+	flag.StringVar(&cfg.uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy | ldap | oidc.")
+	flag.StringVar(&cfg.uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (full read/write) role when --ui-auth-mode=token, ldap, or oidc.")
+	flag.StringVar(&cfg.uiOperatorToken, "ui-operator-token", os.Getenv("KUBEOCTO_UI_OPERATOR_TOKEN"), "Bearer token granting operator (day-2 ML ops) role when --ui-auth-mode=token, ldap, or oidc.")
+	flag.StringVar(&cfg.uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only + playground/smoke) role when --ui-auth-mode=token, ldap, or oidc.")
+	flag.StringVar(&cfg.uiProxyUserHeader, "ui-proxy-user-header", envOrDefault("KUBEOCTO_UI_PROXY_USER_HEADER", "X-Forwarded-User"), "HTTP header containing authenticated username when --ui-auth-mode=proxy.")
+	flag.StringVar(&cfg.uiProxyRoleHeader, "ui-proxy-role-header", envOrDefault("KUBEOCTO_UI_PROXY_ROLE_HEADER", "X-Forwarded-Role"), "HTTP header containing role (admin|operator|viewer) when --ui-auth-mode=proxy.")
+	flag.StringVar(&cfg.uiJWTSecret, "ui-jwt-secret", os.Getenv("KUBEOCTO_UI_JWT_SECRET"), "HS256 signing secret for Web UI/API session JWTs when --ui-auth-mode=ldap or oidc (auto-generated if empty).")
+	flag.StringVar(&cfg.uiSessionTTL, "ui-session-ttl", envOrDefault("KUBEOCTO_UI_SESSION_TTL", "24h"), "Session JWT duration when --ui-auth-mode=ldap or oidc (e.g. 8h, 24h).")
+	flag.StringVar(&cfg.uiLDAPURL, "ui-ldap-url", os.Getenv("KUBEOCTO_UI_LDAP_URL"), "LDAP/LDAPS server URL (e.g. ldaps://ldap.example.com:636) when --ui-auth-mode=ldap.")
+	flag.BoolVar(&cfg.uiLDAPStartTLS, "ui-ldap-starttls", os.Getenv("KUBEOCTO_UI_LDAP_STARTTLS") == "true", "Upgrade plain ldap:// connection using StartTLS.")
+	flag.BoolVar(&cfg.uiLDAPInsecure, "ui-ldap-insecure", os.Getenv("KUBEOCTO_UI_LDAP_INSECURE") == "true", "Skip TLS certificate verification for LDAPS/StartTLS.")
+	flag.StringVar(&cfg.uiLDAPUPNDomain, "ui-ldap-upn-domain", os.Getenv("KUBEOCTO_UI_LDAP_UPN_DOMAIN"), "Active Directory UPN domain for direct user@domain bind without a service account.")
+	flag.StringVar(&cfg.uiLDAPBindDN, "ui-ldap-bind-dn", os.Getenv("KUBEOCTO_UI_LDAP_BIND_DN"), "Optional LDAP service bind DN (for OpenLDAP or non-UPN setups).")
+	flag.StringVar(&cfg.uiLDAPBindPassword, "ui-ldap-bind-password", os.Getenv("KUBEOCTO_UI_LDAP_BIND_PASSWORD"), "Optional LDAP service bind password.")
+	flag.StringVar(&cfg.uiLDAPBaseDN, "ui-ldap-base-dn", os.Getenv("KUBEOCTO_UI_LDAP_BASE_DN"), "Base DN for LDAP user searches (e.g. DC=example,DC=com).")
+	flag.StringVar(&cfg.uiLDAPUserFilter, "ui-ldap-user-filter", os.Getenv("KUBEOCTO_UI_LDAP_USER_FILTER"), "Optional LDAP user search filter (must contain %s).")
+	flag.StringVar(&cfg.uiLDAPGroupBaseDN, "ui-ldap-group-base-dn", os.Getenv("KUBEOCTO_UI_LDAP_GROUP_BASE_DN"), "Optional base DN for LDAP group searches (defaults to --ui-ldap-base-dn).")
+	flag.StringVar(&cfg.uiLDAPGroupFilter, "ui-ldap-group-filter", os.Getenv("KUBEOCTO_UI_LDAP_GROUP_FILTER"), "Optional LDAP group search filter (must contain %s for user DN).")
+	flag.StringVar(&cfg.uiLDAPGroupAttr, "ui-ldap-group-attr", envOrDefault("KUBEOCTO_UI_LDAP_GROUP_ATTR", "cn"), "LDAP attribute holding group name (default: cn).")
+	flag.StringVar(&cfg.uiLDAPAdminUsers, "ui-ldap-admin-users", os.Getenv("KUBEOCTO_UI_LDAP_ADMIN_USERS"), "Comma-separated LDAP usernames or email addresses granted the admin role.")
+	flag.StringVar(&cfg.uiLDAPOperatorUsers, "ui-ldap-operator-users", os.Getenv("KUBEOCTO_UI_LDAP_OPERATOR_USERS"), "Comma-separated LDAP usernames or email addresses granted the operator role.")
+	flag.StringVar(&cfg.uiLDAPViewerUsers, "ui-ldap-viewer-users", os.Getenv("KUBEOCTO_UI_LDAP_VIEWER_USERS"), "Comma-separated LDAP usernames or email addresses granted the viewer role.")
+	flag.StringVar(&cfg.uiLDAPAdminGroups, "ui-ldap-admin-groups", os.Getenv("KUBEOCTO_UI_LDAP_ADMIN_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the admin role.")
+	flag.StringVar(&cfg.uiLDAPOperatorGroups, "ui-ldap-operator-groups", os.Getenv("KUBEOCTO_UI_LDAP_OPERATOR_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the operator role.")
+	flag.StringVar(&cfg.uiLDAPViewerGroups, "ui-ldap-viewer-groups", os.Getenv("KUBEOCTO_UI_LDAP_VIEWER_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the viewer role (use '*' for any authenticated LDAP user).")
+	flag.StringVar(&cfg.uiOIDCIssuerURL, "ui-oidc-issuer-url", os.Getenv("KUBEOCTO_UI_OIDC_ISSUER_URL"), "OIDC issuer URL (e.g. https://idp.example.com/realms/myrealm) when --ui-auth-mode=oidc.")
+	flag.StringVar(&cfg.uiOIDCClientID, "ui-oidc-client-id", os.Getenv("KUBEOCTO_UI_OIDC_CLIENT_ID"), "OIDC client ID when --ui-auth-mode=oidc.")
+	flag.StringVar(&cfg.uiOIDCClientSecret, "ui-oidc-client-secret", os.Getenv("KUBEOCTO_UI_OIDC_CLIENT_SECRET"), "Optional OIDC client secret when --ui-auth-mode=oidc (omit for public PKCE clients).")
+	flag.StringVar(&cfg.uiOIDCRedirectURL, "ui-oidc-redirect-url", os.Getenv("KUBEOCTO_UI_OIDC_REDIRECT_URL"), "Optional OIDC redirect URI (defaults to <request-origin>/api/v1/auth/oidc/callback).")
+	flag.StringVar(&cfg.uiOIDCScopes, "ui-oidc-scopes", envOrDefault("KUBEOCTO_UI_OIDC_SCOPES", "openid,profile,email"), "Comma-separated OIDC scopes requested during login.")
+	flag.StringVar(&cfg.uiOIDCUsernameClaim, "ui-oidc-username-claim", envOrDefault("KUBEOCTO_UI_OIDC_USERNAME_CLAIM", "preferred_username"), "OIDC ID token / UserInfo claim used as username.")
+	flag.StringVar(&cfg.uiOIDCGroupsClaim, "ui-oidc-groups-claim", envOrDefault("KUBEOCTO_UI_OIDC_GROUPS_CLAIM", "groups"), "OIDC ID token / UserInfo claim containing group memberships (supports dot paths like realm_access.roles).")
+	flag.StringVar(&cfg.uiOIDCDisplayName, "ui-oidc-display-name", envOrDefault("KUBEOCTO_UI_OIDC_DISPLAY_NAME", "SSO"), "Display name for the OIDC provider shown on the sign-in button (e.g. Keycloak).")
+	flag.BoolVar(&cfg.uiOIDCInsecure, "ui-oidc-insecure", os.Getenv("KUBEOCTO_UI_OIDC_INSECURE") == "true", "Skip TLS certificate verification when contacting the OIDC provider.")
+	flag.StringVar(&cfg.uiOIDCAdminUsers, "ui-oidc-admin-users", os.Getenv("KUBEOCTO_UI_OIDC_ADMIN_USERS"), "Comma-separated OIDC usernames or email addresses granted the admin role.")
+	flag.StringVar(&cfg.uiOIDCOperatorUsers, "ui-oidc-operator-users", os.Getenv("KUBEOCTO_UI_OIDC_OPERATOR_USERS"), "Comma-separated OIDC usernames or email addresses granted the operator role.")
+	flag.StringVar(&cfg.uiOIDCViewerUsers, "ui-oidc-viewer-users", os.Getenv("KUBEOCTO_UI_OIDC_VIEWER_USERS"), "Comma-separated OIDC usernames or email addresses granted the viewer role.")
+	flag.StringVar(&cfg.uiOIDCAdminGroups, "ui-oidc-admin-groups", os.Getenv("KUBEOCTO_UI_OIDC_ADMIN_GROUPS"), "Comma-separated OIDC group names granted the admin role.")
+	flag.StringVar(&cfg.uiOIDCOperatorGroups, "ui-oidc-operator-groups", os.Getenv("KUBEOCTO_UI_OIDC_OPERATOR_GROUPS"), "Comma-separated OIDC group names granted the operator role.")
+	flag.StringVar(&cfg.uiOIDCViewerGroups, "ui-oidc-viewer-groups", os.Getenv("KUBEOCTO_UI_OIDC_VIEWER_GROUPS"), "Comma-separated OIDC group names granted the viewer role (use '*' for any authenticated OIDC user).")
+	flag.StringVar(&cfg.defaultS3.SecretName, "default-s3-secret", os.Getenv("KUBEOCTO_DEFAULT_S3_SECRET"), "Optional default COSI BucketInfo or S3 credentials Secret name for benchmark report uploads.")
+	flag.StringVar(&cfg.defaultS3.SecretNamespace, "default-s3-secret-namespace", envOrDefault("KUBEOCTO_DEFAULT_S3_SECRET_NAMESPACE", envOrDefault("POD_NAMESPACE", "kubeocto-system")), "Namespace containing --default-s3-secret.")
+	flag.StringVar(&cfg.defaultS3.Endpoint, "default-s3-endpoint", os.Getenv("KUBEOCTO_DEFAULT_S3_ENDPOINT"), "Optional default S3 endpoint URL (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
+	flag.StringVar(&cfg.defaultS3.Bucket, "default-s3-bucket", os.Getenv("KUBEOCTO_DEFAULT_S3_BUCKET"), "Optional default S3 bucket name (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
+	flag.StringVar(&cfg.defaultS3.Prefix, "default-s3-prefix", envOrDefault("KUBEOCTO_DEFAULT_S3_PREFIX", "benchmarks"), "Default key prefix for uploaded benchmark reports.")
+	flag.StringVar(&cfg.defaultS3.Region, "default-s3-region", os.Getenv("KUBEOCTO_DEFAULT_S3_REGION"), "Optional default S3 region.")
+	flag.BoolVar(&cfg.defaultS3.InsecureSkipVerify, "default-s3-insecure", os.Getenv("KUBEOCTO_DEFAULT_S3_INSECURE") == "true", "Skip TLS verification when uploading to default S3 endpoint.")
+	flag.BoolVar(&cfg.defaultS3.AutoUpload, "default-s3-auto-upload", os.Getenv("KUBEOCTO_DEFAULT_S3_AUTO_UPLOAD") == "true", "Automatically upload JSON & HTML reports for all completed benchmarks when default S3/COSI is configured.")
+	flag.BoolVar(&cfg.defaultS3.SaveTelemetry, "default-s3-save-telemetry", os.Getenv("KUBEOCTO_DEFAULT_S3_SAVE_TELEMETRY") == "true", "Automatically offload per-request benchmark telemetry (Parquet/JSONL) to default S3/COSI.")
+	flag.StringVar(&cfg.defaultS3.TelemetryFormat, "default-s3-telemetry-format", envOrDefault("KUBEOCTO_DEFAULT_S3_TELEMETRY_FORMAT", "parquet"), "Per-request telemetry file format when saving to S3/COSI: parquet (default) | jsonl.")
+	flag.StringVar(&cfg.analyticsURL, "analytics-url", os.Getenv("KUBEOCTO_ANALYTICS_URL"), "Optional DuckDB analytics sidecar base URL (e.g. http://127.0.0.1:8096).")
+}
+
+func registerOperatorControllers(mgr ctrl.Manager, kubeClient kubernetes.Interface, defaultS3 artifacts.DefaultS3Options) error {
+	clientCache := controller.NewClientCache()
+	if err := (&controller.ModelServerReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Clients: clientCache}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("ModelServer controller: %w", err)
+	}
+	if err := (&controller.ModelReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Clients: clientCache}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("Model controller: %w", err)
+	}
+	if err := (&controller.ModelBenchmarkReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), KubeClient: kubeClient, DefaultS3: defaultS3}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("ModelBenchmark controller: %w", err)
+	}
+	if err := (&controller.ModelCacheReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), KubeClient: kubeClient}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("ModelCache controller: %w", err)
+	}
+	if err := (&controller.ModelOptimizationReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("ModelOptimization controller: %w", err)
+	}
+	if err := (&controller.ModelEndpointReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("ModelEndpoint controller: %w", err)
+	}
+	return nil
+}
+
+func buildUIServer(cfg *managerConfig, mgr ctrl.Manager, kubeClient kubernetes.Interface, telemetryCollector *telemetry.Collector) *ui.Server {
+	parsedTTL, err := time.ParseDuration(strings.TrimSpace(cfg.uiSessionTTL))
+	if err != nil || parsedTTL <= 0 {
+		parsedTTL = 24 * time.Hour
+	}
+	return &ui.Server{
+		Addr: cfg.uiAddr, Version: "v0.3.9", Client: mgr.GetClient(), KubeClient: kubeClient,
+		Telemetry: telemetryCollector, DefaultS3: cfg.defaultS3, AnalyticsURL: cfg.analyticsURL,
+		Auth: ui.AuthConfig{
+			Mode: cfg.uiAuthMode, AdminToken: cfg.uiAdminToken, OperatorToken: cfg.uiOperatorToken,
+			ViewerToken: cfg.uiViewerToken, ProxyUserHeader: cfg.uiProxyUserHeader, ProxyRoleHeader: cfg.uiProxyRoleHeader,
+			JWTSecret: cfg.uiJWTSecret, SessionTTL: parsedTTL,
+			LDAP: ui.LDAPConfig{
+				URL: cfg.uiLDAPURL, StartTLS: cfg.uiLDAPStartTLS, InsecureSkipVerify: cfg.uiLDAPInsecure,
+				UPNDomain: cfg.uiLDAPUPNDomain, BindDN: cfg.uiLDAPBindDN, BindPassword: cfg.uiLDAPBindPassword,
+				BaseDN: cfg.uiLDAPBaseDN, UserFilter: cfg.uiLDAPUserFilter, GroupBaseDN: cfg.uiLDAPGroupBaseDN,
+				GroupFilter: cfg.uiLDAPGroupFilter, GroupAttr: cfg.uiLDAPGroupAttr,
+				AdminUsers: ui.SplitCSV(cfg.uiLDAPAdminUsers), OperatorUsers: ui.SplitCSV(cfg.uiLDAPOperatorUsers),
+				ViewerUsers: ui.SplitCSV(cfg.uiLDAPViewerUsers), AdminGroups: ui.SplitCSV(cfg.uiLDAPAdminGroups),
+				OperatorGroups: ui.SplitCSV(cfg.uiLDAPOperatorGroups), ViewerGroups: ui.SplitCSV(cfg.uiLDAPViewerGroups),
+			},
+			OIDC: ui.OIDCConfig{
+				IssuerURL: cfg.uiOIDCIssuerURL, ClientID: cfg.uiOIDCClientID, ClientSecret: cfg.uiOIDCClientSecret,
+				RedirectURL: cfg.uiOIDCRedirectURL, Scopes: ui.SplitCSV(cfg.uiOIDCScopes),
+				UsernameClaim: cfg.uiOIDCUsernameClaim, GroupsClaim: cfg.uiOIDCGroupsClaim,
+				DisplayName: cfg.uiOIDCDisplayName, InsecureSkipVerify: cfg.uiOIDCInsecure,
+				AdminUsers: ui.SplitCSV(cfg.uiOIDCAdminUsers), OperatorUsers: ui.SplitCSV(cfg.uiOIDCOperatorUsers),
+				ViewerUsers: ui.SplitCSV(cfg.uiOIDCViewerUsers), AdminGroups: ui.SplitCSV(cfg.uiOIDCAdminGroups),
+				OperatorGroups: ui.SplitCSV(cfg.uiOIDCOperatorGroups), ViewerGroups: ui.SplitCSV(cfg.uiOIDCViewerGroups),
+			},
+		},
+	}
+}
+
+func parseStartupMode() string {
+	if len(os.Args) <= 1 || strings.HasPrefix(os.Args[1], "-") {
+		return "all"
+	}
+	switch strings.ToLower(os.Args[1]) {
+	case "export":
+		os.Exit(runExportCLI(os.Args[2:]))
+	case "all", "operator", "api":
+		mode := strings.ToLower(os.Args[1])
+		os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+		return mode
+	}
+	return "all"
+}
+
+func setupManagerRunnables(mgr ctrl.Manager, cfg *managerConfig, kubeClient *kubernetes.Clientset, runOperator, runAPI bool) error {
+	if runOperator {
+		if err := registerOperatorControllers(mgr, kubeClient, cfg.defaultS3); err != nil {
+			return err
 		}
 	}
+	telemetryCollector := telemetry.NewCollector(mgr.GetClient())
+	if err := mgr.Add(telemetryCollector); err != nil {
+		return err
+	}
+	if runAPI {
+		authMode := strings.ToLower(strings.TrimSpace(cfg.uiAuthMode))
+		if (authMode == "ldap" || authMode == "oidc") && strings.TrimSpace(cfg.uiJWTSecret) == "" {
+			ctrl.Log.WithName("setup").Info("WARNING: --ui-jwt-secret is empty in " + authMode + " mode; generating ephemeral signing key (sessions will reset on pod restart)")
+		}
+		uiSrv := buildUIServer(cfg, mgr, kubeClient, telemetryCollector)
+		if err := mgr.Add(uiSrv); err != nil {
+			return err
+		}
+		if mcpAddr := strings.TrimSpace(cfg.mcpAddr); mcpAddr != "" && mcpAddr != "0" {
+			if err := mgr.Add(&ui.MCPServer{Addr: mcpAddr, Server: uiSrv}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
+		return err
+	}
+	return mgr.AddReadyzCheck("readyz", healthz.Ping)
+}
 
-	var mode string
-	var metricsAddr string
-	var probeAddr string
-	var uiAddr string
-	var enableLeaderElection bool
-	var uiAuthMode string
-	var uiAdminToken string
-	var uiOperatorToken string
-	var uiViewerToken string
-	var uiProxyUserHeader string
-	var uiProxyRoleHeader string
-	var uiJWTSecret string
-	var uiSessionTTL string
-	var uiLDAPURL string
-	var uiLDAPStartTLS bool
-	var uiLDAPInsecure bool
-	var uiLDAPUPNDomain string
-	var uiLDAPBindDN string
-	var uiLDAPBindPassword string
-	var uiLDAPBaseDN string
-	var uiLDAPUserFilter string
-	var uiLDAPGroupBaseDN string
-	var uiLDAPGroupFilter string
-	var uiLDAPGroupAttr string
-	var uiLDAPAdminUsers string
-	var uiLDAPOperatorUsers string
-	var uiLDAPViewerUsers string
-	var uiLDAPAdminGroups string
-	var uiLDAPOperatorGroups string
-	var uiLDAPViewerGroups string
-	var analyticsURL string
-	var defaultS3 artifacts.DefaultS3Options
+func main() {
+	defaultMode := parseStartupMode()
 
-	flag.StringVar(&mode, "mode", defaultMode, "Process execution mode: all (operator+api/ui), operator (reconcilers only), or api (REST API + Web UI only).")
-	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
-	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
-	flag.StringVar(&uiAddr, "ui-bind-address", ":8090", "The address the embedded Web UI binds to (set '0' to disable).")
-	flag.BoolVar(&enableLeaderElection, "leader-elect", false, "Enable leader election for controller manager.")
-	flag.StringVar(&uiAuthMode, "ui-auth-mode", envOrDefault("KUBEOCTO_UI_AUTH_MODE", "none"), "Web UI/API auth mode: none | token | proxy | ldap.")
-	flag.StringVar(&uiAdminToken, "ui-admin-token", os.Getenv("KUBEOCTO_UI_ADMIN_TOKEN"), "Bearer token granting admin (full read/write) role when --ui-auth-mode=token or ldap.")
-	flag.StringVar(&uiOperatorToken, "ui-operator-token", os.Getenv("KUBEOCTO_UI_OPERATOR_TOKEN"), "Bearer token granting operator (day-2 ML ops) role when --ui-auth-mode=token or ldap.")
-	flag.StringVar(&uiViewerToken, "ui-viewer-token", os.Getenv("KUBEOCTO_UI_VIEWER_TOKEN"), "Bearer token granting viewer (read-only + playground/smoke) role when --ui-auth-mode=token or ldap.")
-	flag.StringVar(&uiProxyUserHeader, "ui-proxy-user-header", envOrDefault("KUBEOCTO_UI_PROXY_USER_HEADER", "X-Forwarded-User"), "HTTP header containing authenticated username when --ui-auth-mode=proxy.")
-	flag.StringVar(&uiProxyRoleHeader, "ui-proxy-role-header", envOrDefault("KUBEOCTO_UI_PROXY_ROLE_HEADER", "X-Forwarded-Role"), "HTTP header containing role (admin|operator|viewer) when --ui-auth-mode=proxy.")
-	flag.StringVar(&uiJWTSecret, "ui-jwt-secret", os.Getenv("KUBEOCTO_UI_JWT_SECRET"), "HS256 signing secret for Web UI/API session JWTs when --ui-auth-mode=ldap (auto-generated if empty).")
-	flag.StringVar(&uiSessionTTL, "ui-session-ttl", envOrDefault("KUBEOCTO_UI_SESSION_TTL", "24h"), "Session JWT duration when --ui-auth-mode=ldap (e.g. 8h, 24h).")
-	flag.StringVar(&uiLDAPURL, "ui-ldap-url", os.Getenv("KUBEOCTO_UI_LDAP_URL"), "LDAP/LDAPS server URL (e.g. ldaps://ldap.example.com:636) when --ui-auth-mode=ldap.")
-	flag.BoolVar(&uiLDAPStartTLS, "ui-ldap-starttls", os.Getenv("KUBEOCTO_UI_LDAP_STARTTLS") == "true", "Upgrade plain ldap:// connection using StartTLS.")
-	flag.BoolVar(&uiLDAPInsecure, "ui-ldap-insecure", os.Getenv("KUBEOCTO_UI_LDAP_INSECURE") == "true", "Skip TLS certificate verification for LDAPS/StartTLS.")
-	flag.StringVar(&uiLDAPUPNDomain, "ui-ldap-upn-domain", os.Getenv("KUBEOCTO_UI_LDAP_UPN_DOMAIN"), "Active Directory UPN domain for direct user@domain bind without a service account.")
-	flag.StringVar(&uiLDAPBindDN, "ui-ldap-bind-dn", os.Getenv("KUBEOCTO_UI_LDAP_BIND_DN"), "Optional LDAP service bind DN (for OpenLDAP or non-UPN setups).")
-	flag.StringVar(&uiLDAPBindPassword, "ui-ldap-bind-password", os.Getenv("KUBEOCTO_UI_LDAP_BIND_PASSWORD"), "Optional LDAP service bind password.")
-	flag.StringVar(&uiLDAPBaseDN, "ui-ldap-base-dn", os.Getenv("KUBEOCTO_UI_LDAP_BASE_DN"), "Base DN for LDAP user searches (e.g. DC=example,DC=com).")
-	flag.StringVar(&uiLDAPUserFilter, "ui-ldap-user-filter", os.Getenv("KUBEOCTO_UI_LDAP_USER_FILTER"), "Optional LDAP user search filter (must contain %s).")
-	flag.StringVar(&uiLDAPGroupBaseDN, "ui-ldap-group-base-dn", os.Getenv("KUBEOCTO_UI_LDAP_GROUP_BASE_DN"), "Optional base DN for LDAP group searches (defaults to --ui-ldap-base-dn).")
-	flag.StringVar(&uiLDAPGroupFilter, "ui-ldap-group-filter", os.Getenv("KUBEOCTO_UI_LDAP_GROUP_FILTER"), "Optional LDAP group search filter (must contain %s for user DN).")
-	flag.StringVar(&uiLDAPGroupAttr, "ui-ldap-group-attr", envOrDefault("KUBEOCTO_UI_LDAP_GROUP_ATTR", "cn"), "LDAP attribute holding group name (default: cn).")
-	flag.StringVar(&uiLDAPAdminUsers, "ui-ldap-admin-users", os.Getenv("KUBEOCTO_UI_LDAP_ADMIN_USERS"), "Comma-separated LDAP usernames or email addresses granted the admin role.")
-	flag.StringVar(&uiLDAPOperatorUsers, "ui-ldap-operator-users", os.Getenv("KUBEOCTO_UI_LDAP_OPERATOR_USERS"), "Comma-separated LDAP usernames or email addresses granted the operator role.")
-	flag.StringVar(&uiLDAPViewerUsers, "ui-ldap-viewer-users", os.Getenv("KUBEOCTO_UI_LDAP_VIEWER_USERS"), "Comma-separated LDAP usernames or email addresses granted the viewer role.")
-	flag.StringVar(&uiLDAPAdminGroups, "ui-ldap-admin-groups", os.Getenv("KUBEOCTO_UI_LDAP_ADMIN_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the admin role.")
-	flag.StringVar(&uiLDAPOperatorGroups, "ui-ldap-operator-groups", os.Getenv("KUBEOCTO_UI_LDAP_OPERATOR_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the operator role.")
-	flag.StringVar(&uiLDAPViewerGroups, "ui-ldap-viewer-groups", os.Getenv("KUBEOCTO_UI_LDAP_VIEWER_GROUPS"), "Comma-separated LDAP group CNs/DNs granted the viewer role (use '*' for any authenticated LDAP user).")
-	flag.StringVar(&defaultS3.SecretName, "default-s3-secret", os.Getenv("KUBEOCTO_DEFAULT_S3_SECRET"), "Optional default COSI BucketInfo or S3 credentials Secret name for benchmark report uploads.")
-	flag.StringVar(&defaultS3.SecretNamespace, "default-s3-secret-namespace", envOrDefault("KUBEOCTO_DEFAULT_S3_SECRET_NAMESPACE", envOrDefault("POD_NAMESPACE", "kubeocto-system")), "Namespace containing --default-s3-secret.")
-	flag.StringVar(&defaultS3.Endpoint, "default-s3-endpoint", os.Getenv("KUBEOCTO_DEFAULT_S3_ENDPOINT"), "Optional default S3 endpoint URL (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
-	flag.StringVar(&defaultS3.Bucket, "default-s3-bucket", os.Getenv("KUBEOCTO_DEFAULT_S3_BUCKET"), "Optional default S3 bucket name (auto-detected if --default-s3-secret is a COSI BucketInfo Secret).")
-	flag.StringVar(&defaultS3.Prefix, "default-s3-prefix", envOrDefault("KUBEOCTO_DEFAULT_S3_PREFIX", "benchmarks"), "Default key prefix for uploaded benchmark reports.")
-	flag.StringVar(&defaultS3.Region, "default-s3-region", os.Getenv("KUBEOCTO_DEFAULT_S3_REGION"), "Optional default S3 region.")
-	flag.BoolVar(&defaultS3.InsecureSkipVerify, "default-s3-insecure", os.Getenv("KUBEOCTO_DEFAULT_S3_INSECURE") == "true", "Skip TLS verification when uploading to default S3 endpoint.")
-	flag.BoolVar(&defaultS3.AutoUpload, "default-s3-auto-upload", os.Getenv("KUBEOCTO_DEFAULT_S3_AUTO_UPLOAD") == "true", "Automatically upload JSON & HTML reports for all completed benchmarks when default S3/COSI is configured.")
-	flag.BoolVar(&defaultS3.SaveTelemetry, "default-s3-save-telemetry", os.Getenv("KUBEOCTO_DEFAULT_S3_SAVE_TELEMETRY") == "true", "Automatically offload per-request benchmark telemetry (Parquet/JSONL) to default S3/COSI.")
-	flag.StringVar(&defaultS3.TelemetryFormat, "default-s3-telemetry-format", envOrDefault("KUBEOCTO_DEFAULT_S3_TELEMETRY_FORMAT", "parquet"), "Per-request telemetry file format when saving to S3/COSI: parquet (default) | jsonl.")
-	flag.StringVar(&analyticsURL, "analytics-url", os.Getenv("KUBEOCTO_ANALYTICS_URL"), "Optional DuckDB analytics sidecar base URL (e.g. http://127.0.0.1:8096).")
-
+	var cfg managerConfig
+	bindManagerFlags(&cfg, defaultMode)
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
-	mode = strings.ToLower(strings.TrimSpace(mode))
-	switch mode {
-	case "all", "operator", "api":
-	default:
-		os.Stderr.WriteString("invalid --mode (must be all, operator, or api): " + mode + "\n")
+	cfg.mode = strings.ToLower(strings.TrimSpace(cfg.mode))
+	if cfg.mode != "all" && cfg.mode != "operator" && cfg.mode != "api" {
+		os.Stderr.WriteString("invalid --mode (must be all, operator, or api): " + cfg.mode + "\n")
 		os.Exit(2)
 	}
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	setupLog := ctrl.Log.WithName("setup")
 
-	runOperator := mode == "all" || mode == "operator"
-	runAPI := (mode == "all" || mode == "api") && uiAddr != "" && uiAddr != "0"
+	runOperator := cfg.mode == "all" || cfg.mode == "operator"
+	runAPI := (cfg.mode == "all" || cfg.mode == "api") && cfg.uiAddr != "" && cfg.uiAddr != "0"
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
-		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
-		HealthProbeBindAddress: probeAddr,
-		LeaderElection:         enableLeaderElection && runOperator,
+		Metrics:                metricsserver.Options{BindAddress: cfg.metricsAddr},
+		HealthProbeBindAddress: cfg.probeAddr,
+		LeaderElection:         cfg.enableLeaderElection && runOperator,
 		LeaderElectionID:       "kubeocto.io",
 	})
 	if err != nil {
@@ -158,130 +287,12 @@ func main() {
 		setupLog.Error(err, "unable to create kubernetes clientset; pod logs and lm-eval Jobs will be limited")
 	}
 
-	if runOperator {
-		clientCache := controller.NewClientCache()
-
-		if err := (&controller.ModelServerReconciler{
-			Client:  mgr.GetClient(),
-			Scheme:  mgr.GetScheme(),
-			Clients: clientCache,
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "ModelServer")
-			os.Exit(1)
-		}
-
-		if err := (&controller.ModelReconciler{
-			Client:  mgr.GetClient(),
-			Scheme:  mgr.GetScheme(),
-			Clients: clientCache,
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "Model")
-			os.Exit(1)
-		}
-
-		if err := (&controller.ModelBenchmarkReconciler{
-			Client:     mgr.GetClient(),
-			Scheme:     mgr.GetScheme(),
-			KubeClient: kubeClient,
-			DefaultS3:  defaultS3,
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "ModelBenchmark")
-			os.Exit(1)
-		}
-
-		if err := (&controller.ModelCacheReconciler{
-			Client:     mgr.GetClient(),
-			Scheme:     mgr.GetScheme(),
-			KubeClient: kubeClient,
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "ModelCache")
-			os.Exit(1)
-		}
-
-		if err := (&controller.ModelOptimizationReconciler{
-			Client: mgr.GetClient(),
-			Scheme: mgr.GetScheme(),
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "ModelOptimization")
-			os.Exit(1)
-		}
-
-		if err := (&controller.ModelEndpointReconciler{
-			Client: mgr.GetClient(),
-			Scheme: mgr.GetScheme(),
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create controller", "controller", "ModelEndpoint")
-			os.Exit(1)
-		}
-	}
-
-	telemetryCollector := telemetry.NewCollector(mgr.GetClient())
-	if err := mgr.Add(telemetryCollector); err != nil {
-		setupLog.Error(err, "unable to add telemetry collector")
+	if err := setupManagerRunnables(mgr, &cfg, kubeClient, runOperator, runAPI); err != nil {
+		setupLog.Error(err, "unable to configure manager runnables")
 		os.Exit(1)
 	}
 
-	if runAPI {
-		parsedTTL, err := time.ParseDuration(strings.TrimSpace(uiSessionTTL))
-		if err != nil || parsedTTL <= 0 {
-			parsedTTL = 24 * time.Hour
-		}
-		if strings.EqualFold(strings.TrimSpace(uiAuthMode), "ldap") && strings.TrimSpace(uiJWTSecret) == "" {
-			setupLog.Info("WARNING: --ui-jwt-secret is empty in ldap mode; generating ephemeral signing key (sessions will reset on pod restart)")
-		}
-		if err := mgr.Add(&ui.Server{
-			Addr:         uiAddr,
-			Version:      "v0.3.8",
-			Client:       mgr.GetClient(),
-			KubeClient:   kubeClient,
-			Telemetry:    telemetryCollector,
-			DefaultS3:    defaultS3,
-			AnalyticsURL: analyticsURL,
-			Auth: ui.AuthConfig{
-				Mode:            uiAuthMode,
-				AdminToken:      uiAdminToken,
-				OperatorToken:   uiOperatorToken,
-				ViewerToken:     uiViewerToken,
-				ProxyUserHeader: uiProxyUserHeader,
-				ProxyRoleHeader: uiProxyRoleHeader,
-				JWTSecret:       uiJWTSecret,
-				SessionTTL:      parsedTTL,
-				LDAP: ui.LDAPConfig{
-					URL:                uiLDAPURL,
-					StartTLS:           uiLDAPStartTLS,
-					InsecureSkipVerify: uiLDAPInsecure,
-					UPNDomain:          uiLDAPUPNDomain,
-					BindDN:             uiLDAPBindDN,
-					BindPassword:       uiLDAPBindPassword,
-					BaseDN:             uiLDAPBaseDN,
-					UserFilter:         uiLDAPUserFilter,
-					GroupBaseDN:        uiLDAPGroupBaseDN,
-					GroupFilter:        uiLDAPGroupFilter,
-					GroupAttr:          uiLDAPGroupAttr,
-					AdminUsers:         ui.SplitCSV(uiLDAPAdminUsers),
-					OperatorUsers:      ui.SplitCSV(uiLDAPOperatorUsers),
-					ViewerUsers:        ui.SplitCSV(uiLDAPViewerUsers),
-					AdminGroups:        ui.SplitCSV(uiLDAPAdminGroups),
-					OperatorGroups:     ui.SplitCSV(uiLDAPOperatorGroups),
-					ViewerGroups:       ui.SplitCSV(uiLDAPViewerGroups),
-				},
-			},
-		}); err != nil {
-			setupLog.Error(err, "unable to add Web UI server")
-			os.Exit(1)
-		}
-	}
-
-	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
-		setupLog.Error(err, "unable to set up health check")
-		os.Exit(1)
-	}
-	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
-		setupLog.Error(err, "unable to set up ready check")
-		os.Exit(1)
-	}
-
-	setupLog.Info("starting kubeocto", "mode", mode, "operator", runOperator, "api", runAPI, "uiAuthMode", uiAuthMode)
+	setupLog.Info("starting kubeocto", "mode", cfg.mode, "operator", runOperator, "api", runAPI, "uiAuthMode", cfg.uiAuthMode)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)

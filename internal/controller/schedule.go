@@ -152,6 +152,7 @@ func NextCronTime(expr string, after time.Time) (time.Time, error) {
 // reconcileScheduledBenchmark manages a cron-template ModelBenchmark by spawning timestamped child runs
 // and pruning completed children beyond spec.historyLimit (default: 5).
 func (r *ModelBenchmarkReconciler) reconcileScheduledBenchmark(ctx context.Context, mb *v1alpha1.ModelBenchmark) (ctrl.Result, error) {
+	origStatus := mb.Status.DeepCopy()
 	now := time.Now().UTC()
 	base := mb.CreationTimestamp.Time.UTC()
 	if mb.Status.LastScheduledAt != nil && !mb.Status.LastScheduledAt.IsZero() {
@@ -162,7 +163,9 @@ func (r *ModelBenchmarkReconciler) reconcileScheduledBenchmark(ctx context.Conte
 	if err != nil {
 		mb.Status.Phase = "Failed"
 		mb.Status.Message = fmt.Sprintf("invalid schedule %q: %v", mb.Spec.Schedule, err)
-		_ = r.Status().Update(ctx, mb)
+		if modelBenchmarkStatusChanged(origStatus, &mb.Status) {
+			_ = r.Status().Update(ctx, mb)
+		}
 		return ctrl.Result{}, nil
 	}
 
@@ -200,8 +203,10 @@ func (r *ModelBenchmarkReconciler) reconcileScheduledBenchmark(ctx context.Conte
 	mb.Status.Phase = "Scheduled"
 	mb.Status.NextScheduledAt = &nextMeta
 	mb.Status.Message = fmt.Sprintf("Cron %q active · next run %s", mb.Spec.Schedule, nextRun.Format(time.RFC3339))
-	if err := r.Status().Update(ctx, mb); err != nil {
-		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	if modelBenchmarkStatusChanged(origStatus, &mb.Status) {
+		if err := r.Status().Update(ctx, mb); err != nil {
+			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+		}
 	}
 
 	wait := time.Until(nextRun)

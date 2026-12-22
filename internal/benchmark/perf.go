@@ -37,82 +37,110 @@ type streamMetrics struct {
 	err          error
 }
 
+type perfRunConfig struct {
+	concurrency  []int
+	promptTokens int
+	outputTokens int
+	reqsPerLevel int
+	warmup       int
+	scrapeMTP    bool
+}
+
+func resolvePerfRunConfig(spec *v1alpha1.BenchmarkPerfSpec) perfRunConfig {
+	cfg := perfRunConfig{
+		concurrency:  []int{1, 4, 8},
+		promptTokens: 512,
+		outputTokens: 256,
+		reqsPerLevel: 4,
+		warmup:       1,
+		scrapeMTP:    spec == nil || spec.ScrapeMTPMetrics == nil || *spec.ScrapeMTPMetrics,
+	}
+	if spec == nil {
+		return cfg
+	}
+	if len(spec.Concurrency) > 0 {
+		cfg.concurrency = spec.Concurrency
+	}
+	if spec.PromptTokens > 0 {
+		cfg.promptTokens = spec.PromptTokens
+	}
+	if spec.OutputTokens > 0 {
+		cfg.outputTokens = spec.OutputTokens
+	}
+	if spec.RequestsPerLevel > 0 {
+		cfg.reqsPerLevel = spec.RequestsPerLevel
+	}
+	if spec.WarmupRequests >= 0 {
+		cfg.warmup = spec.WarmupRequests
+	}
+	return cfg
+}
+
 // RunPerf executes a streaming throughput and latency sweep across concurrency levels.
 func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkPerfSpec, onProgress ProgressFunc) (*v1alpha1.BenchmarkPerfResult, error) {
-	concurrency := []int{1, 4, 8}
-	promptTokens := 512
-	outputTokens := 256
-	reqsPerLevel := 4
-	warmup := 1
-
-	if spec != nil {
-		if len(spec.Concurrency) > 0 {
-			concurrency = spec.Concurrency
-		}
-		if spec.PromptTokens > 0 {
-			promptTokens = spec.PromptTokens
-		}
-		if spec.OutputTokens > 0 {
-			outputTokens = spec.OutputTokens
-		}
-		if spec.RequestsPerLevel > 0 {
-			reqsPerLevel = spec.RequestsPerLevel
-		}
-		if spec.WarmupRequests >= 0 {
-			warmup = spec.WarmupRequests
-		}
-	}
-
+	cfg := resolvePerfRunConfig(spec)
 	cli := &http.Client{Timeout: 180 * time.Second}
-	prompt := buildSyntheticPrompt(promptTokens)
+	prompt := buildSyntheticPrompt(cfg.promptTokens)
 
-	// Warmup
-	if warmup > 0 {
-		if onProgress != nil {
-			onProgress(fmt.Sprintf("Perf warmup (%d req)", warmup), 0.05)
-		}
-		for i := 0; i < warmup; i++ {
-			_ = runStreamingChat(ctx, cli, target, prompt, minInt(outputTokens, 32))
-		}
-	}
+	runPerfWarmup(ctx, cli, target, prompt, cfg.outputTokens, cfg.warmup, onProgress)
 
-	scrapeMTP := spec == nil || spec.ScrapeMTPMetrics == nil || *spec.ScrapeMTPMetrics
 	var mtpBefore specDecodeCounters
 	var hasMTPBefore bool
-	if scrapeMTP {
+	if cfg.scrapeMTP {
 		mtpBefore, hasMTPBefore = scrapeSpecDecodeCounters(ctx, cli, target.BaseURL)
 	}
 
 	res := &v1alpha1.BenchmarkPerfResult{}
-
-	// Optional Domain-Split C1 probes (Code / Math / Prose at T=0.0 + optional Reasoning Low at T=1.0)
 	if spec != nil && spec.DomainSplitC1 {
 		if onProgress != nil {
 			onProgress("Perf C1 domain probes (Code / Math / Prose)", 0.12)
 		}
-		res.DomainC1 = runDomainSplitC1(ctx, cli, target, outputTokens, spec.IncludeReasoningC1)
+		res.DomainC1 = runDomainSplitC1(ctx, cli, target, cfg.outputTokens, spec.IncludeReasoningC1)
 	}
 
+	lastErr := executePerfConcurrencySweep(ctx, cli, target, prompt, cfg, res, onProgress)
+	if err := validatePerfResults(res, lastErr); err != nil {
+		return res, err
+	}
+
+	if target.MemoryGiB > 0 && res.SingleStreamTokPerSec > 0 {
+		res.EfficiencyTokPerSecGiB = round2(res.SingleStreamTokPerSec / target.MemoryGiB)
+	}
+	if cfg.scrapeMTP && hasMTPBefore {
+		if mtpAfter, ok := scrapeSpecDecodeCounters(ctx, cli, target.BaseURL); ok {
+			res.MTP = computeMTPDelta(mtpBefore, mtpAfter)
+		}
+	}
+	return res, nil
+}
+
+func runPerfWarmup(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, outputTokens, warmup int, onProgress ProgressFunc) {
+	if warmup <= 0 {
+		return
+	}
+	if onProgress != nil {
+		onProgress(fmt.Sprintf("Perf warmup (%d req)", warmup), 0.05)
+	}
+	for i := 0; i < warmup; i++ {
+		_ = runStreamingChat(ctx, cli, target, prompt, minInt(outputTokens, 32))
+	}
+}
+
+func executePerfConcurrencySweep(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, cfg perfRunConfig, res *v1alpha1.BenchmarkPerfResult, onProgress ProgressFunc) error {
 	var lastErr error
-	for idx, c := range concurrency {
+	for idx, c := range cfg.concurrency {
 		if c < 1 {
 			c = 1
 		}
 		if onProgress != nil {
-			onProgress(fmt.Sprintf("Perf sweep c=%d (%d/%d)", c, idx+1, len(concurrency)), float64(idx+1)/float64(len(concurrency)+1))
+			onProgress(fmt.Sprintf("Perf sweep c=%d (%d/%d)", c, idx+1, len(cfg.concurrency)), float64(idx+1)/float64(len(cfg.concurrency)+1))
 		}
-
-		totalReqs := reqsPerLevel
-		if totalReqs < c {
-			totalReqs = c
-		}
-
-		lvl, lvlErr := runConcurrencyLevel(ctx, cli, target, prompt, outputTokens, c, totalReqs)
+		totalReqs := maxInt(cfg.reqsPerLevel, c)
+		lvl, lvlErr := runConcurrencyLevel(ctx, cli, target, prompt, cfg.outputTokens, c, totalReqs)
 		if lvlErr != nil {
 			lastErr = lvlErr
 		}
 		res.Levels = append(res.Levels, lvl)
-
 		if idx == 0 || c == 1 {
 			res.SingleStreamTokPerSec = lvl.SingleTokPerS
 			res.TTFTP50Ms = lvl.TTFTP50Ms
@@ -124,35 +152,22 @@ func RunPerf(ctx context.Context, target TargetConfig, spec *v1alpha1.BenchmarkP
 			res.PeakConcurrency = c
 		}
 	}
+	return lastErr
+}
 
+func validatePerfResults(res *v1alpha1.BenchmarkPerfResult, lastErr error) error {
 	if len(res.Levels) == 0 {
-		return nil, fmt.Errorf("no concurrency levels executed")
+		return fmt.Errorf("no concurrency levels executed")
 	}
-	allFailed := true
 	for _, l := range res.Levels {
 		if l.Completed > 0 {
-			allFailed = false
-			break
+			return nil
 		}
 	}
-	if allFailed {
-		if lastErr != nil {
-			return res, fmt.Errorf("all performance benchmark requests failed (%v)", lastErr)
-		}
-		return res, fmt.Errorf("all performance benchmark requests failed")
+	if lastErr != nil {
+		return fmt.Errorf("all performance benchmark requests failed (%v)", lastErr)
 	}
-
-	if target.MemoryGiB > 0 && res.SingleStreamTokPerSec > 0 {
-		res.EfficiencyTokPerSecGiB = round2(res.SingleStreamTokPerSec / target.MemoryGiB)
-	}
-	if scrapeMTP && hasMTPBefore {
-		if mtpAfter, ok := scrapeSpecDecodeCounters(ctx, cli, target.BaseURL); ok {
-			if m := computeMTPDelta(mtpBefore, mtpAfter); m != nil {
-				res.MTP = m
-			}
-		}
-	}
-	return res, nil
+	return fmt.Errorf("all performance benchmark requests failed")
 }
 
 func runConcurrencyLevel(ctx context.Context, cli *http.Client, target TargetConfig, prompt string, maxTokens, conc, totalReqs int) (v1alpha1.BenchmarkConcurrencyLevel, error) {

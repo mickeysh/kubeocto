@@ -38,8 +38,8 @@ ui:
   enabled: true
   port: 8090
   auth:
-    mode: none # none | token | proxy | ldap
-    existingSecret: "" # Secret with admin-token / operator-token / viewer-token / jwt-secret / ldap-bind-password keys
+    mode: none # none | token | proxy | ldap | oidc
+    existingSecret: "" # Secret with admin-token / operator-token / viewer-token / jwt-secret / ldap-bind-password / oidc-client-secret keys
     adminTokenKey: admin-token
     operatorTokenKey: operator-token
     viewerTokenKey: viewer-token
@@ -65,6 +65,31 @@ ui:
       adminGroups: [] # e.g. ["platform-admins"]
       operatorGroups: [] # e.g. ["ml-ops"]
       viewerGroups: [] # e.g. ["*"] to allow any authenticated LDAP user as viewer
+    oidc:
+      issuerURL: "" # e.g. https://idp.example.com/realms/myrealm
+      clientID: "" # OIDC client ID (e.g. kubeocto)
+      clientSecretKey: oidc-client-secret # Key in ui.auth.existingSecret (optional for public PKCE clients)
+      redirectURL: "" # Optional; defaults to <request-origin>/api/v1/auth/oidc/callback
+      scopes:
+        - openid
+        - profile
+        - email
+      usernameClaim: preferred_username
+      groupsClaim: groups # Supports dot paths like realm_access.roles
+      displayName: SSO # Label shown on sign-in button (e.g. Keycloak)
+      insecureSkipVerify: false
+      adminUsers: []
+      operatorUsers: []
+      viewerUsers: []
+      adminGroups: [] # e.g. ["octo"]
+      operatorGroups: []
+      viewerGroups: [] # e.g. ["selab"] or ["*"]
+
+# Optional cluster-internal Streamable HTTP MCP server (/mcp) for AgentGateway / MCP clients.
+# Runs on a dedicated port not exposed on external UI HTTPRoutes.
+mcp:
+  enabled: false
+  port: 8095
 
 healthProbe:
   port: 8081
