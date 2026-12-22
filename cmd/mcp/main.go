@@ -18,7 +18,7 @@ import (
 const (
 	mcpProtocolVersion = "2024-11-05"
 	mcpServerName      = "kubeocto-mcp"
-	mcpServerVersion   = "0.3.9"
+	mcpServerVersion   = "0.4.0"
 )
 
 type rpcRequest struct {
@@ -204,8 +204,23 @@ func toolCatalog() []mcpTool {
 			InputSchema: emptyObj,
 		},
 		{
+			Name:        "get_kserve_status",
+			Description: "Check whether KServe CRDs (InferenceService, LLMInferenceService, LocalModelCache) are installed on the cluster.",
+			InputSchema: emptyObj,
+		},
+		{
+			Name:        "list_kserve_runtimes",
+			Description: "List KServe ClusterServingRuntimes and namespace ServingRuntimes available for KServe-backed Models.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"namespace": map[string]any{"type": "string", "description": "Optional namespace to also include namespace-scoped ServingRuntimes."},
+				},
+			},
+		},
+		{
 			Name:        "export_model_k8s",
-			Description: "Export one or more KubeOcto Models (from the cluster by namespace+name, models[], all=true, or from raw multi-doc KubeOcto YAML) as standalone standard Kubernetes PersistentVolumeClaim + Deployment + Service YAML that runs on any cluster without KubeOcto.",
+			Description: "Export one or more KubeOcto Models (from the cluster by namespace+name, models[], all=true, or from raw multi-doc KubeOcto YAML) as standalone standard Kubernetes PersistentVolumeClaim + Deployment + Service YAML (or KServe InferenceService/LLMInferenceService YAML with format=kserve).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -214,6 +229,7 @@ func toolCatalog() []mcpTool {
 					"models":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "List of 'namespace/name' (or 'name') refs for multi-model bulk export with deduplicated PVCs."},
 					"all":             map[string]any{"type": "boolean", "description": "If true, export all Kubernetes-backed Models in the cluster (optionally filtered by namespace)."},
 					"yaml":            map[string]any{"type": "string", "description": "Optional raw KubeOcto YAML (single- or multi-doc with one or more Models) to convert without fetching from the cluster."},
+					"format":          map[string]any{"type": "string", "description": "Export format: 'k8s' (default) or 'kserve'."},
 					"portable":        map[string]any{"type": "boolean", "description": "If true, strip node hostname pinning (kubernetes.io/hostname) and emit a single portable Deployment per Model."},
 					"includePVCs":     map[string]any{"type": "boolean", "description": "Include connected PersistentVolumeClaim manifests (cache, volume, and KV-offload PVCs; default: true)."},
 					"includeService":  map[string]any{"type": "boolean", "description": "Include standard v1 Service manifests (default: true)."},
@@ -263,6 +279,14 @@ func (c *mcpClient) callTool(ctx context.Context, name string, args map[string]a
 		return c.doJSON(ctx, http.MethodGet, "/api/v1/endpoints", nil)
 	case "get_catalog_templates":
 		return c.doJSON(ctx, http.MethodGet, "/api/v1/catalog/templates", nil)
+	case "get_kserve_status":
+		return c.doJSON(ctx, http.MethodGet, "/api/v1/kserve/status", nil)
+	case "list_kserve_runtimes":
+		path := "/api/v1/kserve/runtimes"
+		if ns := strArg(args, "namespace", ""); ns != "" {
+			path += "?namespace=" + url.QueryEscape(ns)
+		}
+		return c.doJSON(ctx, http.MethodGet, path, nil)
 	case "export_model_k8s":
 		return c.toolExportModelK8s(ctx, args)
 	default:
@@ -308,6 +332,9 @@ func (c *mcpClient) toolExportModelK8s(ctx context.Context, args map[string]any)
 
 func buildExportQueryParams(args map[string]any) url.Values {
 	q := url.Values{}
+	if f := strArg(args, "format", ""); f != "" {
+		q.Set("format", f)
+	}
 	if v, ok := args["portable"].(bool); ok && v {
 		q.Set("portable", "true")
 	}

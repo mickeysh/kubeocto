@@ -1,4 +1,4 @@
-# KubeOcto Web UI & REST API (`v0.3.9`)
+# KubeOcto Web UI & REST API (`v0.4.0`)
 
 KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the controller on `--ui-bind-address=:8090` (set `--ui-bind-address=0` or Helm `ui.enabled=false` to disable). Because all HTML, CSS, JS, SVG icons, and brand assets are compiled into the Go binary via `embed.FS`, the UI works out of the box in air-gapped environments.
 
@@ -20,13 +20,14 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 ### 3. Deploy, Clone & Bidirectional Form ↔ Raw YAML (`+ Deploy Model`)
 - **Apple Silicon (oMLX) mode:** HuggingFace repo auto-download, desired state (`loaded` / `on-demand`), oMLX parameters (`max_context_window`, `ttl_seconds`, `temperature`, `pinned`, `enable_thinking`, `qwen4_ple_ssd_offload`, `deleteFromDiskOnDelete`), and optional **Smoke Test** (reuses server auth automatically).
 - **Kubernetes GPU (vLLM, Native SGLang & TensorFold) mode:** Engine selector supporting **vLLM**, **SGLang** (`v0.3.4`), and **TensorFold** (`v0.3.9`, `tensorfold serve` on port `8080` for CUDA / Thor `sm_110` or remote TensorFold servers, with native TensorFold v1.4.4 Prometheus metrics scraping), multi-server placement checkboxes, **server-aware parameter auto-fill** (automatically adapts `--gpu-mem-util` / `--mem-fraction-static`, `--max-model-len` / `--context-length` / `--context`, `--max-num-seqs` / `--parallel`, parsers, and extra args when selecting a model or target servers), container image, port, memory request, optional `mem-guard` initContainer, hostPath volume mount, **Smoke Test Type** selector (`chat`, `embeddings`, `rerank`, `ranking`, `audio_speech`, `models`, `http`), and **ClusterIP Service** (enabled by default).
+- **Workload Backend Selector (`v0.4.0`):** Choose per model between **KubeOcto Native (Unified Deployment)**, **KServe InferenceService (`Standard`)**, and **KServe LLMInferenceService (`llm-d`)** with a live `ClusterServingRuntime` picker, `Storage URI`, and optional Gateway API router fields; Models table includes a **`KServe`** filter pill, `ISVC` / `LLMISVC` badges, and an **Unmanaged KServe Discovery** banner with 1-click **Adopt (Observe)**.
 - **Bidirectional Form ↔ Raw YAML sync:** Switching from **Form → Raw YAML** renders the exact `Model` manifest for your current engine and parameters; editing or pasting YAML and switching **Raw YAML → Form** automatically switches the engine mode and populates all matching form fields.
 - **Clone Model:** Pre-fills the Deploy modal with any existing model's configuration.
 
 ### 4. Model Drawer (Placement, Parameters & Clean YAML)
 - **Placement & State:** Toggle `Loaded` / `On-Demand` / `Unloaded`, adjust **Replicas** directly with the `/scale` stepper (`v0.3.4`) alongside copyable `kubectl scale` & HPA YAML snippets, scale across servers with a live diff preview (adding/removing Deployments), copy the active **ClusterIP Service URL**, or trigger a **Live Smoke Test** on both Kubernetes and oMLX models.
 - **Edit Parameters:** Update oMLX settings, vLLM arguments, smoke test type, or `ClusterIP` Service without editing raw YAML.
-- **Edit YAML & Standalone K8s Export:** Strips `last-applied-configuration` and server-managed metadata (`managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`) for clean direct editing. For Kubernetes-backed models, switch to **Standalone K8s (PVC + Deploy + Svc)** to generate portable standard Kubernetes manifests (with cache PVCs, explicit volume PVCs, KV-offload, and provenance already resolved, and zero `kubeocto.io/*` operator clutter), toggle **Portable** / **Include PVCs**, and **Copy** or **Download `<model-name>.yaml`** for any cluster without KubeOcto.
+- **Edit YAML & Standalone Export (`K8s` & `KServe`):** Strips `last-applied-configuration` and server-managed metadata (`managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`) for clean direct editing. Switch to **Standalone K8s** (`PVC + Deployment + Service`) or **KServe YAML** (`?format=kserve`, `v0.4.0`) to generate portable manifests for clusters without KubeOcto.
 - **Models Table Multi-Row Select (`v0.3.8`):** Check one or more rows in the Models table to reveal the inline bulk action bar with **▶ Start**, **■ Stop**, and **Export K8s** (opens the export modal displaying the selected Kubernetes models as pills, live combined YAML preview, and per-model `<model-name>.yaml` file downloads).
 
 ### 5. Activity & Rollbacks Log Sidebar
@@ -45,7 +46,7 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
   - **Perf & Quality Compare:** **Quality vs. Performance Pareto Scatter Plot** (switchable X-axis: `c=1 tok/s`, `Peak tok/s`, `Efficiency`, `TTFT p50`), **Baseline Delta Matrix**, **Prompt-by-Prompt Output Diff**, and one-click zero-CDN **Export PDF** landscape report.
 
 ### 7. Managed Cache Volumes (`Cache Volumes` Tab)
-- **Allocate or Adopt PVCs:** Click **+ Allocate Cache Volume** to provision a new PVC (selecting `StorageClass` from `/api/v1/storageclasses`, Capacity, `RWX`/`RWO`, and optional delete-PVC reclaim policy — defaults to `Retain`) or adopt an existing PVC.
+- **Allocate or Adopt PVCs / KServe LocalModelCache (`v0.4.0`):** Click **+ Allocate Cache Volume** to provision a new PVC (selecting `StorageClass` from `/api/v1/storageclasses`, Capacity, `RWX`/`RWO`, and optional delete-PVC reclaim policy — defaults to `Retain`), adopt an existing PVC, or create a **KServe `LocalModelCache`** (`sourceModelUri`, `modelSize`, `nodeGroups`) for node-local NVMe weight pre-caching.
 - **Flexible HF Token Auth:** Choose an existing Kubernetes `Secret` (names/keys only) **or** paste an HF token once to have KubeOcto create a Secret securely without echoing the value.
 - **Auto-Detected Pre-Warming:** Pick existing `Model`s whose HuggingFace `org/repo` IDs are auto-detected from vLLM args / env / `sourceRepo`, add datasets, toggle offline `lm-eval` pip wheelhouse caching, and launch a fast Xet (`HF_XET_HIGH_PERFORMANCE`) Pre-Warm Job.
 - **1-Click Connectors:** Select any `ModelCache` in the **Deploy Model** or **Run Benchmark** modals (with automatic `RWO` multi-node warnings).
@@ -60,7 +61,7 @@ KubeOcto ships with a single-binary, **zero-CDN** embedded Web UI served by the 
 ### 10. Diagnostics, Support Bundle & Optional UI Auth (`Activity & Diagnostics` — `v0.3.3`)
 - **Sanitized Support Bundle:** One-click `.tar.gz` export (`GET /api/v1/support-bundle`) containing CRDs, K8s events, and telemetry with sensitive env vars redacted to `[REDACTED]`.
 - **Optional UI Auth & 3-Tier RBAC (`v0.3.7` / `v0.3.9`):** Supports `--ui-auth-mode=none|token|proxy|ldap|oidc` enforcing `viewer` (read-only + DuckDB SQL + Capacity Planner + Playground chat + smoke tests), `operator` (day-2 Models, Benchmarks, Optimizations, Jobs & cache warm/scan), and `admin` (Servers, Caches CRUD/prune, Endpoints) roles. Includes native **OIDC / Keycloak** Auth Code + PKCE `S256` SSO (`v0.3.9`), LDAP & Bearer token Sign-In overlay, top-bar user/role badge with Sign Out, and role-aware action visibility.
-- **Embedded Streamable HTTP MCP (`v0.3.9`):** Optional cluster-internal `--mcp-bind-address=:8095` (`/mcp`) endpoint exposing 12 KubeOcto tools directly from the controller/API binary for AgentGateway and MCP clients.
+- **Embedded Streamable HTTP MCP (`v0.3.9` / `v0.4.0`):** Optional cluster-internal `--mcp-bind-address=:8095` (`/mcp`) endpoint exposing 14 KubeOcto tools (including `get_kserve_status` and `list_kserve_runtimes`) directly from the controller/API binary for AgentGateway and MCP clients.
 
 ### 11. Automated Parameter Optimization & Logical Endpoints (`v0.3.5`)
 - **Test & Tune → Optimize (`ModelOptimization`):** Auto-adapts search space fields for Kubernetes GPU models (auto-prefilling `gpuMemoryUtilization` & `maxNumSeqs` from existing args) vs. Apple Silicon **oMLX** models (`maxContextWindow`, `enableThinking`, `qwen4PleSSDOffload`, `temperature`), shows trial progress, constraint pass/fail badges, Pareto badges, and one-click **Apply** to promote the winning trial as a new `Model` revision.
@@ -126,7 +127,8 @@ All endpoints are served under `/api/v1/` on the UI port (`:8090`).
 | `GET /api/v1/auth/me` | Current UI Auth mode, username, groups, and role (`admin` \| `operator` \| `viewer`) |
 | `POST /api/v1/auth/login` · `POST /api/v1/auth/logout` | Authenticate via LDAP/AD (`mode: ldap`) to issue/clear an `HttpOnly` HS256 JWT session cookie & Bearer token (`v0.3.7`) |
 | `GET /api/v1/auth/oidc/login` · `/callback` · `/logout` | Native OIDC / Keycloak Authorization Code + PKCE (`S256`) login, callback, and RP-initiated logout (`mode: oidc`, `v0.3.9`) |
-| `POST /mcp` (port `:8095`) | Embedded cluster-internal Streamable HTTP MCP endpoint exposing 12 KubeOcto tools (`mcp.enabled: true`, `v0.3.9`) |
+| `GET /api/v1/kserve/status` · `/runtimes` · `/unmanaged` | KServe CRD capability detection, `ClusterServingRuntime`/`ServingRuntime` listing, and unmanaged external `InferenceService`/`LLMInferenceService` discovery (`v0.4.0`) |
+| `POST /mcp` (port `:8095`) | Embedded cluster-internal Streamable HTTP MCP endpoint exposing 14 KubeOcto tools (`mcp.enabled: true`, `v0.3.9` / `v0.4.0`) |
 | `GET /api/v1/support-bundle` | Download sanitized `.tar.gz` diagnostics bundle |
 | `POST /api/v1/placement/recommend` | Capacity Planner: HF `config.json` weights + KV-cache footprint, ranked servers & model-family vLLM/SGLang arg recommendations (`v0.3.6`) |
 | `GET /api/v1/catalog/templates` | Curated one-click engine deployment templates (`v0.3.6`) |

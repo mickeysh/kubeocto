@@ -18,7 +18,7 @@ import (
 
 const (
 	mcpServerName    = "kubeocto-mcp"
-	mcpServerVersion = "0.3.9"
+	mcpServerVersion = "0.4.0"
 )
 
 // MCPServer serves KubeOcto's Streamable HTTP Model Context Protocol endpoint (/mcp)
@@ -347,8 +347,23 @@ func mcpToolCatalog() []mcpToolDef {
 			InputSchema: emptyObj,
 		},
 		{
+			Name:        "get_kserve_status",
+			Description: "Check whether KServe CRDs (InferenceService, LLMInferenceService, LocalModelCache) are installed on the cluster.",
+			InputSchema: emptyObj,
+		},
+		{
+			Name:        "list_kserve_runtimes",
+			Description: "List KServe ClusterServingRuntimes and namespace ServingRuntimes available for KServe-backed Models.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"namespace": map[string]any{"type": "string", "description": "Optional namespace to also include namespace-scoped ServingRuntimes."},
+				},
+			},
+		},
+		{
 			Name:        "export_model_k8s",
-			Description: "Export one or more KubeOcto Models as standalone standard Kubernetes PersistentVolumeClaim + Deployment + Service YAML.",
+			Description: "Export one or more KubeOcto Models as standalone standard Kubernetes PersistentVolumeClaim + Deployment + Service YAML (or KServe InferenceService/LLMInferenceService YAML with format=kserve).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -357,6 +372,7 @@ func mcpToolCatalog() []mcpToolDef {
 					"models":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "List of 'namespace/name' refs for multi-model bulk export."},
 					"all":             map[string]any{"type": "boolean", "description": "If true, export all Kubernetes-backed Models in the cluster."},
 					"yaml":            map[string]any{"type": "string", "description": "Optional raw KubeOcto YAML to convert without fetching from the cluster."},
+					"format":          map[string]any{"type": "string", "description": "Export format: 'k8s' (default) or 'kserve'."},
 					"portable":        map[string]any{"type": "boolean", "description": "Strip node hostname pinning and emit a single portable Deployment per Model."},
 					"includePVCs":     map[string]any{"type": "boolean", "description": "Include PersistentVolumeClaim manifests (default: true)."},
 					"includeService":  map[string]any{"type": "boolean", "description": "Include v1 Service manifests (default: true)."},
@@ -473,6 +489,14 @@ func (m *MCPServer) callTool(ctx context.Context, name string, args map[string]a
 		return m.doInternalJSON(ctx, http.MethodGet, "/api/v1/endpoints", nil)
 	case "get_catalog_templates":
 		return m.doInternalJSON(ctx, http.MethodGet, "/api/v1/catalog/templates", nil)
+	case "get_kserve_status":
+		return m.doInternalJSON(ctx, http.MethodGet, "/api/v1/kserve/status", nil)
+	case "list_kserve_runtimes":
+		path := "/api/v1/kserve/runtimes"
+		if ns := mcpStrArg(args, "namespace", ""); ns != "" {
+			path += "?namespace=" + url.QueryEscape(ns)
+		}
+		return m.doInternalJSON(ctx, http.MethodGet, path, nil)
 	case "export_model_k8s":
 		return m.toolExportModelK8s(ctx, args)
 	default:
@@ -493,6 +517,9 @@ func (m *MCPServer) toolExportModelK8s(ctx context.Context, args map[string]any)
 	}
 	if tns := mcpStrArg(args, "targetNamespace", ""); tns != "" {
 		q.Set("targetNamespace", tns)
+	}
+	if fmtVal := mcpStrArg(args, "format", ""); fmtVal != "" {
+		q.Set("format", fmtVal)
 	}
 	qs := ""
 	if encoded := q.Encode(); encoded != "" {

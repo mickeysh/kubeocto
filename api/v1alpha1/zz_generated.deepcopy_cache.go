@@ -87,9 +87,32 @@ func (in *ModelCachePrewarmSpec) DeepCopy() *ModelCachePrewarmSpec {
 	return out
 }
 
+func (in *KServeLocalModelConfig) DeepCopyInto(out *KServeLocalModelConfig) {
+	*out = *in
+	if in.NodeGroups != nil {
+		in, out := &in.NodeGroups, &out.NodeGroups
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+}
+
+func (in *KServeLocalModelConfig) DeepCopy() *KServeLocalModelConfig {
+	if in == nil {
+		return nil
+	}
+	out := new(KServeLocalModelConfig)
+	in.DeepCopyInto(out)
+	return out
+}
+
 func (in *ModelCacheSpec) DeepCopyInto(out *ModelCacheSpec) {
 	*out = *in
 	in.Storage.DeepCopyInto(&out.Storage)
+	if in.KServeLocalModel != nil {
+		in, out := &in.KServeLocalModel, &out.KServeLocalModel
+		*out = new(KServeLocalModelConfig)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.HFTokenSecretRef != nil {
 		in, out := &in.HFTokenSecretRef, &out.HFTokenSecretRef
 		*out = new(SecretKeyRef)

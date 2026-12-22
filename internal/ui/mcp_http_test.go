@@ -40,7 +40,7 @@ func TestMCPHTTPServerInitializeListAndCall(t *testing.T) {
 		t.Fatalf("notifications/initialized status = %d, want 202", rec2.Code)
 	}
 
-	// 3. tools/list -> 12 tools
+	// 3. tools/list -> 14 tools
 	rec3 := httptest.NewRecorder()
 	h.ServeHTTP(rec3, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)))
 	if rec3.Code != http.StatusOK {
@@ -54,8 +54,8 @@ func TestMCPHTTPServerInitializeListAndCall(t *testing.T) {
 	if err := json.Unmarshal(rec3.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("decode tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 12 {
-		t.Fatalf("tools count = %d, want 12", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 14 {
+		t.Fatalf("tools count = %d, want 14", len(listResp.Result.Tools))
 	}
 
 	// 4. tools/call get_telemetry (works with nil Telemetry)

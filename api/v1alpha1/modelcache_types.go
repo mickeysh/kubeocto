@@ -106,10 +106,40 @@ type ModelCachePrewarmSpec struct {
 	TriggerNonce string `json:"triggerNonce,omitempty"`
 }
 
+// ModelCacheBackend selects the storage backend for a ModelCache CR.
+type ModelCacheBackend string
+
+const (
+	// ModelCacheBackendPVC provisions or adopts a Kubernetes PersistentVolumeClaim (default).
+	ModelCacheBackendPVC ModelCacheBackend = "pvc"
+	// ModelCacheBackendKServeLocalModel reconciles a KServe LocalModelCache CR for node-local NVMe pre-caching.
+	ModelCacheBackendKServeLocalModel ModelCacheBackend = "kserve-localmodelcache"
+)
+
+// KServeLocalModelConfig configures a KServe LocalModelCache when spec.backend is "kserve-localmodelcache".
+type KServeLocalModelConfig struct {
+	// SourceModelURI is the model URI to pre-cache on local nodes (e.g., "hf://Qwen/Qwen3-8B", "s3://...").
+	SourceModelURI string `json:"sourceModelUri"`
+	// ModelSize is the estimated disk reservation on local NVMe (e.g., "40Gi").
+	ModelSize string `json:"modelSize"`
+	// NodeGroups lists KServe LocalModelNodeGroup names to pre-cache onto (default: ["default"]).
+	// +optional
+	NodeGroups []string `json:"nodeGroups,omitempty"`
+}
+
 // ModelCacheSpec defines the desired state of a managed cache volume.
 type ModelCacheSpec struct {
-	// Storage configures PVC allocation or existing PVC adoption.
-	Storage ModelCacheStorageSpec `json:"storage"`
+	// Backend selects "pvc" (default) or "kserve-localmodelcache".
+	// +optional
+	Backend ModelCacheBackend `json:"backend,omitempty"`
+
+	// Storage configures PVC allocation or existing PVC adoption (when Backend is "pvc").
+	// +optional
+	Storage ModelCacheStorageSpec `json:"storage,omitempty"`
+
+	// KServeLocalModel configures KServe LocalModelCache when Backend is "kserve-localmodelcache".
+	// +optional
+	KServeLocalModel *KServeLocalModelConfig `json:"kserveLocalModel,omitempty"`
 
 	// HFTokenSecretRef optionally references a Secret containing a HuggingFace token for gated repos and faster pulls.
 	// +optional

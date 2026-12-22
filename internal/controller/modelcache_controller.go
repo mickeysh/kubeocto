@@ -51,6 +51,10 @@ func (r *ModelCacheReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	origStatus := mc.Status.DeepCopy()
 
+	if mc.Spec.Backend == v1alpha1.ModelCacheBackendKServeLocalModel {
+		return r.reconcileKServeLocalModelCache(ctx, &mc, origStatus)
+	}
+
 	if res, done, err := r.reconcileCacheFinalizer(ctx, &mc); done {
 		return res, err
 	}

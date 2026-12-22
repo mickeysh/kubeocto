@@ -14,11 +14,11 @@
 
 ## Why KubeOcto?
 
-- **One control plane for Macs & GPU nodes:** Manage Apple Silicon **oMLX** & **TensorFold** hosts and Kubernetes GPU / Thor (`sm_110`) nodes (**vLLM**, **SGLang**, **TensorFold**, **NVIDIA NIM**, or custom containers) from `kubectl` or the embedded Web UI — with **zero agents or SSH** on Macs.
+- **One control plane for Macs, Native K8s & KServe (`v0.4.0`):** Manage Apple Silicon **oMLX** & **TensorFold** hosts and Kubernetes GPU / Thor (`sm_110`) nodes (**vLLM**, **SGLang**, **TensorFold**, **NVIDIA NIM**, or custom containers) using either **KubeOcto native unified Deployments** (`nodeAffinity` + `podAntiAffinity`) or **KServe** (`InferenceService`, `LLMInferenceService` / `llm-d` + `InferencePool`, and `LocalModelCache`) — with **zero agents or SSH** on Macs and observe-only adoption for GitOps-managed KServe models.
 
 - **Embedded zero-CDN Web UI (`:8090`):** Air-gap-ready dashboard compiled into the Go binary with an **Overview** homepage, bidirectional **Form ↔ Raw YAML** editing, server-aware parameter auto-fill, Single & Side-by-Side (A/B) **Playground**, **Jobs Console**, live pod/Job logs, and optional **Auth / 3-Tier RBAC** (`none | token | proxy | ldap | oidc` with pure-stdlib Keycloak/OIDC PKCE `S256` and `viewer`, `operator`, and `admin` roles).
 
-- **Safe, GitOps-ready rollouts & zero lock-in export:** Pre-flight node/taint/PVC checks, 7-protocol smoke tests, revision history with one-click revert, benchmark **Qualification Gates** with automatic rollback, immutable `spec.provenance` pinning (`hfRevision` + `imageDigest`), Kubernetes `/scale` (HPA/KEDA), and one-click **Standalone Kubernetes Export** (`Deployment` + `Service` YAML via Web UI, REST API, `kubeocto export` CLI, or `export_model_k8s` MCP tool) so any tuned model can run on clusters without KubeOcto installed.
+- **Safe, GitOps-ready rollouts & zero lock-in export:** Pre-flight node/taint/PVC checks, 7-protocol smoke tests, revision history with one-click revert, benchmark **Qualification Gates** with automatic rollback, immutable `spec.provenance` pinning (`hfRevision` + `imageDigest`), Kubernetes `/scale` (HPA/KEDA), and one-click **Standalone Export** (`Deployment` + `Service` YAML or standalone **KServe** `InferenceService` / `LLMInferenceService` YAML via `--format kserve` across Web UI, REST API, `kubeocto export` CLI, or `export_model_k8s` MCP tool).
 
 - **Capacity Planner & Placement Advisor:** Inspects Hugging Face `config.json` to estimate exact weight + KV-cache GiB, checks running models and local `ModelCache` hits, and ranks best-fit servers before deployment.
 
@@ -28,7 +28,7 @@
 
 - **Automated Tuning & Declarative Routing:** Sweep GPU flags or oMLX settings on isolated trials to find Pareto-optimal configs (`ModelOptimization`), and map logical aliases to weighted backends & fallbacks for LiteLLM or Gateway API (`ModelEndpoint`).
 
-- **Observability & AI Agent Ready:** Exports 9 `kubeocto_*` Prometheus metrics with a Grafana dashboard & `ServiceMonitor`, sanitized `.tar.gz` support bundles, an embedded cluster-internal **Streamable HTTP `/mcp` server** (`:8095`, 12 tools, Helm `mcp.enabled: true`), and a standalone **`kubeocto-mcp`** CLI binary for AI coding agents.
+- **Observability & AI Agent Ready:** Exports 9 `kubeocto_*` Prometheus metrics with a Grafana dashboard & `ServiceMonitor`, sanitized `.tar.gz` support bundles, an embedded cluster-internal **Streamable HTTP `/mcp` server** (`:8095`, 14 tools including KServe discovery & runtimes, Helm `mcp.enabled: true`), and a standalone **`kubeocto-mcp`** CLI binary for AI coding agents.
 
 ## Architecture
 
@@ -60,7 +60,7 @@ Install directly from the OCI chart on GHCR:
 
 ```bash
 helm upgrade --install kubeocto oci://ghcr.io/mickeysh/charts/kubeocto \
-  --version 0.3.9 \
+  --version 0.4.0 \
   -n kubeocto-system --create-namespace
 ```
 
@@ -77,7 +77,7 @@ Override the image repository/tag if hosting in a private registry:
 helm upgrade --install kubeocto ./charts/kubeocto \
   -n kubeocto-system --create-namespace \
   --set image.repository=registry.example.com/kubeocto/kubeocto \
-  --set image.tag=v0.3.9
+  --set image.tag=v0.4.0
 ```
 
 Access the embedded Web UI locally via port-forward (or expose `svc/kubeocto-ui:8090` via Ingress / Gateway API `HTTPRoute`):

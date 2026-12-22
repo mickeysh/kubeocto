@@ -175,7 +175,7 @@ func buildUIServer(cfg *managerConfig, mgr ctrl.Manager, kubeClient kubernetes.I
 		parsedTTL = 24 * time.Hour
 	}
 	return &ui.Server{
-		Addr: cfg.uiAddr, Version: "v0.3.9", Client: mgr.GetClient(), KubeClient: kubeClient,
+		Addr: cfg.uiAddr, Version: "v0.4.0", Client: mgr.GetClient(), KubeClient: kubeClient,
 		Telemetry: telemetryCollector, DefaultS3: cfg.defaultS3, AnalyticsURL: cfg.analyticsURL,
 		Auth: ui.AuthConfig{
 			Mode: cfg.uiAuthMode, AdminToken: cfg.uiAdminToken, OperatorToken: cfg.uiOperatorToken,
@@ -326,8 +326,10 @@ func runExportCLI(args []string) int {
 	var noPVC bool
 	var noKVPVC bool
 	var namespace string
+	var format string
 	fs.Var(&files, "f", "Input KubeOcto YAML file, directory, or '-' for stdin (repeatable for multi-model export).")
 	fs.StringVar(&outPath, "o", "", "Optional output file path (defaults to stdout).")
+	fs.StringVar(&format, "format", "k8s", "Export format: 'k8s' (default: PVC + Deployment + Service) or 'kserve' (standalone InferenceService / LLMInferenceService).")
 	fs.BoolVar(&portable, "portable", false, "Strip node hostname pinning and emit a single portable Deployment per Model.")
 	fs.BoolVar(&noService, "no-service", false, "Omit generated v1 Service manifests.")
 	fs.BoolVar(&noPVC, "no-pvc", false, "Omit connected PersistentVolumeClaim manifests (cache, volume, and KV-offload PVCs).")
@@ -403,6 +405,7 @@ func runExportCLI(args []string) int {
 	opts.IncludePVCs = !noPVC
 	opts.IncludeKVOffloadPVC = !noPVC && !noKVPVC
 	opts.Namespace = namespace
+	opts.Format = format
 
 	out, err := domain.ParseAndExportYAML(combined.Bytes(), opts)
 	if err != nil {
