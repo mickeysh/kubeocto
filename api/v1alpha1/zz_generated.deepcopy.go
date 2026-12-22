@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
@@ -474,6 +475,11 @@ func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 		*out = new(KubernetesModelConfig)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.KServe != nil {
+		in, out := &in.KServe, &out.KServe
+		*out = new(KServeModelConfig)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.CacheRef != nil {
 		in, out := &in.CacheRef, &out.CacheRef
 		*out = new(CacheRefSpec)
@@ -494,6 +500,85 @@ func (in *ModelSpec) DeepCopyInto(out *ModelSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+}
+
+func (in *KServeAdoptRef) DeepCopyInto(out *KServeAdoptRef) {
+	*out = *in
+	if in.ObserveOnly != nil {
+		in, out := &in.ObserveOnly, &out.ObserveOnly
+		*out = new(bool)
+		**out = **in
+	}
+}
+
+func (in *KServeAdoptRef) DeepCopy() *KServeAdoptRef {
+	if in == nil {
+		return nil
+	}
+	out := new(KServeAdoptRef)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *KServeLLMConfig) DeepCopyInto(out *KServeLLMConfig) {
+	*out = *in
+	if in.EnableRouter != nil {
+		in, out := &in.EnableRouter, &out.EnableRouter
+		*out = new(bool)
+		**out = **in
+	}
+}
+
+func (in *KServeLLMConfig) DeepCopy() *KServeLLMConfig {
+	if in == nil {
+		return nil
+	}
+	out := new(KServeLLMConfig)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *KServeModelConfig) DeepCopyInto(out *KServeModelConfig) {
+	*out = *in
+	if in.MinReplicas != nil {
+		in, out := &in.MinReplicas, &out.MinReplicas
+		*out = new(int32)
+		**out = **in
+	}
+	if in.MaxReplicas != nil {
+		in, out := &in.MaxReplicas, &out.MaxReplicas
+		*out = new(int32)
+		**out = **in
+	}
+	if in.ScaleTarget != nil {
+		in, out := &in.ScaleTarget, &out.ScaleTarget
+		*out = new(int32)
+		**out = **in
+	}
+	if in.LLM != nil {
+		in, out := &in.LLM, &out.LLM
+		*out = new(KServeLLMConfig)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.AdoptExisting != nil {
+		in, out := &in.AdoptExisting, &out.AdoptExisting
+		*out = new(KServeAdoptRef)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.PredictorTemplate != nil {
+		in, out := &in.PredictorTemplate, &out.PredictorTemplate
+		*out = new(corev1.PodTemplateSpec)
+		(*in).DeepCopyInto(*out)
+	}
+}
+
+func (in *KServeModelConfig) DeepCopy() *KServeModelConfig {
+	if in == nil {
+		return nil
+	}
+	out := new(KServeModelConfig)
+	in.DeepCopyInto(out)
+	return out
 }
 
 func (in *ModelSpec) DeepCopy() *ModelSpec {

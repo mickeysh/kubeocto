@@ -103,16 +103,26 @@ func (r *ModelReconciler) reconcileKubernetesModel(ctx context.Context, model *v
 	agg := k8sAggregateState{allReady: true}
 	desiredDeps := make(map[string]struct{}, len(servers))
 
-	for i := range servers {
-		srv := &servers[i]
-		depName := deploymentNameFor(model, srv.Name)
+	if r.resolvePlacementMode(ctx, model, servers) == v1alpha1.PlacementModeUnified {
+		depName := model.Name
 		desiredDeps[depName] = struct{}{}
-
-		outcome, errRes := r.reconcileSingleK8sServer(ctx, model, srv, depName, plan)
+		outcome, errRes := r.reconcileUnifiedK8sDeployment(ctx, model, servers, depName, plan)
 		if errRes != nil {
 			return *errRes, nil
 		}
 		agg.add(outcome)
+	} else {
+		for i := range servers {
+			srv := &servers[i]
+			depName := deploymentNameFor(model, srv.Name)
+			desiredDeps[depName] = struct{}{}
+
+			outcome, errRes := r.reconcileSingleK8sServer(ctx, model, srv, depName, plan)
+			if errRes != nil {
+				return *errRes, nil
+			}
+			agg.add(outcome)
+		}
 	}
 
 	activeDeps := r.syncActiveDeployments(ctx, model, desiredDeps)
@@ -268,6 +278,332 @@ func (r *ModelReconciler) resolveServerNodeIP(ctx context.Context, srv *v1alpha1
 		}
 	}
 	return nodeName, nodeIP
+}
+
+func (r *ModelReconciler) resolvePlacementMode(ctx context.Context, model *v1alpha1.Model, servers []v1alpha1.ModelServer) v1alpha1.PlacementMode {
+	if model.Spec.Kubernetes != nil {
+		if model.Spec.Kubernetes.PlacementMode == v1alpha1.PlacementModePerServer {
+			return v1alpha1.PlacementModePerServer
+		}
+		if model.Spec.Kubernetes.PlacementMode == v1alpha1.PlacementModeUnified {
+			return v1alpha1.PlacementModeUnified
+		}
+		// Backwards-compatible fallback: explicit per-server deploymentNames stay per-server.
+		if len(model.Spec.Kubernetes.DeploymentNames) > 0 {
+			return v1alpha1.PlacementModePerServer
+		}
+	}
+	// Multi-server RWO KVOffload PVCs require per-server Deployments to avoid RWO multi-attach deadlocks.
+	if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled && len(servers) > 1 {
+		return v1alpha1.PlacementModePerServer
+	}
+	// Zero-downtime fallback for pre-existing v0.3.x per-server Deployments.
+	if len(servers) > 0 {
+		legacyName := deploymentNameFor(model, servers[0].Name)
+		var existing appsv1.Deployment
+		if err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: legacyName}, &existing); err == nil {
+			return v1alpha1.PlacementModePerServer
+		}
+	}
+	return v1alpha1.PlacementModeUnified
+}
+
+func resolveUnifiedReplicas(model *v1alpha1.Model, serverCount int) int32 {
+	desiredState := model.Spec.State
+	if desiredState == "" {
+		desiredState = v1alpha1.ModelStateLoaded
+	}
+	if desiredState == v1alpha1.ModelStateUnloaded {
+		return 0
+	}
+	if model.Spec.Replicas != nil {
+		if *model.Spec.Replicas < 0 {
+			return 0
+		}
+		return *model.Spec.Replicas
+	}
+	if serverCount < 1 {
+		return 1
+	}
+	return int32(serverCount)
+}
+
+func unifiedServerLabel(servers []v1alpha1.ModelServer) string {
+	names := make([]string, 0, len(servers))
+	for _, s := range servers {
+		names = append(names, s.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+func (r *ModelReconciler) reconcileUnifiedK8sDeployment(ctx context.Context, model *v1alpha1.Model, servers []v1alpha1.ModelServer, depName string, plan k8sReconcilePlan) (k8sServerOutcome, *ctrl.Result) {
+	logger := log.FromContext(ctx)
+	unifiedPlan := plan
+	unifiedPlan.desiredReplicas = resolveUnifiedReplicas(model, len(servers))
+
+	// Include target node list in specHash so serverRefs changes update nodeAffinity.
+	nodeNames := make([]string, 0, len(servers))
+	for i := range servers {
+		if servers[i].Spec.Kubernetes != nil && servers[i].Spec.Kubernetes.NodeName != "" {
+			nodeNames = append(nodeNames, servers[i].Spec.Kubernetes.NodeName)
+		}
+	}
+	if len(nodeNames) > 0 {
+		unifiedPlan.specHash = plan.specHash + "-u" + hashBytes([]byte(strings.Join(nodeNames, ",")))[:6]
+	}
+
+	primarySrv := &servers[0]
+	_, primaryIP := r.resolveServerNodeIP(ctx, primarySrv)
+	srvLabel := unifiedServerLabel(servers)
+
+	kvPVCName := ""
+	if model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
+		var kverr error
+		kvPVCName, kverr = r.ensureKVOffloadPVC(ctx, model, primarySrv.Name)
+		if kverr != nil {
+			res, _ := r.setError(ctx, model, "KVOffloadPVCFailed", kverr.Error(), unifiedPlan.requeue)
+			return k8sServerOutcome{}, &res
+		}
+	}
+
+	var dep appsv1.Deployment
+	err := r.Get(ctx, types.NamespacedName{Namespace: model.Namespace, Name: depName}, &dep)
+	if apierrors.IsNotFound(err) {
+		dep = r.buildNewUnifiedDeployment(model, servers, depName, unifiedPlan.desiredReplicas, unifiedPlan.specHash, unifiedPlan.attachedCache, kvPVCName)
+		logger.Info("creating unified Deployment for Model", "model", model.Name, "deployment", depName, "nodes", nodeNames, "replicas", unifiedPlan.desiredReplicas)
+		if err := r.Create(ctx, &dep); err != nil {
+			res, _ := r.setError(ctx, model, "CreateDeploymentFailed", err.Error(), unifiedPlan.requeue)
+			return k8sServerOutcome{}, &res
+		}
+		return k8sServerOutcome{
+			status: v1alpha1.ServerModelStatus{
+				Server: srvLabel, DeploymentName: depName, Address: primaryIP,
+				Phase: "Starting", Ready: false, Loaded: false, Message: "Unified Deployment created",
+			},
+			starting: true,
+		}, nil
+	}
+	if err != nil {
+		res, _ := r.setError(ctx, model, "GetDeploymentFailed", err.Error(), unifiedPlan.requeue)
+		return k8sServerOutcome{}, &res
+	}
+
+	if outcome, done, errRes := r.syncExistingUnifiedDeployment(ctx, model, servers, &dep, depName, srvLabel, primaryIP, kvPVCName, unifiedPlan); done || errRes != nil {
+		return outcome, errRes
+	}
+
+	if unifiedPlan.desiredReplicas == 0 {
+		return reconcileUnloadedServer(srvLabel, depName, primaryIP, &dep), nil
+	}
+
+	rolloutReady := dep.Status.ObservedGeneration >= dep.Generation &&
+		dep.Status.UpdatedReplicas >= unifiedPlan.desiredReplicas &&
+		dep.Status.AvailableReplicas >= unifiedPlan.desiredReplicas &&
+		dep.Status.ReadyReplicas >= unifiedPlan.desiredReplicas
+
+	if !rolloutReady {
+		out := r.handlePendingRollout(ctx, model, primarySrv, &dep, depName, primaryIP, unifiedPlan)
+		out.status.Server = srvLabel
+		return out, nil
+	}
+
+	out := r.handleReadyDeployment(ctx, model, primarySrv, &dep, depName, primaryIP, unifiedPlan)
+	out.status.Server = srvLabel
+	return out, nil
+}
+
+func (r *ModelReconciler) syncExistingUnifiedDeployment(ctx context.Context, model *v1alpha1.Model, servers []v1alpha1.ModelServer, dep *appsv1.Deployment, depName, srvLabel, nodeIP, kvPVCName string, plan k8sReconcilePlan) (k8sServerOutcome, bool, *ctrl.Result) {
+	logger := log.FromContext(ctx)
+	mutated := syncDeploymentMetadata(model, dep)
+
+	if dep.Annotations[annSpecHash] == "" {
+		if rawTpl, jErr := json.Marshal(dep.Spec.Template); jErr == nil {
+			dep.Annotations[annLastGoodTemplate] = string(rawTpl)
+		}
+		dep.Annotations[annLastGoodSpecHash] = plan.specHash
+		dep.Annotations[annSpecHash] = plan.specHash
+		mutated = true
+	} else if dep.Annotations[annRolledBackHash] == plan.specHash {
+		msg := fmt.Sprintf("rolled back %s to last known good template", depName)
+		return k8sServerOutcome{
+			status: v1alpha1.ServerModelStatus{
+				Server: srvLabel, DeploymentName: depName, Address: nodeIP,
+				Phase: "RolledBack", Ready: false, Loaded: false, SmokeStatus: "Failed", Message: msg,
+			},
+			rolledBack:  true,
+			smokeStatus: "Failed",
+			errMsg:      msg,
+		}, true, nil
+	} else if dep.Annotations[annSpecHash] != plan.specHash {
+		logger.Info("updating unified Deployment template for Model", "model", model.Name, "deployment", depName, "newHash", plan.specHash)
+		dep.Spec.Template = buildUnifiedPodTemplate(model, servers, depName, dep.Spec.Selector.MatchLabels, plan.attachedCache, kvPVCName)
+		dep.Annotations[annSpecHash] = plan.specHash
+		dep.Annotations[annRolloutStartedAt] = time.Now().UTC().Format(time.RFC3339)
+		delete(dep.Annotations, annSmokePassedHash)
+		delete(dep.Annotations, annRolledBackHash)
+		mutated = true
+	}
+
+	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != plan.desiredReplicas {
+		rCopy := plan.desiredReplicas
+		dep.Spec.Replicas = &rCopy
+		if plan.desiredReplicas > 0 {
+			dep.Annotations[annRolloutStartedAt] = time.Now().UTC().Format(time.RFC3339)
+			delete(dep.Annotations, annSmokePassedHash)
+		}
+		mutated = true
+	}
+
+	if !mutated {
+		return k8sServerOutcome{}, false, nil
+	}
+	if err := r.Update(ctx, dep); err != nil {
+		res, _ := r.setError(ctx, model, "UpdateDeploymentFailed", err.Error(), plan.requeue)
+		return k8sServerOutcome{}, true, &res
+	}
+	return k8sServerOutcome{
+		status: v1alpha1.ServerModelStatus{
+			Server: srvLabel, DeploymentName: depName, Address: nodeIP,
+			Phase: "Starting", Ready: false, Loaded: dep.Status.AvailableReplicas > 0,
+			Message: "Unified Deployment updated; waiting for rollout",
+		},
+		starting: true,
+	}, true, nil
+}
+
+func (r *ModelReconciler) buildNewUnifiedDeployment(model *v1alpha1.Model, servers []v1alpha1.ModelServer, depName string, replicas int32, specHash string, mc *v1alpha1.ModelCache, kvPVCName string) appsv1.Deployment {
+	labels := map[string]string{"app": depName, "kubeocto.io/model": model.Name}
+	annotations := map[string]string{
+		annManagedBy:        "kubeocto",
+		annModelOwner:       model.Name,
+		annSpecHash:         specHash,
+		annRolloutStartedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if model.Spec.Kubernetes.DeploymentMetadata != nil {
+		for k, v := range model.Spec.Kubernetes.DeploymentMetadata.Labels {
+			labels[k] = v
+		}
+		for k, v := range model.Spec.Kubernetes.DeploymentMetadata.Annotations {
+			annotations[k] = v
+		}
+	}
+
+	strategy := appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+	if model.Spec.Kubernetes.Strategy != nil {
+		strategy = *model.Spec.Kubernetes.Strategy.DeepCopy()
+	}
+
+	matchLabels := map[string]string{"app": depName}
+	tpl := buildUnifiedPodTemplate(model, servers, depName, matchLabels, mc, kvPVCName)
+
+	dep := appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        depName,
+			Namespace:   model.Namespace,
+			Labels:      labels,
+			Annotations: annotations,
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Strategy: strategy,
+			Selector: &metav1.LabelSelector{MatchLabels: matchLabels},
+			Template: tpl,
+		},
+	}
+	_ = controllerutil.SetControllerReference(model, &dep, r.Scheme)
+	return dep
+}
+
+func buildUnifiedPodTemplate(model *v1alpha1.Model, servers []v1alpha1.ModelServer, depName string, matchLabels map[string]string, mc *v1alpha1.ModelCache, kvPVCName string) corev1.PodTemplateSpec {
+	tpl := *model.Spec.Kubernetes.Template.DeepCopy()
+	if mc != nil && model.Spec.CacheRef != nil {
+		_ = InjectCacheIntoPodSpec(&tpl.Spec, model.Spec.CacheRef, mc, len(servers))
+	}
+	if kvPVCName != "" && model.Spec.KVOffload != nil && model.Spec.KVOffload.Enabled {
+		InjectKVOffloadIntoPodSpec(&tpl.Spec, model.Spec.KVOffload, kvPVCName)
+	}
+	if model.Spec.Provenance != nil {
+		applyProvenanceToPodSpec(&tpl.Spec, model.Spec.Engine, model.Spec.Provenance)
+	}
+	if tpl.Labels == nil {
+		tpl.Labels = map[string]string{}
+	}
+	for k, v := range matchLabels {
+		tpl.Labels[k] = v
+	}
+	if _, ok := tpl.Labels["app"]; !ok {
+		tpl.Labels["app"] = depName
+	}
+	tpl.Labels["kubeocto.io/model"] = model.Name
+
+	applyUnifiedServerScheduling(&tpl.Spec, model.Name, servers)
+	return tpl
+}
+
+// applyUnifiedServerScheduling pins a PodSpec to one server (NodeSelector) or spreads it across
+// multiple servers (NodeAffinity In + PodAntiAffinity on kubernetes.io/hostname).
+func applyUnifiedServerScheduling(spec *corev1.PodSpec, modelName string, servers []v1alpha1.ModelServer) {
+	if len(servers) == 0 {
+		return
+	}
+	var nodeNames []string
+	for i := range servers {
+		if servers[i].Spec.Kubernetes != nil && servers[i].Spec.Kubernetes.NodeName != "" {
+			nodeNames = append(nodeNames, servers[i].Spec.Kubernetes.NodeName)
+		}
+	}
+	if primary := servers[0].Spec.Kubernetes; primary != nil {
+		if spec.RuntimeClassName == nil && primary.RuntimeClassName != "" {
+			rc := primary.RuntimeClassName
+			spec.RuntimeClassName = &rc
+		}
+		if !spec.HostNetwork && primary.DefaultHostNetwork {
+			spec.HostNetwork = true
+		}
+	}
+	if len(nodeNames) == 1 {
+		if spec.NodeSelector == nil {
+			spec.NodeSelector = map[string]string{}
+		}
+		spec.NodeSelector["kubernetes.io/hostname"] = nodeNames[0]
+		return
+	}
+	if len(nodeNames) > 1 {
+		if spec.Affinity == nil {
+			spec.Affinity = &corev1.Affinity{}
+		}
+		if spec.Affinity.NodeAffinity == nil {
+			spec.Affinity.NodeAffinity = &corev1.NodeAffinity{}
+		}
+		spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{
+				{
+					MatchExpressions: []corev1.NodeSelectorRequirement{
+						{
+							Key:      "kubernetes.io/hostname",
+							Operator: corev1.NodeSelectorOpIn,
+							Values:   nodeNames,
+						},
+					},
+				},
+			},
+		}
+		if spec.Affinity.PodAntiAffinity == nil {
+			spec.Affinity.PodAntiAffinity = &corev1.PodAntiAffinity{}
+		}
+		spec.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution = append(
+			spec.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution,
+			corev1.WeightedPodAffinityTerm{
+				Weight: 100,
+				PodAffinityTerm: corev1.PodAffinityTerm{
+					TopologyKey: "kubernetes.io/hostname",
+					LabelSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"kubeocto.io/model": modelName},
+					},
+				},
+			},
+		)
+	}
 }
 
 func (r *ModelReconciler) reconcileSingleK8sServer(ctx context.Context, model *v1alpha1.Model, srv *v1alpha1.ModelServer, depName string, plan k8sReconcilePlan) (k8sServerOutcome, *ctrl.Result) {

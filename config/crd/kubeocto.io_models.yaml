@@ -74,6 +74,11 @@ spec:
               required:
                 - modelId
               properties:
+                backend:
+                  type: string
+                  enum:
+                    - kubernetes
+                    - kserve
                 engine:
                   type: string
                 modelId:
@@ -205,6 +210,11 @@ spec:
                   required:
                     - template
                   properties:
+                    placementMode:
+                      type: string
+                      enum:
+                        - unified
+                        - per-server
                     deploymentNames:
                       type: object
                       additionalProperties: {type: string}
@@ -227,6 +237,39 @@ spec:
                       type: string
                     failFastOnMountError:
                       type: boolean
+                kserve:
+                  type: object
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                        - InferenceService
+                        - LLMInferenceService
+                    runtime: {type: string}
+                    modelFormat: {type: string}
+                    storageUri: {type: string}
+                    deploymentMode: {type: string}
+                    minReplicas: {type: integer}
+                    maxReplicas: {type: integer}
+                    scaleTarget: {type: integer}
+                    scaleMetric: {type: string}
+                    llm:
+                      type: object
+                      properties:
+                        gatewayName: {type: string}
+                        gatewayNamespace: {type: string}
+                        inferencePoolName: {type: string}
+                        enableRouter: {type: boolean}
+                    adoptExisting:
+                      type: object
+                      required: [name]
+                      properties:
+                        name: {type: string}
+                        observeOnly: {type: boolean}
+                    predictorTemplate:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    rolloutTimeout: {type: string}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

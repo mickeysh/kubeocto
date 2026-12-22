@@ -37,6 +37,8 @@ type ExportOptions struct {
 	IncludeKVOffloadPVC bool
 	// Namespace optionally overrides metadata.namespace in all exported resources.
 	Namespace string
+	// Format selects "k8s" (default: PVC + Deployment + Service) or "kserve" (standalone KServe InferenceService / LLMInferenceService).
+	Format string
 }
 
 // DefaultExportOptions returns sensible defaults for standalone Kubernetes export.
@@ -310,6 +312,9 @@ func ExportStandaloneYAML(model *v1alpha1.Model, servers map[string]*v1alpha1.Mo
 	if model == nil {
 		return nil, fmt.Errorf("model is required")
 	}
+	if strings.EqualFold(opts.Format, "kserve") {
+		return exportModelAsKServeYAML(model, mc, opts)
+	}
 	caches := map[string]*v1alpha1.ModelCache{}
 	if mc != nil && mc.Name != "" {
 		caches[mc.Name] = mc
@@ -318,6 +323,89 @@ func ExportStandaloneYAML(model *v1alpha1.Model, servers map[string]*v1alpha1.Mo
 		}
 	}
 	return ExportModelsStandaloneYAML([]*v1alpha1.Model{model}, servers, caches, nil, opts)
+}
+
+func exportModelAsKServeYAML(model *v1alpha1.Model, mc *v1alpha1.ModelCache, opts ExportOptions) ([]byte, error) {
+	ns := model.Namespace
+	if opts.Namespace != "" {
+		ns = opts.Namespace
+	}
+	if ns == "" {
+		ns = "default"
+	}
+	kind := v1alpha1.KServeKindInferenceService
+	if model.Spec.KServe != nil && model.Spec.KServe.Kind == v1alpha1.KServeKindLLMInferenceService {
+		kind = v1alpha1.KServeKindLLMInferenceService
+	}
+	replicas := int64(1)
+	if model.Spec.Replicas != nil && *model.Spec.Replicas >= 0 {
+		replicas = int64(*model.Spec.Replicas)
+	} else if n := len(model.Spec.ResolvedServerRefs()); n > 0 {
+		replicas = int64(n)
+	}
+	if model.Spec.State == v1alpha1.ModelStateUnloaded {
+		replicas = 0
+	}
+
+	var doc map[string]any
+	if kind == v1alpha1.KServeKindLLMInferenceService {
+		uri := "hf://" + model.Spec.ModelID
+		if model.Spec.SourceRepo != "" {
+			uri = "hf://" + model.Spec.SourceRepo
+		}
+		if model.Spec.KServe != nil && model.Spec.KServe.StorageURI != "" {
+			uri = model.Spec.KServe.StorageURI
+		}
+		spec := map[string]any{
+			"replicas": replicas,
+			"model":    map[string]any{"name": model.Spec.ModelID, "uri": uri},
+		}
+		if model.Spec.KServe != nil && model.Spec.KServe.LLM != nil && model.Spec.KServe.LLM.GatewayName != "" {
+			gw := map[string]any{"name": model.Spec.KServe.LLM.GatewayName}
+			if model.Spec.KServe.LLM.GatewayNamespace != "" {
+				gw["namespace"] = model.Spec.KServe.LLM.GatewayNamespace
+			}
+			spec["router"] = map[string]any{
+				"gateway":   map[string]any{"refs": []any{gw}},
+				"scheduler": map[string]any{},
+			}
+		}
+		doc = map[string]any{
+			"apiVersion": "serving.kserve.io/v1alpha1",
+			"kind":       "LLMInferenceService",
+			"metadata":   map[string]any{"name": model.Name, "namespace": ns},
+			"spec":       spec,
+		}
+	} else {
+		predictor := map[string]any{"minReplicas": replicas}
+		if model.Spec.KServe != nil && model.Spec.KServe.Runtime != "" {
+			mObj := map[string]any{
+				"modelFormat": map[string]any{"name": "vllm"},
+				"runtime":     model.Spec.KServe.Runtime,
+			}
+			if model.Spec.KServe.StorageURI != "" {
+				mObj["storageUri"] = model.Spec.KServe.StorageURI
+			} else if mc != nil && mc.Status.PVCName != "" {
+				mObj["storageUri"] = fmt.Sprintf("pvc://%s/huggingface/hub", mc.Status.PVCName)
+			}
+			predictor["model"] = mObj
+		} else if model.Spec.Kubernetes != nil && len(model.Spec.Kubernetes.Template.Spec.Containers) > 0 {
+			predictor["containers"] = model.Spec.Kubernetes.Template.Spec.Containers
+		} else if model.Spec.KServe != nil && model.Spec.KServe.PredictorTemplate != nil {
+			predictor["containers"] = model.Spec.KServe.PredictorTemplate.Spec.Containers
+		}
+		doc = map[string]any{
+			"apiVersion": "serving.kserve.io/v1beta1",
+			"kind":       "InferenceService",
+			"metadata": map[string]any{
+				"name":        model.Name,
+				"namespace":   ns,
+				"annotations": map[string]any{"serving.kserve.io/deploymentMode": "Standard"},
+			},
+			"spec": map[string]any{"predictor": predictor},
+		}
+	}
+	return sigyaml.Marshal(doc)
 }
 
 type exportState struct {

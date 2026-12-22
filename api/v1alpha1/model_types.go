@@ -123,10 +123,125 @@ type ObjectMetaTemplate struct {
 	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
-// KubernetesModelConfig configures how a Model is reconciled as a Kubernetes Deployment per serverRef.
+// ModelBackend selects the Kubernetes workload backend for a Model targeting kubernetes ModelServers.
+type ModelBackend string
+
+const (
+	// ModelBackendKubernetes reconciles a native Kubernetes Deployment + Service (default).
+	ModelBackendKubernetes ModelBackend = "kubernetes"
+	// ModelBackendKServe reconciles a KServe InferenceService or LLMInferenceService.
+	ModelBackendKServe ModelBackend = "kserve"
+)
+
+// PlacementMode controls how a Kubernetes Model maps multiple serverRefs to Deployments.
+type PlacementMode string
+
+const (
+	// PlacementModeUnified creates one multi-replica Deployment across selected serverRefs
+	// using nodeAffinity + podAntiAffinity (v0.4.0 default for new models).
+	PlacementModeUnified PlacementMode = "unified"
+	// PlacementModePerServer creates one Deployment per serverRef (legacy v0.3.x behavior).
+	PlacementModePerServer PlacementMode = "per-server"
+)
+
+// KServeKind selects which KServe CRD KubeOcto reconciles when spec.backend is "kserve".
+type KServeKind string
+
+const (
+	KServeKindInferenceService    KServeKind = "InferenceService"
+	KServeKindLLMInferenceService KServeKind = "LLMInferenceService"
+)
+
+// KServeAdoptRef attaches KubeOcto in observe-only mode to an externally managed KServe CR.
+type KServeAdoptRef struct {
+	// Name of the existing InferenceService or LLMInferenceService in the same namespace.
+	Name string `json:"name"`
+	// ObserveOnly prevents KubeOcto from mutating the KServe CR spec (default: true when adoptExisting is set).
+	// +optional
+	ObserveOnly *bool `json:"observeOnly,omitempty"`
+}
+
+// KServeLLMConfig configures llm-d / Gateway API Inference Extension options for LLMInferenceService.
+type KServeLLMConfig struct {
+	// GatewayName references the Gateway API Gateway name (e.g., "selab").
+	// +optional
+	GatewayName string `json:"gatewayName,omitempty"`
+	// GatewayNamespace references the Gateway namespace (e.g., "gateway-system").
+	// +optional
+	GatewayNamespace string `json:"gatewayNamespace,omitempty"`
+	// InferencePoolName optionally references an existing InferencePool name.
+	// +optional
+	InferencePoolName string `json:"inferencePoolName,omitempty"`
+	// EnableRouter enables the llm-d Endpoint Picker (EPP) prefix-cache-aware router.
+	// +optional
+	EnableRouter *bool `json:"enableRouter,omitempty"`
+}
+
+// KServeModelConfig configures how a Model is reconciled via KServe (InferenceService or LLMInferenceService).
+type KServeModelConfig struct {
+	// Kind selects "InferenceService" (default) or "LLMInferenceService".
+	// +optional
+	Kind KServeKind `json:"kind,omitempty"`
+
+	// Runtime optionally names a KServe ServingRuntime or ClusterServingRuntime (e.g., "thor-vllm").
+	// +optional
+	Runtime string `json:"runtime,omitempty"`
+
+	// ModelFormat optionally sets spec.predictor.model.modelFormat.name (default: "vllm" or "huggingface").
+	// +optional
+	ModelFormat string `json:"modelFormat,omitempty"`
+
+	// StorageURI optionally sets spec.predictor.model.storageUri (e.g., "pvc://...", "hf://...", "s3://...").
+	// +optional
+	StorageURI string `json:"storageUri,omitempty"`
+
+	// DeploymentMode sets the serving.kserve.io/deploymentMode annotation ("Standard" default | "Serverless").
+	// +optional
+	DeploymentMode string `json:"deploymentMode,omitempty"`
+
+	// MinReplicas sets KServe predictor minReplicas (default: len(serverRefs) when loaded, 0 when unloaded).
+	// +optional
+	MinReplicas *int32 `json:"minReplicas,omitempty"`
+
+	// MaxReplicas sets KServe predictor maxReplicas (optional; defaults to minReplicas when omitted).
+	// +optional
+	MaxReplicas *int32 `json:"maxReplicas,omitempty"`
+
+	// ScaleTarget sets KServe autoscaling target concurrency/utilization.
+	// +optional
+	ScaleTarget *int32 `json:"scaleTarget,omitempty"`
+
+	// ScaleMetric sets KServe autoscaling metric (e.g., "concurrency", "rps", "cpu", "memory").
+	// +optional
+	ScaleMetric string `json:"scaleMetric,omitempty"`
+
+	// LLM holds LLMInferenceService-specific Gateway API / llm-d router settings.
+	// +optional
+	LLM *KServeLLMConfig `json:"llm,omitempty"`
+
+	// AdoptExisting attaches KubeOcto in observe-only mode to an externally managed KServe CR.
+	// +optional
+	AdoptExisting *KServeAdoptRef `json:"adoptExisting,omitempty"`
+
+	// PredictorTemplate optionally provides a PodTemplateSpec (custom image, args, env, volumes, runtimeClassName)
+	// used when deploying custom containers or overriding runtime defaults.
+	// +optional
+	PredictorTemplate *corev1.PodTemplateSpec `json:"predictorTemplate,omitempty"`
+
+	// RolloutTimeout limits how long to wait for the KServe CR to become Ready before rollback (default: "25m").
+	// +optional
+	RolloutTimeout string `json:"rolloutTimeout,omitempty"`
+}
+
+// KubernetesModelConfig configures how a Model is reconciled as a Kubernetes Deployment.
 type KubernetesModelConfig struct {
-	// DeploymentNames optionally overrides the Deployment name for specific ModelServer names.
-	// Default name is "<model.Name>-<serverName>".
+	// PlacementMode controls whether multiple serverRefs share one Deployment ("unified", v0.4.0 default)
+	// or create one Deployment per server ("per-server", legacy v0.3.x behavior).
+	// +optional
+	PlacementMode PlacementMode `json:"placementMode,omitempty"`
+
+	// DeploymentNames optionally overrides the Deployment name for specific ModelServer names (per-server mode).
+	// Default name is "<model.Name>" (unified) or "<model.Name>-<serverName>" (per-server).
 	// +optional
 	DeploymentNames map[string]string `json:"deploymentNames,omitempty"`
 
@@ -280,6 +395,10 @@ type ModelProvenance struct {
 
 // ModelSpec defines the desired state of a model across one or more ModelServers.
 type ModelSpec struct {
+	// Backend selects the Kubernetes workload backend: "kubernetes" (native Deployment, default) or "kserve".
+	// +optional
+	Backend ModelBackend `json:"backend,omitempty"`
+
 	// Engine is a descriptive label for the serving runtime (e.g., "omlx", "vllm", "sglang", "tensorfold", "nim", "container").
 	// +optional
 	Engine string `json:"engine,omitempty"`
@@ -352,6 +471,10 @@ type ModelSpec struct {
 	// Kubernetes holds Kubernetes Deployment configuration for vLLM / NIM / containerized models.
 	// +optional
 	Kubernetes *KubernetesModelConfig `json:"kubernetes,omitempty"`
+
+	// KServe holds KServe InferenceService / LLMInferenceService configuration when spec.backend is "kserve".
+	// +optional
+	KServe *KServeModelConfig `json:"kserve,omitempty"`
 }
 
 // ResolvedServerRefs returns the deduplicated list of target ModelServer names.

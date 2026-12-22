@@ -37,6 +37,9 @@ func parseExportOptionsFromQuery(r *http.Request) domain.ExportOptions {
 		// On single-model endpoint or POST raw endpoint, ?namespace= acts as the target override.
 		opts.Namespace = ns
 	}
+	if f := strings.TrimSpace(q.Get("format")); f != "" {
+		opts.Format = f
+	}
 	return opts
 }
 

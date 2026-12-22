@@ -74,6 +74,9 @@ func (r *ModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	case v1alpha1.ServerTypeOmlx:
 		return r.reconcileOmlxModel(ctx, &model, &servers[0])
 	case v1alpha1.ServerTypeKubernetes:
+		if model.Spec.Backend == v1alpha1.ModelBackendKServe {
+			return r.reconcileKServeModel(ctx, &model, servers)
+		}
 		return r.reconcileKubernetesModel(ctx, &model, servers)
 	case v1alpha1.ServerTypeTensorFold:
 		return r.reconcileTensorFoldModel(ctx, &model, &servers[0])

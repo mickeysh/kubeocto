@@ -327,9 +327,11 @@ func (s *Server) handleListCaches(w http.ResponseWriter, r *http.Request) {
 }
 
 type createCacheRequest struct {
-	Namespace            string   `json:"namespace"`
-	Name                 string   `json:"name"`
-	Size                 string   `json:"size,omitempty"`
+	Namespace            string                        `json:"namespace"`
+	Name                 string                        `json:"name"`
+	Backend              v1alpha1.ModelCacheBackend    `json:"backend,omitempty"`
+	KServeLocalModel     *v1alpha1.KServeLocalModelConfig `json:"kserveLocalModel,omitempty"`
+	Size                 string                        `json:"size,omitempty"`
 	StorageClassName     string   `json:"storageClassName,omitempty"`
 	AccessModes          []string `json:"accessModes,omitempty"`
 	ExistingPVC          string   `json:"existingPVC,omitempty"`
@@ -445,6 +447,8 @@ func (s *Server) handleCreateCache(w http.ResponseWriter, r *http.Request) {
 			Namespace: req.Namespace,
 		},
 		Spec: v1alpha1.ModelCacheSpec{
+			Backend:          req.Backend,
+			KServeLocalModel: req.KServeLocalModel,
 			Storage: v1alpha1.ModelCacheStorageSpec{
 				Size:             strings.TrimSpace(req.Size),
 				StorageClassName: strings.TrimSpace(req.StorageClassName),

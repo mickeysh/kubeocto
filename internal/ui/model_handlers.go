@@ -376,6 +376,8 @@ type createModelRequest struct {
 	KVOffload              *v1alpha1.KVOffloadSpec   `json:"kvOffload,omitempty"`
 	Provenance             *v1alpha1.ModelProvenance `json:"provenance,omitempty"`
 	RemoteTensorFold       bool                      `json:"remoteTensorFold,omitempty"`
+	Backend                v1alpha1.ModelBackend     `json:"backend,omitempty"`
+	KServe                 *v1alpha1.KServeModelConfig `json:"kserve,omitempty"`
 }
 
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
@@ -476,6 +478,7 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 	m := &v1alpha1.Model{
 		ObjectMeta: metav1.ObjectMeta{Name: req.Name, Namespace: req.Namespace},
 		Spec: v1alpha1.ModelSpec{
+			Backend:    req.Backend,
 			Engine:     req.Engine,
 			ModelID:    req.ModelID,
 			SourceRepo: strings.TrimSpace(req.SourceRepo),
@@ -503,6 +506,8 @@ func buildModelFromCreateRequest(req createModelRequest) *v1alpha1.Model {
 		populateOmlxModelSpec(m, req)
 	} else if strings.EqualFold(req.Engine, "tensorfold") && req.RemoteTensorFold {
 		populateRemoteTensorFoldSpec(m, req)
+	} else if req.Backend == v1alpha1.ModelBackendKServe {
+		populateKServeModelSpec(m, req)
 	} else {
 		populateK8sModelSpec(m, req)
 	}
@@ -541,6 +546,35 @@ func populateRemoteTensorFoldSpec(m *v1alpha1.Model, req createModelRequest) {
 		}
 	}
 	m.Spec.TensorFold = cfg
+}
+
+func populateKServeModelSpec(m *v1alpha1.Model, req createModelRequest) {
+	ks := &v1alpha1.KServeModelConfig{
+		Kind:           v1alpha1.KServeKindInferenceService,
+		DeploymentMode: "Standard",
+	}
+	if req.KServe != nil {
+		ks = req.KServe.DeepCopy()
+		if ks.Kind == "" {
+			ks.Kind = v1alpha1.KServeKindInferenceService
+		}
+		if ks.DeploymentMode == "" {
+			ks.DeploymentMode = "Standard"
+		}
+	}
+	// If no runtime is selected and custom container args/image were provided via the form,
+	// attach them as PredictorTemplate so the KServe driver builds a custom predictor pod.
+	if ks.AdoptExisting == nil && strings.TrimSpace(ks.Runtime) == "" && ks.PredictorTemplate == nil {
+		tmp := &v1alpha1.Model{Spec: m.Spec}
+		populateK8sModelSpec(tmp, req)
+		if tmp.Spec.Kubernetes != nil {
+			tpl := tmp.Spec.Kubernetes.Template
+			ks.PredictorTemplate = &tpl
+			m.Spec.Port = tmp.Spec.Port
+		}
+	}
+	m.Spec.Backend = v1alpha1.ModelBackendKServe
+	m.Spec.KServe = ks
 }
 
 func populateK8sModelSpec(m *v1alpha1.Model, req createModelRequest) {

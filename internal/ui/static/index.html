@@ -280,6 +280,7 @@
           <button class="pill" data-engine="tensorfold">TensorFold</button>
           <button class="pill" data-engine="nim">NIM</button>
           <button class="pill" data-engine="container">Container</button>
+          <button class="pill" data-engine="kserve">KServe</button>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <select id="serverFilter" class="input"><option value="all">All Servers</option></select>
@@ -805,6 +806,30 @@
               <div id="k8sHFResults" class="card hidden" style="position:absolute; top:100%; left:0; right:0; z-index:40; margin-top:4px; padding:0; max-height:260px; overflow-y:auto; box-shadow:0 8px 24px rgba(0,0,0,.35);"></div>
             </div>
             <div class="grid-2">
+              <div class="field"><label>Workload Backend</label>
+                <select id="k8sBackend" class="input mono" onchange="onK8sBackendChange()">
+                  <option value="kubernetes" selected>KubeOcto Native (Unified Deployment)</option>
+                  <option value="kserve-isvc">KServe InferenceService (Standard)</option>
+                  <option value="kserve-llmisvc">KServe LLMInferenceService (llm-d)</option>
+                </select>
+              </div>
+              <div class="field"><label>Resource Name</label><input id="k8sName" class="input mono" placeholder="my-vllm-model" /></div>
+            </div>
+            <div id="k8sKServeBox" class="hidden" style="padding:10px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt); margin-bottom:10px;">
+              <div class="grid-2">
+                <div class="field"><label>KServe ServingRuntime <span class="muted" style="font-weight:400;">(optional)</span></label>
+                  <select id="k8sKServeRuntime" class="input mono"><option value="">Custom Container (from Engine/Image below)</option></select>
+                </div>
+                <div class="field"><label>Storage URI <span class="muted" style="font-weight:400;">(optional: hf://, pvc://, s3://)</span></label>
+                  <input id="k8sKServeStorageURI" class="input mono" placeholder="auto from ModelCache or hf://..." />
+                </div>
+              </div>
+              <div id="k8sKServeLLMRow" class="grid-2 hidden" style="margin-top:8px;">
+                <div class="field"><label>Gateway Name <span class="muted" style="font-weight:400;">(llm-d router)</span></label><input id="k8sKServeGateway" class="input mono" placeholder="selab" /></div>
+                <div class="field"><label>Gateway Namespace</label><input id="k8sKServeGatewayNS" class="input mono" placeholder="gateway-system" /></div>
+              </div>
+            </div>
+            <div class="grid-2">
               <div class="field"><label>Engine</label>
                 <select id="k8sEngine" class="input mono" onchange="syncK8sEngineDefaults(true)">
                   <option value="vllm" selected>vLLM</option>
@@ -814,12 +839,11 @@
                   <option value="container">Custom Container</option>
                 </select>
               </div>
-              <div class="field"><label>Resource Name</label><input id="k8sName" class="input mono" placeholder="my-vllm-model" /></div>
+              <div class="field"><label>Replicas (/scale)</label><input id="k8sReplicas" class="input mono" type="number" min="0" max="32" value="1" /></div>
             </div>
-            <div id="k8sContainerRow" class="grid-3">
+            <div id="k8sContainerRow" class="grid-2">
               <div class="field"><label>Container Image</label><input id="k8sImage" class="input mono" value="vllm/vllm-openai:latest" /></div>
               <div class="field"><label>Port / Mem</label><div style="display:flex; gap:6px;"><input id="k8sPort" class="input mono" type="number" value="8000" style="width:74px;" /><input id="k8sMem" class="input mono" value="16Gi" /></div></div>
-              <div class="field"><label>Replicas (/scale)</label><input id="k8sReplicas" class="input mono" type="number" min="0" max="32" value="1" /></div>
             </div>
             <div class="field">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -1519,7 +1543,9 @@
         if (!allKeys.has(k)) state.selectedModels.delete(k);
       }
       const list = state.models.filter(m => {
-        if (state.engine !== "all" && (m.spec?.engine || "container") !== state.engine) return false;
+        if (state.engine === "kserve") {
+          if (m.spec?.backend !== "kserve") return false;
+        } else if (state.engine !== "all" && (m.spec?.engine || "container") !== state.engine) return false;
         if (state.server !== "all" && !modelServers(m).includes(state.server)) return false;
         if (state.search && !m.metadata.name.toLowerCase().includes(state.search) && !(m.spec?.modelId || "").toLowerCase().includes(state.search)) return false;
         return true;
@@ -1547,7 +1573,7 @@
           return `<tr onclick="openModelDrawer('${esc(ns)}','${esc(name)}','placement')" style="${isSelected ? 'background:var(--teal-soft);' : ''}">
             <td style="text-align:center;" onclick="event.stopPropagation()"><input type="checkbox" class="model-row-cb" value="${esc(key)}" ${isSelected ? "checked" : ""} onchange="toggleSelectModel('${esc(key)}', this.checked)" /></td>
             <td><div style="font-weight:600; display:flex; align-items:center; gap:5px;"><span>${esc(name)}</span> ${st.pinned ? `<span title="Pinned" style="color:var(--orange);">${ICO.pin}</span>` : ''}</div><div class="mono muted truncate" style="font-size:12px; max-width:240px;">${esc(m.spec?.modelId)}</div></td>
-            <td>${engineTag(m.spec?.engine)}</td>
+            <td>${engineTag(m.spec?.engine)}${m.spec?.backend === "kserve" ? ` <span class="tag mono" style="background:var(--teal-soft);color:var(--teal);font-size:10px;">${m.spec?.kserve?.kind === "LLMInferenceService" ? "LLMISVC" : "ISVC"}</span>` : ""}</td>
             <td><div style="display:flex; flex-wrap:wrap; gap:4px;">${srvs.map(s => `<span class="tag mono" style="background:var(--surface-alt);">${esc(s)}</span>`).join("")}</div></td>
             <td>${phaseBadge(phase)}</td>
             <td>${smokeHtml}</td>
@@ -2471,6 +2497,26 @@
       $("k8sSmokeExpect").placeholder = t === "chat" ? "391" : "optional";
     }
 
+    async function onK8sBackendChange() {
+      const v = $("k8sBackend")?.value || "kubernetes";
+      const isKS = v === "kserve-isvc" || v === "kserve-llmisvc";
+      if ($("k8sKServeBox")) $("k8sKServeBox").classList.toggle("hidden", !isKS);
+      if ($("k8sKServeLLMRow")) $("k8sKServeLLMRow").classList.toggle("hidden", v !== "kserve-llmisvc");
+      if (isKS && $("k8sKServeRuntime") && $("k8sKServeRuntime").options.length <= 1) {
+        try {
+          const ns = state.ns !== "all" ? state.ns : "";
+          const data = await api(`/api/v1/kserve/runtimes${ns ? "?namespace=" + encodeURIComponent(ns) : ""}`);
+          const sel = $("k8sKServeRuntime");
+          (data.items || []).forEach(rt => {
+            const opt = document.createElement("option");
+            opt.value = rt.name;
+            opt.textContent = `${rt.name} (${rt.scope}${rt.image ? " · " + rt.image.split("/").pop() : ""})`;
+            sel.appendChild(opt);
+          });
+        } catch (_) {}
+      }
+    }
+
     function collectDeployFormPayload() {
       const targetNs = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       if (state.deployMode === "omlx") {
@@ -2503,8 +2549,23 @@
         return so?.spec?.type === "tensorfold";
       });
       const defPort = eng === "sglang" ? 30000 : (eng === "tensorfold" ? 8080 : 8000);
+      const bkSel = $("k8sBackend")?.value || "kubernetes";
+      const isKServe = bkSel === "kserve-isvc" || bkSel === "kserve-llmisvc";
+      const kserveObj = isKServe ? {
+        kind: bkSel === "kserve-llmisvc" ? "LLMInferenceService" : "InferenceService",
+        runtime: ($("k8sKServeRuntime")?.value || "").trim(),
+        storageUri: ($("k8sKServeStorageURI")?.value || "").trim(),
+        deploymentMode: "Standard",
+        llm: bkSel === "kserve-llmisvc" && ($("k8sKServeGateway")?.value || "").trim() ? {
+          gatewayName: $("k8sKServeGateway").value.trim(),
+          gatewayNamespace: ($("k8sKServeGatewayNS")?.value || "gateway-system").trim(),
+        } : undefined,
+      } : undefined;
       return {
-        namespace: targetNs, name: $("k8sName").value.trim(), engine: eng,
+        namespace: targetNs, name: $("k8sName").value.trim(),
+        backend: isKServe ? "kserve" : "kubernetes",
+        kserve: kserveObj,
+        engine: eng,
         modelId: $("k8sModelId").value.trim(), serverRefs: srvs, state: repVal === 0 ? "unloaded" : "loaded",
         replicas: isNaN(repVal) ? 1 : repVal,
         remoteTensorFold: isRemoteTF,

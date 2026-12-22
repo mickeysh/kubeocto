@@ -49,9 +49,19 @@ spec:
           properties:
             spec:
               type: object
-              required:
-                - storage
               properties:
+                backend:
+                  type: string
+                  enum: [pvc, kserve-localmodelcache]
+                kserveLocalModel:
+                  type: object
+                  required: [sourceModelUri, modelSize]
+                  properties:
+                    sourceModelUri: {type: string}
+                    modelSize: {type: string}
+                    nodeGroups:
+                      type: array
+                      items: {type: string}
                 storage:
                   type: object
                   properties:

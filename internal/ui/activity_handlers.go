@@ -322,8 +322,14 @@ func (s *Server) populateModelActivityTarget(ctx context.Context, ns, name strin
 	for _, st := range m.Status.Servers {
 		if st.DeploymentName != "" && !seenDep[st.DeploymentName] {
 			seenDep[st.DeploymentName] = true
-			deployNames = append(deployNames, st.DeploymentName)
 			involvedNames[st.DeploymentName] = true
+			if m.Spec.Backend == v1alpha1.ModelBackendKServe {
+				predDep := st.DeploymentName + "-predictor"
+				deployNames = append(deployNames, predDep)
+				involvedNames[predDep] = true
+			} else {
+				deployNames = append(deployNames, st.DeploymentName)
+			}
 		}
 	}
 	return deployNames, http.StatusOK, nil

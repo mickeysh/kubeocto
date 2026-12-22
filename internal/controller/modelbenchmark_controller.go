@@ -568,7 +568,10 @@ func (r *ModelBenchmarkReconciler) runKVCacheStage(ctx context.Context, nn types
 
 func resolveBenchmarkDeploymentName(mdl *v1alpha1.Model, srvName string) string {
 	for _, st := range mdl.Status.Servers {
-		if (srvName == "" || st.Server == srvName) && st.DeploymentName != "" {
+		if (srvName == "" || st.Server == srvName || len(mdl.Status.Servers) == 1) && st.DeploymentName != "" {
+			if mdl.Spec.Backend == v1alpha1.ModelBackendKServe && (mdl.Spec.KServe == nil || mdl.Spec.KServe.Kind == "" || mdl.Spec.KServe.Kind == v1alpha1.KServeKindInferenceService) {
+				return st.DeploymentName + "-predictor"
+			}
 			return st.DeploymentName
 		}
 	}
