@@ -301,6 +301,8 @@
         </div>
       </div>
 
+      <div id="kserveUnmanagedBanner" class="card hidden" style="padding:10px 14px; border-color:var(--teal); background:var(--surface-alt);"></div>
+
       <div class="card">
         <div class="table-wrap">
           <table>
@@ -1285,12 +1287,20 @@
     <div class="drawer-body" style="gap:12px;">
       <div class="grid-2">
         <div class="field"><label>Cache Name</label><input id="cmName" class="input mono" placeholder="hf-shared-cache" /></div>
-        <div class="field"><label>PVC Mode</label>
+        <div class="field"><label>Cache Backend / Mode</label>
           <select id="cmMode" class="input" onchange="syncCacheModalUI()">
             <option value="create">Allocate New PVC</option>
             <option value="adopt">Adopt Existing PVC</option>
+            <option value="kserve-localmodelcache">KServe LocalModelCache (Node NVMe)</option>
           </select>
         </div>
+      </div>
+      <div id="cmLocalModelBox" class="hidden" style="padding:10px 12px; border-radius:10px; background:var(--surface-alt); border:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+        <div class="grid-2">
+          <div class="field"><label>Source Model URI</label><input id="cmLMCUri" class="input mono" placeholder="hf://Qwen/Qwen3-8B" /></div>
+          <div class="field"><label>Model Disk Size</label><input id="cmLMCSize" class="input mono" value="20Gi" /></div>
+        </div>
+        <div class="field"><label>Node Groups <span class="muted">(comma-separated LocalModelNodeGroup names)</span></label><input id="cmLMCNodeGroups" class="input mono" value="thor-nvme" /></div>
       </div>
       <div id="cmCreateBox" class="grid-3">
         <div class="field"><label>Capacity</label><input id="cmSize" class="input mono" value="200Gi" /></div>
@@ -1486,7 +1496,7 @@
         $("nsSelect").value = state.ns;
 
         const q = `?namespace=${encodeURIComponent(state.ns)}`;
-        const [srvs, mdls, act, bms, ccs, tel, scs, jbs] = await Promise.all([
+        const [srvs, mdls, act, bms, ccs, tel, scs, jbs, unmKS] = await Promise.all([
           api("/api/v1/servers" + q),
           api("/api/v1/models" + q),
           api("/api/v1/activity" + q),
@@ -1495,8 +1505,9 @@
           api("/api/v1/telemetry" + q).catch(() => ({ servers: {}, models: {} })),
           api("/api/v1/storageclasses").catch(() => ({ items: [] })),
           api("/api/v1/jobs" + q).catch(() => ({ items: [] })),
+          api("/api/v1/kserve/unmanaged" + q).catch(() => ({ items: [] })),
         ]);
-        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.jobs = jbs.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || [];
+        state.servers = srvs.items || []; state.models = mdls.items || []; state.activity = act.items || []; state.jobs = jbs.items || []; state.benchmarks = bms.items || []; state.caches = ccs.items || []; state.telemetry = tel || { servers: {}, models: {} }; state.storageClasses = scs.items || []; state.unmanagedKServe = unmKS.items || [];
         render(refreshDrawer);
         if (typeof window.renderJobs === "function") window.renderJobs();
         if (state.tab === "playground" && typeof window.renderPlaygroundWorkspace === "function") window.renderPlaygroundWorkspace();
@@ -1550,6 +1561,19 @@
         if (state.search && !m.metadata.name.toLowerCase().includes(state.search) && !(m.spec?.modelId || "").toLowerCase().includes(state.search)) return false;
         return true;
       });
+      const ksBanner = $("kserveUnmanagedBanner");
+      if (ksBanner) {
+        const unm = state.unmanagedKServe || [];
+        if (!unm.length) {
+          ksBanner.classList.add("hidden");
+        } else {
+          ksBanner.classList.remove("hidden");
+          ksBanner.innerHTML = `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div><strong style="font-size:12.5px; color:var(--teal);">Discovered ${unm.length} Unmanaged KServe ${unm.length === 1 ? "Model" : "Models"}</strong> <span class="muted" style="font-size:11.5px;">Adopt in observe-only mode to run Playground, smoke tests &amp; benchmarks without mutating GitOps specs.</span></div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">${unm.map(u => `<button class="btn btn-ghost btn-sm mono" onclick="adoptExternalKServe('${esc(u.namespace)}','${esc(u.name)}','${esc(u.kind)}')">+ Adopt ${esc(u.name)} (${esc(u.kind === "LLMInferenceService" ? "LLMISVC" : "ISVC")})</button>`).join("")}</div>
+          </div>`;
+        }
+      }
       state.visibleModelKeys = list.map(m => `${m.metadata.namespace}/${m.metadata.name}`);
       $("modelsBody").innerHTML = !list.length
         ? `<tr><td colspan="9" style="text-align:center; padding:32px;" class="muted">No models match the current filters.</td></tr>`
@@ -1940,26 +1964,29 @@
           let yml = "";
           if (mode === "k8s" && !isOmlx) {
             yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/export-k8s?portable=${portable ? "true" : "false"}&pvc=${incPVC ? "true" : "false"}`);
+          } else if (mode === "kserve" && !isOmlx) {
+            yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/export-k8s?format=kserve`);
           } else {
             yml = await api(`/api/v1/models/${encodeURIComponent(m.metadata.namespace)}/${encodeURIComponent(m.metadata.name)}/yaml`);
           }
           body.innerHTML = `
             ${!isOmlx ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-              <div style="display:flex; gap:6px;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button class="btn btn-sm ${mode==='model'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='model';renderDrawer()">KubeOcto Model</button>
-                <button class="btn btn-sm ${mode==='k8s'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='k8s';renderDrawer()">Standalone K8s (PVC + Deploy + Svc)</button>
+                <button class="btn btn-sm ${mode==='k8s'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='k8s';renderDrawer()">Standalone K8s</button>
+                <button class="btn btn-sm ${mode==='kserve'?'btn-teal':'btn-ghost'}" onclick="state.drawerYamlMode='kserve';renderDrawer()">KServe YAML</button>
               </div>
               ${mode === "k8s" ? `<div style="display:flex; gap:12px; flex-wrap:wrap; font-size:12px; color:var(--muted);">
                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" ${portable ? "checked" : ""} onchange="state.drawerExportPortable=this.checked;renderDrawer()" /> Portable</label>
                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" ${incPVC ? "checked" : ""} onchange="state.drawerExportPVC=this.checked;renderDrawer()" /> Include PVCs</label>
               </div>` : ""}
             </div>` : ""}
-            ${mode === "k8s" && !isOmlx
-              ? `<div class="muted" style="font-size:11.5px; margin-bottom:6px;">Standard Kubernetes <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> manifests — apply with <code>kubectl apply -f</code> on any cluster without KubeOcto.</div>
+            ${(mode === "k8s" || mode === "kserve") && !isOmlx
+              ? `<div class="muted" style="font-size:11.5px; margin-bottom:6px;">${mode === "kserve" ? "Standalone KServe <code>InferenceService</code> / <code>LLMInferenceService</code> manifest — apply with <code>kubectl apply -f</code> on any KServe cluster." : "Standard Kubernetes <code>PersistentVolumeClaim</code> + <code>Deployment</code> + <code>Service</code> manifests — apply with <code>kubectl apply -f</code> on any cluster without KubeOcto."}</div>
                  <textarea id="exportK8sYamlBox" rows="18" class="yaml mono" readonly>${esc(yml)}</textarea>
                  <div style="display:flex; gap:8px; margin-top:8px;">
-                   <button class="btn btn-teal" onclick="navigator.clipboard?.writeText($('exportK8sYamlBox').value);toast('Copied standalone K8s YAML')">Copy YAML</button>
-                   <button class="btn btn-ghost" onclick="downloadStandaloneK8sYaml('${ns}','${name}',${portable ? "true" : "false"},${incPVC ? "true" : "false"})">Download .yaml</button>
+                   <button class="btn btn-teal" onclick="navigator.clipboard?.writeText($('exportK8sYamlBox').value);toast('Copied exported YAML')">Copy YAML</button>
+                   ${mode === "k8s" ? `<button class="btn btn-ghost" onclick="downloadStandaloneK8sYaml('${ns}','${name}',${portable ? "true" : "false"},${incPVC ? "true" : "false"})">Download .yaml</button>` : ""}
                  </div>`
               : `<textarea id="editYamlBox" rows="19" class="yaml mono">${esc(yml)}</textarea>
                  <div style="display:flex; gap:8px; margin-top:8px;">
@@ -4097,13 +4124,16 @@
       syncCacheModalUI();
     }
     function syncCacheModalUI() {
-      const adopt = $("cmMode").value === "adopt";
-      $("cmCreateBox").classList.toggle("hidden", adopt);
+      const mode = $("cmMode").value;
+      const adopt = mode === "adopt";
+      const isLMC = mode === "kserve-localmodelcache";
+      $("cmCreateBox").classList.toggle("hidden", adopt || isLMC);
       $("cmAdoptBox").classList.toggle("hidden", !adopt);
+      if ($("cmLocalModelBox")) $("cmLocalModelBox").classList.toggle("hidden", !isLMC);
       $("cmReclaimWrap").classList.toggle("hidden", adopt);
       const scName = $("cmSC")?.value || "";
       const sc = (state.storageClasses || []).find(s => s.name === scName);
-      const showPin = !adopt && ($("cmAccess")?.value === "ReadWriteOnce" || (sc && sc.volumeBindingMode === "WaitForFirstConsumer"));
+      const showPin = !adopt && !isLMC && ($("cmAccess")?.value === "ReadWriteOnce" || (sc && sc.volumeBindingMode === "WaitForFirstConsumer"));
       if ($("cmNodePinBox")) $("cmNodePinBox").classList.toggle("hidden", !showPin);
       const hm = $("cmHFMode").value;
       $("cmHFExistingBox").classList.toggle("hidden", hm !== "existing");
@@ -4213,11 +4243,48 @@
         }
       }, 280);
     }
+    async function adoptExternalKServe(ns, name, kind) {
+      const k8sSrv = (state.servers || []).find(s => s.spec?.type === "kubernetes" && s.metadata?.namespace === ns) || (state.servers || []).find(s => s.spec?.type === "kubernetes");
+      if (!k8sSrv) return toast("Register a Kubernetes ModelServer first to adopt KServe models");
+      try {
+        await api("/api/v1/models", {
+          method: "POST",
+          body: JSON.stringify({
+            namespace: ns, name, backend: "kserve", engine: "vllm", modelId: name,
+            serverRefs: [k8sSrv.metadata.name], state: "loaded",
+            kserve: { kind: kind || "InferenceService", adoptExisting: { name, observeOnly: true } },
+          }),
+        });
+        await loadAll();
+        toast(`Adopted KServe ${kind}/${name} (observe-only)`);
+      } catch (e) { toast("Adopt KServe failed: " + e.message); }
+    }
+
     async function submitCache() {
       const ns = state.ns !== "all" ? state.ns : (state.namespaces[0] || "default");
       const name = $("cmName").value.trim();
       if (!name) return toast("Cache name is required");
-      const adopt = $("cmMode").value === "adopt";
+      const mode = $("cmMode").value;
+      if (mode === "kserve-localmodelcache") {
+        const uri = ($("cmLMCUri")?.value || "").trim();
+        const sz = ($("cmLMCSize")?.value || "20Gi").trim();
+        if (!uri) return toast("Source Model URI is required for KServe LocalModelCache");
+        const ngs = ($("cmLMCNodeGroups")?.value || "thor-nvme").split(",").map(s => s.trim()).filter(Boolean);
+        try {
+          await api("/api/v1/caches", {
+            method: "POST",
+            body: JSON.stringify({
+              namespace: ns, name, backend: "kserve-localmodelcache",
+              reclaimPolicy: $("cmDeleteOnRemove").checked ? "Delete" : "Retain",
+              kserveLocalModel: { sourceModelUri: uri, modelSize: sz, nodeGroups: ngs },
+            }),
+          });
+          closeCacheModal(); switchTab("caches"); await loadAll();
+          toast(`Created KServe LocalModelCache/${name}`);
+        } catch (e) { toast("Create LocalModelCache failed: " + e.message); }
+        return;
+      }
+      const adopt = mode === "adopt";
       const hm = $("cmHFMode").value;
       addCacheModelFromInput("cm");
       const body = {
